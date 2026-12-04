@@ -10,7 +10,7 @@ interface CheckInState {
   error: string | null;
   load: () => Promise<void>;
   /** Save today's check. Rejects when it was not saved. Tells the plan its inputs changed. */
-  submit: (input: { energyLevel: number; availableMinutes: number }) => Promise<CheckIn>;
+  submit: (input: { energyLevel: number; availableMinutes: number | null }) => Promise<CheckIn>;
 }
 
 export const useCheckInStore = create<CheckInState>((set) => ({

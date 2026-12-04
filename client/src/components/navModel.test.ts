@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { PAGES } from '../lib/names';
-import { GO_TO, MORE_ROWS, PHONE_TABS, SIDEBAR_MAIN, SIDEBAR_MORE, isHere, lateWords, pageNameFor, rowLine, showsAddButton } from './navModel';
+import { GO_TO, MORE_ROWS, goToPage, PHONE_TABS, SIDEBAR_MAIN, SIDEBAR_MORE, isHere, lateWords, pageNameFor, rowLine, showsAddButton } from './navModel';
 
 const labels = (keys: readonly (keyof typeof PAGES)[]) => keys.map((k) => PAGES[k].label);
 
@@ -14,9 +14,9 @@ describe('navModel', () => {
     for (const k of MORE_ROWS) expect(rowLine(k)).not.toBe('');
   });
 
-  it('the sidebar shows every page, in the planned order', () => {
-    expect(labels(SIDEBAR_MAIN)).toEqual(['Today', 'Plan', 'Quests', 'Expeditions', 'Progress']);
-    expect(labels(SIDEBAR_MORE)).toEqual(['Late quests', 'Journal', 'Trophies', 'Energy check', 'Settings', 'Advanced']);
+  it('the sidebar shows every page, grouped as on the phone', () => {
+    expect(labels(SIDEBAR_MAIN)).toEqual(['Today', 'Plan', 'Quests', 'Progress']);
+    expect(labels(SIDEBAR_MORE)).toEqual(['Late quests', 'Expeditions', 'Journal', 'Trophies', 'Energy check', 'Settings', 'Advanced']);
   });
 
   it('every address in the navigation is unchanged', () => {
@@ -69,10 +69,23 @@ describe('navModel', () => {
   });
 
   it('every "go to" key leads to a different page', () => {
-    expect(new Set(GO_TO.map((g) => g.key)).size).toBe(GO_TO.length);
+    const allKeys = GO_TO.flatMap((g) => [g.key, ...(g.also ?? [])]);
+    expect(new Set(allKeys).size).toBe(allKeys.length);
     expect(new Set(GO_TO.map((g) => g.page)).size).toBe(GO_TO.length);
-    expect(GO_TO.find((g) => g.key === 'f')?.page).toBe('plan');
-    expect(GO_TO.find((g) => g.key === 's')?.page).toBe('progress');
-    expect(GO_TO.find((g) => g.key === 'r')?.page).toBe('late');
+  });
+
+  it('the "go to" letters follow the plain names, and the old letters still work', () => {
+    expect(GO_TO.find((g) => g.key === 'p')?.page).toBe('plan');
+    expect(goToPage('p')).toBe('plan');
+    expect(goToPage('P')).toBe('plan');
+    expect(goToPage('f')).toBe('plan');
+    expect(goToPage('s')).toBe('progress');
+    expect(goToPage('l')).toBe('late');
+    expect(goToPage('r')).toBe('late');
+    expect(goToPage('e')).toBe('expeditions');
+    expect(goToPage('k')).toBe('expeditions');
+    expect(goToPage(',')).toBe('settings');
+    expect(goToPage('.')).toBe('settings');
+    expect(goToPage('x')).toBeNull();
   });
 });

@@ -4,7 +4,10 @@ import {
   checkWholeNumber,
   createAutosaver,
   diffFromDefault,
+  followSettingsSave,
   hoursAreEmpty,
+  savedText,
+  type PlanFollow,
   knownOverrides,
   mergeConfig,
   normalizeOverrides,
@@ -250,5 +253,47 @@ describe('settings form: saving as the member goes (SV5, SD10)', () => {
     expect(savedValues).toEqual([]);
     expect(a.state().kind).toBe('idle');
     expect(a.dirty()).toBe(false);
+  });
+});
+
+describe('settings form: "Plan updated" only when a re-plan answered (S3.3)', () => {
+  const follow = (over: Partial<PlanFollow> & { stamps?: Array<{ generatedAt: string | null; error: string | null }> } = {}) => {
+    const stamps = over.stamps ?? [{ generatedAt: 'a', error: null }, { generatedAt: 'b', error: null }];
+    let i = 0;
+    return {
+      fetch: vi.fn(async () => true),
+      notify: vi.fn(),
+      whenPlanned: vi.fn(async () => undefined),
+      stamp: vi.fn(() => stamps[Math.min(i++, stamps.length - 1)]!),
+      ...over,
+    };
+  };
+
+  it('the server re-planned: reads the plan once, asks for no second re-plan, and says Plan updated', async () => {
+    const p = follow();
+    expect(await followSettingsSave(true, p)).toBe(true);
+    expect(p.fetch).toHaveBeenCalledTimes(1);
+    expect(p.notify).not.toHaveBeenCalled();
+  });
+
+  it('the server did not: asks for a re-plan and says Plan updated once a new plan answered', async () => {
+    const p = follow();
+    expect(await followSettingsSave(false, p)).toBe(true);
+    expect(p.notify).toHaveBeenCalledTimes(1);
+    expect(p.whenPlanned).toHaveBeenCalledTimes(1);
+    expect(p.fetch).not.toHaveBeenCalled();
+  });
+
+  it('no new plan, or a failed one, is only "Saved."', async () => {
+    expect(await followSettingsSave(false, follow({ stamps: [{ generatedAt: 'a', error: null }] }))).toBe(false);
+    expect(await followSettingsSave(false, follow({ stamps: [{ generatedAt: null, error: null }] }))).toBe(false);
+    expect(
+      await followSettingsSave(false, follow({ stamps: [{ generatedAt: 'a', error: null }, { generatedAt: 'b', error: 'Offline' }] })),
+    ).toBe(false);
+  });
+
+  it('the bar’s words', () => {
+    expect(savedText(true)).toBe('Saved. Plan updated.');
+    expect(savedText(false)).toBe('Saved.');
   });
 });

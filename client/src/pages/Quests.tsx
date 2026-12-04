@@ -21,6 +21,8 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { useQuestStore } from '../store/useQuestStore';
 import { useUserStore } from '../store/useUserStore';
 import { useAchievementsStore } from '../store/useAchievementsStore';
+import { useScheduleStore } from '../store/useScheduleStore';
+import { backDay } from '../components/questWords';
 import { useCompleteQuest } from '../lib/useCompleteQuest';
 import { useToastStore } from '../components/toastStore';
 import { QuestCard } from '../components/QuestCard';
@@ -28,11 +30,12 @@ import { QuestModal } from '../components/QuestModal';
 import { QuestDetail } from '../components/QuestDetail';
 import { HourLogs } from '../components/HourLogs';
 import { QuickAddBar } from '../components/QuickAddBar';
-import { DoneRow, LaterRow, RoutineRow } from '../components/QuestListRows';
+import { LaterRow, RoutineRow } from '../components/QuestListRows';
+import { QuestsDoneRow } from './QuestsDoneRow';
 import { api, errorText, type Quest } from '../lib/api';
 import { planInputsChanged } from '../lib/planEvents';
 import { QUEST_MODAL_OPEN } from '../lib/questEditor';
-import { groupQuests, tagCounts as countTags, type Sort } from './questGroups';
+import { groupQuests, questsCountLine, tagCounts as countTags, type Sort } from './questGroups';
 import { pushedDeadline, pushLabel } from './pushDate';
 import { Link } from 'react-router-dom';
 import { Check, Hourglass, ListPlus, MapIcon, Plus, Search, SquareCheck, Trash2, TriangleAlert, Undo2, X } from 'lucide-react';
@@ -71,6 +74,8 @@ export default function Quests() {
   } = useQuestStore();
   const complete = useCompleteQuest();
   const pushToast = useToastStore((s) => s.push);
+  // The plan's days and which are off (round3 contract 2): "Back Monday" when the weekend is off.
+  const planDays = useScheduleStore((s) => s.days);
 
   const [editing, setEditing] = useState<Quest | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
@@ -263,7 +268,7 @@ export default function Quests() {
       : ''
     : filtering
       ? `${shown.all} of ${total.all} shown`
-      : `${total.open} open · ${total.done} done`;
+      : questsCountLine(total);
 
   const questRow = (quest: Quest) => (
     <div key={quest.id} data-quest-id={quest.id}>
@@ -283,7 +288,8 @@ export default function Quests() {
   );
 
   return (
-    <div className="page flex flex-col gap-4">
+    // max-lg:pb-[9.5rem]: the last row clears the floating + on a phone.
+    <div className="page flex flex-col gap-4 max-lg:pb-[9.5rem]">
       {/* On a phone the buttons take their own row under the title. */}
       <header className="flex flex-wrap items-center gap-2">
         <div className="min-w-0 flex-1 max-sm:basis-full">
@@ -435,9 +441,9 @@ export default function Quests() {
           )}
 
           {groups.later.length > 0 && (
-            <Group id="quests-later" title="Later" count={shown.later} note={<span className="text-[12px] text-(--color-muted)">Back tomorrow</span>}>
+            <Group id="quests-later" title="Later" count={shown.later} note={<span className="text-[12px] text-(--color-muted)">Back {backDay(planDays)}</span>}>
               {groups.later.map((q) => (
-                <LaterRow key={q.id} quest={q} onBringBack={() => handleBringBack(q)} onOpen={() => setDetail({ quest: q, step: null })} />
+                <LaterRow key={q.id} quest={q} back={backDay(planDays)} onBringBack={() => handleBringBack(q)} onOpen={() => setDetail({ quest: q, step: null })} />
               ))}
             </Group>
           )}
@@ -455,7 +461,7 @@ export default function Quests() {
                   <div className="panel rows overflow-hidden">
                     <AnimatePresence initial={false}>
                       {day.quests.map((q) => (
-                        <DoneRow key={q.id} quest={q} onNotDone={() => handleNotDone(q)} />
+                        <QuestsDoneRow key={q.id} quest={q} onNotDone={() => handleNotDone(q)} />
                       ))}
                     </AnimatePresence>
                   </div>

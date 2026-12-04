@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ScheduleBlock } from '../lib/api';
-import { availableText, missedStops, nextStop, pastOutcome, replanNotice, replanReasonOnOpen, spellMinutes } from './routePlan';
+import { availableText, boardOutcome, firstMovableAhead, missedStops, nextStop, pastOutcome, planUnchanged, refusedMoveText, replanNotice, replanReasonOnOpen, spellMinutes } from './routePlan';
 
 // A fixed local "now": 2026-12-03 10:00.
 const NOW = new Date(2026, 11, 3, 10, 0).getTime();
@@ -122,5 +122,61 @@ describe('availableText (SV7, WD3, NV4)', () => {
     expect(spellMinutes(90)).toBe('1h 30m');
     expect(spellMinutes(45)).toBe('45m');
     expect(spellMinutes(0)).toBe('None');
+  });
+});
+
+describe('the rows agree with Fit them back in (W3.7)', () => {
+  it('Missed only for the blocks missedStops counts; re-planned ones read Moved, put-off ones Later', () => {
+    const schedule = [
+      block('m1', 'q1', at(8), at(8, 24)), // missed, nothing ahead
+      block('f1', 'q2', at(8, 30), at(8, 32)), // a 2-minute fragment, missed, refit at 13:00
+      block('m2', 'q2', at(8, 32), at(9)),
+      block('r2', 'q2', at(13), at(13, 30)),
+      block('p', 'q5', at(9, 30), at(9, 50)),
+    ];
+    const quests = { q1: q('Deck'), q2: q('Vendor contracts'), q5: q('Plumber', 'NOT_TODAY') };
+    const m = missedStops(schedule, quests, NOW);
+    const ids = new Set(m.blocks.map((b) => b.id));
+    const words = schedule.map((b) => boardOutcome(b, quests[b.taskId as keyof typeof quests], NOW, {}, ids));
+    expect(words).toEqual(['missed', 'moved', 'moved', null, 'later']);
+    expect(words.filter((w) => w === 'missed')).toHaveLength(m.count);
+  });
+
+  it('keeps Done, and Missed on a day before today', () => {
+    expect(boardOutcome(block('d', 'q1', at(8), at(9)), q('x', 'COMPLETE'), NOW, {}, new Set())).toBe('done');
+    expect(boardOutcome(block('y', 'q1', at(8, 0, -1), at(9, 0, -1)), q('x'), NOW, {}, new Set())).toBe('missed');
+  });
+});
+
+describe('moving a block (W3.4)', () => {
+  const day = [
+    block('a', 'q1', at(9), at(9, 30)), // past
+    block('b', 'q2', at(10, 30), at(11)),
+    { ...block('meet', null, at(11), at(12), 'calendar'), note: 'Team meeting', source: 'busy', busyId: 'e1' },
+    block('c', 'q3', at(12), at(12, 30)),
+    { ...block('pin', 'q4', at(13), at(13, 30)), locked: true },
+  ];
+  const isFixed = (b: ScheduleBlock) => b.source === 'busy' || b.type === 'calendar';
+  const title = (b: ScheduleBlock) => b.note ?? 'Busy';
+
+  it('"Do this next" goes before the first quest block ahead that can move', () => {
+    expect(firstMovableAhead(day, NOW)?.id).toBe('b');
+    expect(firstMovableAhead(day.slice(2), NOW)?.id).toBe('c');
+    expect(firstMovableAhead([day[4]!], NOW)).toBeNull();
+  });
+
+  it('tells an edit that changed nothing from one that moved a block', () => {
+    const moved = day.map((b) => (b.id === 'c' ? { ...b, start: at(10), end: at(10, 30) } : b));
+    expect(planUnchanged(day, day.map((b) => ({ ...b, id: `${b.id}-new` })))).toBe(true);
+    expect(planUnchanged(day, moved)).toBe(false);
+  });
+
+  it('says why it did not move: the server’s reason, else the busy time in the way', () => {
+    const base = { dayBlocks: day, isFixed, fixedTitle: title };
+    expect(refusedMoveText({ ...base, blockId: 'c', dir: -1, serverMessage: "Can't move it past Lunch." })).toBe("Can't move it past Lunch.");
+    expect(refusedMoveText({ ...base, blockId: 'c', dir: -1 })).toBe("Can't move it past Team meeting.");
+    expect(refusedMoveText({ ...base, blockId: 'c', dir: 0, serverMessage: '  ' })).toBe("Can't move it past Team meeting.");
+    expect(refusedMoveText({ ...base, blockId: 'b', dir: 1 })).toBe("Can't move it past Team meeting.");
+    expect(refusedMoveText({ ...base, blockId: 'b', dir: -1 })).toBe("Can't move it earlier.");
   });
 });

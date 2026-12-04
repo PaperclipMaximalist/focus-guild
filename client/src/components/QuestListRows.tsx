@@ -115,9 +115,12 @@ export function LaterRow({
   quest,
   onBringBack,
   onOpen,
+  back = 'tomorrow',
 }: {
   quest: Quest;
   onBringBack: () => Promise<unknown>;
+  /** When it comes back: "tomorrow", or the next work day ("Monday"); questWords.backDay. */
+  back?: string;
   onOpen?: () => void;
 }) {
   const [busy, setBusy] = useState(false);
@@ -136,7 +139,7 @@ export function LaterRow({
         <div className="min-w-0 flex-1" onClick={onOpen} style={{ cursor: onOpen ? 'pointer' : 'default' }}>
           <RowTitle title={quest.title} onOpen={onOpen} muted />
           <div className="tnum mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[13px] text-(--color-muted)">
-            <span className="font-medium">Back tomorrow</span>
+            <span className="font-medium">Back {back}</span>
             {deadline && <span>{deadline}</span>}
             <span>{formatMinutes(quest.rolledUpMinutes ?? quest.estimatedMinutes)}</span>
           </div>

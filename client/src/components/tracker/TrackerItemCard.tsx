@@ -26,6 +26,7 @@ import { sfxClick, sfxComplete, sfxStart } from '../../lib/sfx';
 import { hasCourseworkConflict, useTrackerStore } from '../../store/useTrackerStore';
 import { duckReact } from '../../store/useMascotStore';
 import { useToastStore } from '../toastStore';
+import { linkedQuestOnPlan } from './linkedQuest';
 import { CalendarPlus, CircleCheck, Footprints, Leaf, PenLine, TriangleAlert, Zap } from 'lucide-react';
 
 interface Props {
@@ -59,8 +60,8 @@ export function TrackerItemCard({ item, config, casMode, onEdit, onReflect, show
   const terminal = item.status === 'DONE' || item.status === 'DROPPED';
 
   const linkedQuest = item.questId ? linkedQuests.find((q) => q.id === item.questId) : undefined;
-  /** Linked, and the quest is still open (on the plan). */
-  const inFeed = linkedQuest?.status === 'ACTIVE';
+  /** Linked, and the quest is still open (on the plan, late, or put off until tomorrow). */
+  const inFeed = linkedQuestOnPlan(linkedQuest);
   /** Linked, but the quest was deleted. */
   const dangling = Boolean(item.questId && !linkedQuest);
   /** Linked quest finished — the item's *next* step is what to schedule now. */

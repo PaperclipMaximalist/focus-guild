@@ -17,6 +17,10 @@ vi.mock('../db/client.js', () => ({
   },
 }));
 
+// The plan follows a save on the server (round 3, S3.3, contract 3).
+const replanMember = vi.fn(async (_userId: string, _tz?: number) => true);
+vi.mock('./schedule.js', () => ({ replanMember: (userId: string, tz?: number) => replanMember(userId, tz) }));
+
 const { settings, routeOwned } = await import('./settings.js');
 
 function appFor(stored: unknown) {
@@ -31,6 +35,8 @@ function appFor(stored: unknown) {
 
 beforeEach(() => {
   saved.schedulerSettings = 'untouched';
+  replanMember.mockClear();
+  replanMember.mockImplementation(async () => true);
 });
 
 describe('DELETE /settings keeps what the Route owns (SV10)', () => {
@@ -39,7 +45,7 @@ describe('DELETE /settings keeps what the Route owns (SV10)', () => {
     const res = await appFor(stored).request('/settings', { method: 'DELETE' });
     expect(res.status).toBe(200);
     expect(saved.schedulerSettings).toEqual({ availableUntil: '2026-12-04T02:00:00.000Z', gapMin: 15, breakMin: 20, breakEveryMin: 90 });
-    expect((await res.json()).data).toEqual({ overrides: {} });
+    expect((await res.json()).data).toEqual({ overrides: {}, replanned: true });
   });
 
   it('with nothing the Route owns, clears the column as before', async () => {
@@ -97,5 +103,40 @@ describe('round 2: busy times survive Settings, days off are a Settings value', 
     const data = (await res.json()).data;
     expect(data.overrides).toEqual({ workDays: [1, 2, 3, 4, 5], chronotype: 'owl' });
     expect(data.defaults.workDays).toEqual([0, 1, 2, 3, 4, 5, 6]);
+  });
+});
+
+describe('round 3: a save re-plans on the server and says so (S3.3, contract 3)', () => {
+  const put = (body: unknown, tz = '480') =>
+    appFor({ busy: [] }).request('/settings', { method: 'PUT', headers: { 'content-type': 'application/json', 'X-Tz-Offset': tz }, body: JSON.stringify(body) });
+
+  it('PUT re-plans the member in their time, after saving, and answers replanned: true', async () => {
+    replanMember.mockImplementation(async () => {
+      // The settings are saved before the re-plan reads them.
+      expect(saved.schedulerSettings).toMatchObject({ workDays: [1, 2, 3, 4, 5] });
+      return true;
+    });
+    const res = await put({ workDays: [1, 2, 3, 4, 5] });
+    expect(res.status).toBe(200);
+    expect(replanMember).toHaveBeenCalledWith('u1', 480);
+    expect((await res.json()).data).toEqual({ overrides: { workDays: [1, 2, 3, 4, 5] }, replanned: true });
+  });
+
+  it('when no re-plan happened (no clock offset known yet), it says replanned: false', async () => {
+    replanMember.mockImplementation(async () => false);
+    const res = await put({ chronotype: 'owl' });
+    expect((await res.json()).data).toEqual({ overrides: { chronotype: 'owl' }, replanned: false });
+  });
+
+  it('a refused save re-plans nothing', async () => {
+    const res = await put({ horizonDays: 99 });
+    expect(res.status).toBe(400);
+    expect(replanMember).not.toHaveBeenCalled();
+  });
+
+  it('a reset re-plans too', async () => {
+    const res = await appFor({ chronotype: 'owl' }).request('/settings', { method: 'DELETE', headers: { 'X-Tz-Offset': '-60' } });
+    expect(replanMember).toHaveBeenCalledWith('u1', -60);
+    expect((await res.json()).data).toEqual({ overrides: {}, replanned: true });
   });
 });

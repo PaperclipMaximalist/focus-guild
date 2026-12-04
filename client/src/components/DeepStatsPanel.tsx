@@ -1,10 +1,12 @@
 import type { LucideIcon } from 'lucide-react';
 import { useQuestStore } from '../store/useQuestStore';
 import { useUserStore } from '../store/useUserStore';
+import { isCurrent } from '../lib/questState';
 import { CircleCheck, Flame, Hourglass, ListChecks, Star, Zap } from 'lucide-react';
 
 export function DeepStatsPanel() {
-  const quests = useQuestStore((s) => s.quests);
+  // On today's list (late ones included); put-off quests wait for tomorrow and are not counted.
+  const quests = useQuestStore((s) => s.quests).filter(isCurrent);
   const completed = useQuestStore((s) => s.completed);
   const user = useUserStore((s) => s.user);
 

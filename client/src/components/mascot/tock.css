@@ -55,3 +55,156 @@
 @media (prefers-reduced-motion: reduce) {
   .tock-nod { animation: none; }
 }
+
+/* Tock's drawing is art, not text: the "07" and "GUILD·RUN 07" printed on it
+   are never selected, copied or found (R3.14). */
+.tock-art {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* ── The seal (R3.4). The stamp pose arrives with the tap; these play once as
+   it is drawn. The arm lunges up and drives down (squash on impact at about
+   190 ms), then the flash, the rays and the bloom fire, and the glow flares. */
+.tock-art[data-pose='stamp'] [id$='-arm-near'] {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+  animation: tock-lunge 350ms cubic-bezier(0.3, 0, 0.2, 1) both;
+}
+.tock-art[data-pose='stamp'] [id$='-arm-near-upper'] {
+  transform-box: fill-box;
+  transform-origin: 0% 0%;
+  animation: tock-lunge-upper 350ms cubic-bezier(0.3, 0, 0.2, 1) both;
+}
+.tock-art[data-pose='stamp'] [id$='-fx-front'] {
+  transform-box: fill-box;
+  transform-origin: 50% 85%;
+  animation: tock-fx 1000ms ease-out both;
+}
+.tock-art[data-pose='stamp'] [id$='-fx-back'] g[filter] {
+  animation: tock-fx-glow 1000ms ease-out both;
+}
+.tock-art[data-pose='stamp'] [id$='-fx-bloom'] {
+  transform-box: fill-box;
+  transform-origin: 50% 70%;
+  animation: tock-bloom 520ms ease-out 180ms both;
+}
+.tock-art[data-pose='stamp'] [id$='-glow-front'] {
+  animation: tock-glow-flare 700ms ease-out 170ms both;
+}
+
+@keyframes tock-lunge {
+  0% { transform: translateY(-14px) scale(1, 1); }
+  52% { transform: translateY(6px) scale(1.08, 0.9); }
+  70% { transform: translateY(2px) scale(0.98, 1.03); }
+  100% { transform: translateY(0) scale(1, 1); }
+}
+@keyframes tock-lunge-upper {
+  0% { transform: translateY(-7px); }
+  52% { transform: translateY(3px); }
+  100% { transform: translateY(0); }
+}
+@keyframes tock-fx {
+  0%, 18% { opacity: 0; transform: scale(0.6); }
+  24% { opacity: 1; transform: scale(1.14); }
+  45% { opacity: 1; transform: scale(1); }
+  100% { opacity: 0.3; transform: scale(1); }
+}
+@keyframes tock-fx-glow {
+  0%, 18% { opacity: 0; }
+  26% { opacity: 1; }
+  100% { opacity: 0.5; }
+}
+@keyframes tock-bloom {
+  0% { opacity: 0; transform: scale(0.4); }
+  25% { opacity: 1; transform: scale(1.1); }
+  100% { opacity: 0; transform: scale(1.35); }
+}
+@keyframes tock-glow-flare {
+  0% { filter: none; }
+  20% { filter: brightness(1.7) saturate(1.2); }
+  100% { filter: none; }
+}
+
+/* After the stamp, Tock settles back into the hero stance rather than
+   cutting to it. */
+.tock-art[data-settle] > svg {
+  animation: tock-settle 260ms ease-out both;
+}
+@keyframes tock-settle {
+  0% { transform: translateY(5px); }
+  100% { transform: translateY(0); }
+}
+
+/* A ring whose value rose with a seal: one glow pulse and a small swell. */
+.tock-art[data-pulse~='1'] [id$='-ring-1'],
+.tock-art[data-pulse~='2'] [id$='-ring-2'],
+.tock-art[data-pulse~='3'] [id$='-ring-3'] {
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+  animation: tock-ring-pulse 700ms ease-out;
+}
+.tock-art[data-pulse~='1'] [id$='-glow-rings'] [data-ring='1'],
+.tock-art[data-pulse~='2'] [id$='-glow-rings'] [data-ring='2'],
+.tock-art[data-pulse~='3'] [id$='-glow-rings'] [data-ring='3'] {
+  animation: tock-ring-glow 700ms ease-out;
+}
+@keyframes tock-ring-pulse {
+  0% { transform: scale(1); filter: none; }
+  35% { transform: scale(1.07); filter: brightness(1.8); }
+  100% { transform: scale(1); filter: none; }
+}
+@keyframes tock-ring-glow {
+  0% { stroke-width: 10; }
+  35% { stroke-width: 24; }
+  100% { stroke-width: 10; }
+}
+
+/* A ring that asks nothing today is drawn dim. */
+.tock-art[data-dim~='1'] [id$='-ring-1'],
+.tock-art[data-dim~='2'] [id$='-ring-2'],
+.tock-art[data-dim~='3'] [id$='-ring-3'] {
+  opacity: 0.35;
+}
+
+/* A newcomer's hello: the far arm (holding up the slip) waves three times. */
+.tock-art[data-wave] [id$='-arm-far'] {
+  transform-box: fill-box;
+  transform-origin: 88% 88%;
+  animation: tock-wave 0.9s ease-in-out 0.4s 3;
+}
+@keyframes tock-wave {
+  0%, 100% { transform: rotate(0deg); }
+  30% { transform: rotate(-14deg); }
+  70% { transform: rotate(8deg); }
+}
+
+/* The dock's head on a seal: a short stamp nod (down, squash, back). */
+.tock-seal-nod {
+  animation: tock-seal-nod 0.42s cubic-bezier(0.3, 0, 0.2, 1);
+}
+@keyframes tock-seal-nod {
+  0% { transform: translateY(0) scale(1, 1); }
+  35% { transform: translateY(-3px) rotate(-4deg); }
+  60% { transform: translateY(2px) scale(1.06, 0.92); }
+  100% { transform: translateY(0) scale(1, 1); }
+}
+
+/* Reduced motion: the face changes, nothing moves or flashes. */
+@media (prefers-reduced-motion: reduce) {
+  .tock-art[data-pose='stamp'] [id$='-arm-near'],
+  .tock-art[data-pose='stamp'] [id$='-arm-near-upper'],
+  .tock-art[data-pose='stamp'] [id$='-fx-front'],
+  .tock-art[data-pose='stamp'] [id$='-fx-back'] g[filter],
+  .tock-art[data-pose='stamp'] [id$='-fx-bloom'],
+  .tock-art[data-pose='stamp'] [id$='-glow-front'],
+  .tock-art[data-settle] > svg,
+  .tock-art [id$='-ring-1'],
+  .tock-art [id$='-ring-2'],
+  .tock-art [id$='-ring-3'],
+  .tock-art [id$='-glow-rings'] [data-ring],
+  .tock-art[data-wave] [id$='-arm-far'],
+  .tock-seal-nod {
+    animation: none;
+  }
+}

@@ -211,8 +211,9 @@ export interface RoutinesAsideInput {
  * the planner put it, and that was sometimes right in front of work due the
  * same evening: 45 minutes of piano at 19:00 with the lab report due at
  * 20:00 an hour short. Such a routine moves to the first free time after
- * the quest can no longer use it (its deadline, or the end of quest hours),
- * still the same day. Latest first, and only as many as the shortfall needs.
+ * the quest can no longer use it (its deadline), still inside the same
+ * working day; with no room left before the day ends it stays where it was.
+ * Latest first, and only as many as the shortfall needs.
  *
  * A routine with an hour of its own never moves: "Morning meds" is at 8.
  * Returns the blocks with those routines moved, or null when none can.
@@ -244,7 +245,10 @@ export function routinesAside(input: RoutinesAsideInput): Block[] | null {
       if (b.start < window.start || b.start >= window.end) continue;
       const until = Math.min(s.deadline, window.end);
       const lo = Math.max(until, now);
-      const hi = Math.max(midnight + MS_PER_DAY, window.end);
+      // Inside the working day only (S3.1): Gym went to 18:30 with the day
+      // ending at 18:00. No room before the day ends: it stays where it was.
+      const hi = window.end;
+      if (hi - lo < b.end - b.start) continue;
       const durMs = b.end - b.start;
       const others = out.filter((x) => x.id !== b.id && x.end > now);
       const slot =

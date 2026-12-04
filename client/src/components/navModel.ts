@@ -16,9 +16,13 @@ export const PHONE_TABS: readonly PageKey[] = ['today', 'plan', 'quests', 'progr
 /** The rows of the More page, in order. */
 export const MORE_ROWS: readonly PageKey[] = ['late', 'expeditions', 'journal', 'trophies', 'energy', 'settings', 'advanced'];
 
-/** The sidebar on a wide screen: everything, all visible. */
-export const SIDEBAR_MAIN: readonly PageKey[] = ['today', 'plan', 'quests', 'expeditions', 'progress'];
-export const SIDEBAR_MORE: readonly PageKey[] = ['late', 'journal', 'trophies', 'energy', 'settings', 'advanced'];
+/**
+ * The sidebar on a wide screen: everything, all visible. The main group is the
+ * phone's tabs (without More); the second group is the More page's rows in the
+ * same order, so a page sits in the same group on a phone and a laptop.
+ */
+export const SIDEBAR_MAIN: readonly PageKey[] = PHONE_TABS.filter((k) => k !== 'more');
+export const SIDEBAR_MORE: readonly PageKey[] = MORE_ROWS;
 
 /** A line under each More row, saying what it is for. Taken from the page's own sub line. */
 export function rowLine(key: PageKey): string {
@@ -70,14 +74,25 @@ export function pageNameFor(pathname: string): string | null {
   return under?.label ?? null;
 }
 
-/** G then one of these keys goes to the page. The help sheet lists them in this order. */
-export const GO_TO: ReadonlyArray<{ key: string; page: PageKey }> = [
+/**
+ * G then one of these keys goes to the page. The letter is the page's plain
+ * name where it can be (P for Plan, L for Late quests, E for Expeditions);
+ * `also` keeps the letters of the old names working, so fingers that learnt
+ * G F still land on the Plan. The help sheet lists them in this order.
+ */
+export const GO_TO: ReadonlyArray<{ key: string; page: PageKey; also?: readonly string[] }> = [
   { key: 't', page: 'today' },
-  { key: 'f', page: 'plan' },
+  { key: 'p', page: 'plan', also: ['f'] },
   { key: 'q', page: 'quests' },
   { key: 's', page: 'progress' },
-  { key: 'r', page: 'late' },
-  { key: 'k', page: 'expeditions' },
+  { key: 'l', page: 'late', also: ['r'] },
+  { key: 'e', page: 'expeditions', also: ['k'] },
   { key: 'j', page: 'journal' },
-  { key: ',', page: 'settings' },
+  { key: ',', page: 'settings', also: ['.'] },
 ];
+
+/** The page G then `key` goes to, or null. Case does not matter. */
+export function goToPage(key: string): PageKey | null {
+  const k = key.toLowerCase();
+  return GO_TO.find((g) => g.key === k || g.also?.includes(k))?.page ?? null;
+}

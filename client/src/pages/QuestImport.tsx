@@ -17,13 +17,14 @@ import { Link, useNavigate } from 'react-router-dom';
 import { aiApi, aiFeatures, manifestApi } from '../lib/api';
 import { isConsentDeclined } from '../lib/aiConsent';
 import { isNativeApp } from '../native/platform';
-import { MANIFEST_EXAMPLE, MANIFEST_FONT, MANIFEST_PARAMETERS, MAX_IMPORT, manifestBody, manifestGuide, parseManifest, type ManifestQuest } from '../lib/manifest';
+import { MANIFEST_EXAMPLE, MANIFEST_FONT, MANIFEST_PARAMETERS, MAX_IMPORT, importQuests, manifestBody, manifestGuide, parseManifest, type ManifestQuest } from '../lib/manifest';
 import { findDuplicate, titleKey } from '../lib/duplicates';
 import { sfxClick } from '../lib/sfx';
 import { useQuestStore } from '../store/useQuestStore';
 import { useToastStore } from '../components/toastStore';
 import { ArrowLeft, Bot, Check, ChevronDown, Copy, CornerDownRight, ListPlus, TriangleAlert } from 'lucide-react';
 import { PAGES, WORDS } from '../lib/names';
+import { planInputsChanged } from '../lib/planEvents';
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
@@ -181,12 +182,15 @@ export default function QuestImport() {
   const doImport = async () => {
     setBusy(true);
     try {
-      const res = await manifestApi.import(toImport);
+      // Each quest goes with the line it came from, so a refusal names the line (importQuests).
+      const res = await manifestApi.import(importQuests({ rows, quests: toImport }));
       await Promise.all([loadQuests(), counts.routines > 0 ? loadRecurring() : null]);
+      // The plan picks the new quests up by itself (round 3, X3.3).
+      planInputsChanged('quest-added');
       sfxClick();
       pushToast({
         title: `${plural(res.created, 'quest')} added`,
-        sub: res.steps > 0 ? `${plural(res.steps, 'step')} among them. ${WORDS.replan} to give them a time` : `${WORDS.replan} to give them a time`,
+        sub: res.steps > 0 ? `${plural(res.steps, 'step')} among them. The ${PAGES.plan.label} gives them a time` : `The ${PAGES.plan.label} gives them a time`,
         icon: ListPlus,
         variant: 'xp',
       });
@@ -421,7 +425,7 @@ export default function QuestImport() {
       </button>
 
       <p className="text-[13px] leading-snug text-(--color-muted)">
-        Nothing gets a time on the {PAGES.plan.label} until you press {WORDS.replan}. Either the whole list imports or none of it does.
+        The {PAGES.plan.label} gives the new quests a time as soon as they are in. Either the whole list imports or none of it does.
         {warned > 0 && ` ${warned === 1 ? '1 line has' : `${warned} lines have`} a note above: those parts were left at their default.`}
       </p>
     </div>

@@ -2,8 +2,9 @@
  * The floating "+" on a phone: add a quest from any main page.
  *
  * Mount it once in the app's layout (`<FAB />`) and it opens the quest editor
- * wherever the member is (lib/questEditor: the page's own editor if it has
- * one, else Today's). A page may also mount its own with an onClick; however
+ * over the page the member is on (lib/questEditor: the page's own editor if
+ * it has one, else the app-wide one in QuestOpenHost; Cancel leaves them
+ * there). A page may also mount its own with an onClick; however
  * many are mounted, only the first one draws, so there is never a second "+".
  */
 

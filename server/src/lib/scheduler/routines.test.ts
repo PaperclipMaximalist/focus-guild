@@ -140,4 +140,18 @@ describe('a routine with no hour steps aside for a deadline', () => {
     });
     expect(moved).toBeNull();
   });
+
+  it('steps aside only inside the working day; with no room before it ends it stays (S3.1)', () => {
+    const now = at(0, 9);
+    // Piano placed at 15:00, the day ends at 18:00.
+    const block: Block = { id: 'f-p', start: at(0, 15), end: at(0, 15) + 45 * MIN, type: 'fixed', taskId: null, locked: true, note: 'Daily: Practice piano' };
+    const base = { blocks: [block], fillers: [piano], now, workingHours: hours, tzOffsetMin: 0 };
+    // Due 17:30: 30 minutes of the day are left after it, too few for 45 minutes of piano.
+    expect(routinesAside({ ...base, shortfalls: [{ deadline: at(0, 17.5), shortMin: 45 }] })).toBeNull();
+    // Due 17:00: an hour is left, and the piano moves into it, ending by 18:00.
+    const moved = routinesAside({ ...base, shortfalls: [{ deadline: at(0, 17), shortMin: 45 }] })!;
+    expect(moved[0]!.start).toBeGreaterThanOrEqual(at(0, 17));
+    expect(moved[0]!.end).toBeLessThanOrEqual(at(0, 18));
+  });
 });
+

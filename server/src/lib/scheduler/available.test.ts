@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { availableUntilFromCheckIn, offerWorkingLater, WORK_UNTIL } from './available.js';
+import { availableUntilFromCheckIn, availableUntilFromSlider, holdUntilWindow, offerWorkingLater, windowStart, WORK_UNTIL } from './available.js';
 import type { Task } from './types.js';
 
 const MIN = 60_000;
@@ -16,8 +16,17 @@ const task = (id: string, deadline: number, over: Partial<Task> = {}): Task => (
 });
 
 describe('the fuel check sets the time available (SV7, WD3)', () => {
-  it('6 free hours at 08:03 means today stops at 14:03', () => {
-    expect(availableUntilFromCheckIn(at(8, 3), 360, tz, OFFICE)).toBe(at(14, 3));
+  it('6 free hours at 10:03, inside the working hours, means today stops at 16:03', () => {
+    expect(availableUntilFromCheckIn(at(10, 3), 360, tz, OFFICE)).toBe(at(16, 3));
+  });
+
+  it('before the working day the hours count from its start (W3.1): 6 hours at 08:03 run to 15:00', () => {
+    expect(availableUntilFromCheckIn(at(8, 3), 360, tz, OFFICE)).toBe(at(15));
+  });
+
+  it('three hours at 01:00 run 09:00 to 12:00, not through the night (X3.1)', () => {
+    expect(availableUntilFromCheckIn(at(1), 180, tz, OFFICE)).toBe(at(12));
+    expect(availableUntilFromSlider(at(1), 180, tz, OFFICE)).toBe(at(12));
   });
 
   it('is capped at the member’s local midnight', () => {
@@ -30,6 +39,35 @@ describe('the fuel check sets the time available (SV7, WD3)', () => {
 
   it('for hours that run past midnight, the cap is the close of the session', () => {
     expect(availableUntilFromCheckIn(at(23), 8 * 60, tz, { startHour: 22, endHour: 6 })).toBe(at(30));
+  });
+});
+
+describe('where the time available starts (round 3, contract 1)', () => {
+  it('at 01:00 with hours 9 to 18: 09:00 the same calendar day', () => {
+    expect(windowStart(at(1), tz, OFFICE)).toBe(at(9));
+  });
+
+  it('inside the working hours, and after they end (an evening session), it is now', () => {
+    expect(windowStart(at(9), tz, OFFICE)).toBe(at(9));
+    expect(windowStart(at(13, 20), tz, OFFICE)).toBe(at(13, 20));
+    expect(windowStart(at(21), tz, OFFICE)).toBe(at(21));
+  });
+
+  it('01:00 inside a 22 to 06 session is now', () => {
+    expect(windowStart(at(25), tz, { startHour: 22, endHour: 6 })).toBe(at(25));
+  });
+
+  it('the slider is not capped at midnight, the energy check is', () => {
+    expect(availableUntilFromSlider(at(23), 120, tz, OFFICE)).toBe(at(25));
+    expect(availableUntilFromCheckIn(at(23), 120, tz, OFFICE)).toBe(at(24));
+  });
+
+  it('holds every quest to the window start while it is ahead, and leaves later holds alone', () => {
+    const later = at(24 + 9);
+    const held = holdUntilWindow([task('a', at(30)), task('b', at(30), { notBefore: later })], at(9), at(1));
+    expect(held.map((t) => t.notBefore)).toEqual([at(9), later]);
+    const same = [task('c', at(30))];
+    expect(holdUntilWindow(same, at(13), at(13))).toBe(same);
   });
 });
 

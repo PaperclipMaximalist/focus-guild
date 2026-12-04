@@ -4,7 +4,7 @@
  * plugins are fakes; fetch is stubbed; lib/api.ts and native/auth.ts are real.
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({ keychain: new Map<string, string>() }));
 
@@ -57,6 +57,14 @@ async function load() {
   const deletion = await import('./accountDeletion');
   return { auth, api, deletion };
 }
+
+// Under load (the server suite running beside this one) the first dynamic import of these modules
+// can take longer than vitest's 5 s default (X3.8). Import them once before the tests, so each test's
+// fresh import after resetModules reuses the transformed code, and give every test more room.
+vi.setConfig({ testTimeout: 15_000 });
+beforeAll(async () => {
+  await load();
+}, 60_000);
 
 beforeEach(() => {
   h.keychain.clear();

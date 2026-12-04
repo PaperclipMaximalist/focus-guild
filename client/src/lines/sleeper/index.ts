@@ -18,7 +18,7 @@ const line: Line = {
   id: 'sleeper',
   name: 'Timber Line',
   journey: 'A log-cabin sleeper rolling through birch country at dusk, fairy lights up and something hot on the table.',
-  windowHint: 'The train stops at a lamp-lit halt while a block is boarding and pulls out when you finish a quest.',
+  windowHint: 'The train stops at a lamp-lit halt while a block is on and pulls out when you finish a quest.',
   swatch: ['#150D08', '#2E1E12', '#F2C14E'],
   order: 3,
   scene,

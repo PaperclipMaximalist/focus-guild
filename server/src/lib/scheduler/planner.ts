@@ -32,6 +32,7 @@ import { explainPlan } from './explain.js';
 import { DEFAULT_SCORE_WEIGHTS, restPolicy } from './config.js';
 import { packDays } from './pack.js';
 import { buildDay } from './constructor.js';
+import { orderSteps } from './steps.js';
 import { userHourOf, userMidnightUtc } from './tz.js';
 import type {
   Block,
@@ -102,6 +103,16 @@ export function priorityScore(task: Task, now: number): number {
   const tierBoost = Math.max(0, (task.urgencyMultiplier ?? 1) - 1);
 
   return urgency * 4 + impact * 2 + staleness * 1 + tierBoost * 3;
+}
+
+/**
+ * The member's priority tier as the planner sees it: 2 = High, 1 = normal,
+ * 0 = Low. The adapter marks the tier in `urgencyMultiplier` (High lifts it
+ * to at least 1.4, Low caps it at 0.7); budget.ts triage reads it the same way.
+ */
+export function tierRank(task: Pick<Task, 'urgencyMultiplier'>): 0 | 1 | 2 {
+  const m = task.urgencyMultiplier ?? 1;
+  return m >= 1.39 ? 2 : m <= 0.71 ? 0 : 1;
 }
 
 function compareTie(a: Task, b: Task): number {
@@ -667,7 +678,9 @@ export function plan(inputs: PlanInputs): SchedulerResult {
   // breaks; the client visualizes the energy-meter dip and the user decides.
   // The reasons are written last, from the whole plan: what a block may say
   // ("this finishes it", "no sharper time left") depends on every other one.
-  const schedule = explainPlan(sortBlocks([...immovable, ...allWorkBlocks]), tasks, days, issues, config, now);
+  // A quest's steps in the order they are listed (steps.ts).
+  const ordered = orderSteps(allWorkBlocks, tasks, now, (piece) => ({ ...piece, id: idGen() }));
+  const schedule = explainPlan(sortBlocks([...immovable, ...ordered]), tasks, days, issues, config, now);
   return {
     schedule,
     feasibilityReport: { ok: issues.length === 0, issues },

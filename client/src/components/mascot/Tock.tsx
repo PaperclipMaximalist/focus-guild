@@ -37,12 +37,15 @@ function loadTockArt(): Promise<CourierModule> {
   return loading;
 }
 
-/** The part of the drawing's 512 square the full figure is shown in: every pose fits. */
-const FIGURE_VB = '24 0 464 504';
-const FIGURE_ASPECT = 464 / 504;
+/** The part of the drawing the full figure is shown in: every pose fits, the cheer's jump too (R3.11). */
+const FIGURE_VB = '24 -24 464 528';
+const FIGURE_ASPECT = 464 / 528;
 const HEAD_ASPECT = 256 / 216;
 /** How long a ring takes to ease to a new value. */
 const RING_MS = 600;
+/** A ring that rises this soon after a seal pulses once. */
+const PULSE_WINDOW_MS = 4000;
+const PULSE_MS = 760;
 
 type Rings = readonly [number, number, number];
 const EMPTY: Rings = [0, 0, 0];
@@ -54,6 +57,12 @@ export interface TockProps {
   pose?: TockPose;
   /** The three day rings, 0 to 1 (full figure only). */
   rings?: Rings;
+  /** Rings that ask nothing today, drawn dim (full figure only). */
+  dim?: readonly [boolean, boolean, boolean];
+  /** Bumped on every seal: a ring that rises just after it pulses once (full figure only). */
+  seal?: number;
+  /** Wave the far arm (a newcomer's hello; full figure only). */
+  wave?: boolean;
   /** The small head mark instead of the full figure. */
   headOnly?: boolean;
   /** Read out by screen readers; leave out when the words beside the drawing say it. */
@@ -66,11 +75,44 @@ const prefersReduced = () =>
 
 const easeOut = (t: number) => 1 - Math.pow(1 - t, 3);
 
-function Figure({ size, face, pose, rings, pid }: { size: number; face: TockFace; pose: TockPose; rings: Rings; pid: string }) {
+interface FigureProps {
+  size: number;
+  face: TockFace;
+  pose: TockPose;
+  rings: Rings;
+  pid: string;
+  dim?: readonly [boolean, boolean, boolean];
+  seal?: number;
+  wave?: boolean;
+}
+
+function Figure({ size, face, pose, rings, pid, dim, seal = 0, wave = false }: FigureProps) {
   const [mod, setMod] = useState<CourierModule | null>(art);
   const host = useRef<HTMLDivElement | null>(null);
   // The rings as they are on screen now, so a redraw (a new pose) starts from them.
   const shown = useRef<number[]>([...EMPTY]);
+  // When the last seal came (performance.now()), so the ring it raised pulses.
+  const sealAt = useRef(-Infinity);
+  const pulseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const firstSeal = useRef(seal);
+  useEffect(() => {
+    if (seal !== firstSeal.current) sealAt.current = performance.now();
+  }, [seal]);
+  useEffect(() => () => {
+    if (pulseTimer.current) clearTimeout(pulseTimer.current);
+  }, []);
+
+  // Back from the stamp to standing: a short settle rather than a cut.
+  const prevPose = useRef(pose);
+  const [settle, setSettle] = useState(false);
+  useEffect(() => {
+    const was = prevPose.current;
+    prevPose.current = pose;
+    if (was !== 'stamp' || pose === 'stamp' || prefersReduced()) return;
+    setSettle(true);
+    const t = setTimeout(() => setSettle(false), 300);
+    return () => clearTimeout(t);
+  }, [pose]);
 
   useEffect(() => {
     if (mod) return;
@@ -106,6 +148,15 @@ function Figure({ size, face, pose, rings, pid }: { size: number; face: TockFace
     const from = [...shown.current];
     const to = [r1, r2, r3];
     if (from.every((v, i) => v === to[i])) return;
+    // A ring a seal just raised pulses once (not on the first load, not under reduced motion).
+    const rose = to.map((v, i) => (v > from[i]! + 0.001 ? String(i + 1) : '')).filter(Boolean);
+    if (rose.length && performance.now() - sealAt.current < PULSE_WINDOW_MS && !prefersReduced()) {
+      el.removeAttribute('data-pulse');
+      void el.getBoundingClientRect(); // restart the animation if it is still running
+      el.setAttribute('data-pulse', rose.join(' '));
+      if (pulseTimer.current) clearTimeout(pulseTimer.current);
+      pulseTimer.current = setTimeout(() => el.removeAttribute('data-pulse'), PULSE_MS);
+    }
     if (prefersReduced()) {
       shown.current = to;
       mod.setRingValues(el, to);
@@ -127,13 +178,17 @@ function Figure({ size, face, pose, rings, pid }: { size: number; face: TockFace
     <div
       ref={host}
       className="tock-art"
+      data-pose={pose}
+      data-dim={dim ? dim.map((d, i) => (d ? String(i + 1) : '')).filter(Boolean).join(' ') || undefined : undefined}
+      data-wave={wave || undefined}
+      data-settle={settle || undefined}
       style={{ width: Math.round(size * FIGURE_ASPECT), height: size }}
       dangerouslySetInnerHTML={html}
     />
   );
 }
 
-function TockImpl({ size, face = 'idle', pose = 'hero', rings = EMPTY, headOnly = false, title, className }: TockProps) {
+function TockImpl({ size, face = 'idle', pose = 'hero', rings = EMPTY, dim, seal, wave, headOnly = false, title, className }: TockProps) {
   // Ids in the drawing must be unique on the page and safe in url(#...).
   const pid = 't' + useId().replace(/[^a-zA-Z0-9]/g, '');
   // Memoised as the { __html } object itself, so a re-render never redraws it.
@@ -150,7 +205,7 @@ function TockImpl({ size, face = 'idle', pose = 'hero', rings = EMPTY, headOnly 
           dangerouslySetInnerHTML={head}
         />
       ) : (
-        <Figure size={size} face={face} pose={pose} rings={rings} pid={pid} />
+        <Figure size={size} face={face} pose={pose} rings={rings} pid={pid} dim={dim} seal={seal} wave={wave} />
       )}
     </span>
   );

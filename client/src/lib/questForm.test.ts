@@ -6,10 +6,13 @@ import {
   changedFields,
   checkForm,
   createFields,
+  draftText,
   formFromQuest,
+  isBlankForm,
   kindOf,
   plannedStart,
   questBody,
+  readDraft,
   saveProblem,
   savedNotice,
   timeOfDeadline,
@@ -209,8 +212,8 @@ describe('after a save, the notice says where it went (QT4)', () => {
     note: null,
   });
 
-  it('names Rounds, Hour logs, the quest a step went under, or the planned time', () => {
-    expect(addedNotice({ kind: 'routine' })).toBe('Added to Rounds');
+  it('names Routines, Hour logs, the quest a step went under, or the planned time', () => {
+    expect(addedNotice({ kind: 'routine' })).toBe('Added to Routines');
     expect(addedNotice({ kind: 'log' })).toBe('Added to Hour logs');
     expect(addedNotice({ kind: 'todo', parentTitle: 'Trip' })).toBe('Added as a step of “Trip”');
     expect(addedNotice({ kind: 'todo', planned: new Date(2026, 8, 18, 9, 0), now: NOW })).toBe('Added, planned for Fri 9:00');
@@ -231,7 +234,7 @@ describe('after a save, the notice says where it went (QT4)', () => {
 
   it('says where an edited quest is when its kind changed', () => {
     expect(savedNotice('todo', 'todo')).toBe('Changes saved');
-    expect(savedNotice('todo', 'routine')).toMatch(/Rounds/);
+    expect(savedNotice('todo', 'routine')).toBe('Saved. It is under Routines now');
     expect(savedNotice('routine', 'log')).toMatch(/Hour logs/);
   });
 });
@@ -243,5 +246,31 @@ describe('a deadline can have a time (QT15)', () => {
     expect(timeOfDeadline(withTime(day, '09:00'))).toBe('09:00');
     expect(withTime(new Date(2026, 8, 17, 9, 0), '')).toEqual(day);
     expect(timeOfDeadline(null)).toBe('');
+  });
+});
+
+describe('the new-quest draft (N3.13)', () => {
+  it('a blank form is not a draft; a title or any choice is', () => {
+    expect(isBlankForm(blankForm(NOW), NOW)).toBe(true);
+    expect(isBlankForm({ ...blankForm(NOW), title: 'Email professor' }, NOW)).toBe(false);
+    expect(isBlankForm({ ...blankForm(NOW), kind: 'routine' }, NOW)).toBe(false);
+    expect(isBlankForm({ ...blankForm(NOW), title: '   ' }, NOW)).toBe(true);
+  });
+
+  it('comes back as it was typed, deadline included', () => {
+    const f: QuestForm = { ...blankForm(NOW), title: 'Email professor about extension', hours: '0.5', priorityTier: 'HIGH', deadline: new Date(2026, 8, 18, 17, 0), tags: ['uni'] };
+    expect(readDraft(draftText(f), NOW)).toEqual(f);
+  });
+
+  it('offers nothing for an empty, broken or blank draft', () => {
+    expect(readDraft(null, NOW)).toBeNull();
+    expect(readDraft('{not json', NOW)).toBeNull();
+    expect(readDraft('42', NOW)).toBeNull();
+    expect(readDraft(draftText(blankForm(NOW)), NOW)).toBeNull();
+  });
+
+  it('a field of the wrong type takes the blank value', () => {
+    const d = readDraft(JSON.stringify({ title: 'Read', kind: 'party', hours: 3, tags: 'x', deadline: 'never' }), NOW)!;
+    expect(d).toEqual({ ...blankForm(NOW), title: 'Read' });
   });
 });

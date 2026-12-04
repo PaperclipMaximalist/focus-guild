@@ -20,13 +20,47 @@ const MS_PER_MIN = 60_000;
 const SAME_TIME_MS = 5 * MS_PER_MIN;
 
 /**
+ * Where "the time I have today" starts (W3.1, N3.2, X3.1): the start of
+ * today's working hours while it is still ahead, else now. Asked at 01:00
+ * with hours 9 to 18, three hours means 09:00 to 12:00, not 01:00 to 04:00.
+ * During the working hours, or after they end (an evening session is a real
+ * choice), it is now. For hours that run past midnight, 01:00 inside a 22 to
+ * 06 session is now; the day is the one the session started on.
+ */
+export function windowStart(now: number, tzOffsetMin: number, hours: HoursWindow): number {
+  const { start } = workWindowUtc(workDayMidnightUtc(now, tzOffsetMin, hours), hours);
+  return now < start ? start : now;
+}
+
+/**
  * When today's work stops after a fuel check that says `minutes` are free:
- * that long from now, but never past the end of the member's day (their
- * local midnight, or the close of a session that runs past midnight).
+ * that long from the window's start (windowStart), but never past the end of
+ * the member's day (their local midnight, or the close of a session that runs
+ * past midnight).
  */
 export function availableUntilFromCheckIn(now: number, minutes: number, tzOffsetMin: number, hours: HoursWindow): number {
   const dayEnd = workDayEndUtc(now, tzOffsetMin, hours);
-  return Math.min(now + Math.max(0, Math.round(minutes)) * MS_PER_MIN, dayEnd);
+  return Math.min(windowStart(now, tzOffsetMin, hours) + Math.max(0, Math.round(minutes)) * MS_PER_MIN, dayEnd);
+}
+
+/**
+ * The slider's end: `minutes` from the window's start (POST
+ * /schedule/:id/available). Not capped at midnight, as before: the slider
+ * may run a session past it.
+ */
+export function availableUntilFromSlider(now: number, minutes: number, tzOffsetMin: number, hours: HoursWindow): number {
+  return windowStart(now, tzOffsetMin, hours) + Math.max(0, Math.round(minutes)) * MS_PER_MIN;
+}
+
+/**
+ * No work for today before the window starts: each quest waits until `from`
+ * (its `notBefore`), which every pass of the planner honours. With the
+ * slider set in the night the planner's own day starts at now, and this is
+ * what keeps 01:00 free. Returns the tasks as they were when `from` is now.
+ */
+export function holdUntilWindow<T extends Task>(tasks: T[], from: number, now: number): T[] {
+  if (!(from > now)) return tasks;
+  return tasks.map((t) => ((t.notBefore ?? 0) >= from ? t : { ...t, notBefore: from }));
 }
 
 /** The suggestion that offers working on until `until` today (the client shows "Work until 11:59 PM"). */

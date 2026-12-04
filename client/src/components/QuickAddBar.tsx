@@ -8,21 +8,33 @@
  * so there's no mystery about what Enter will create, and names what it could
  * not read. The category guessed from the first word is a chip that can be
  * tapped to change. The created quest auto-slots into the schedule via
- * useQuestStore.add's insert hook; the notice says where it went.
+ * useQuestStore.add's insert hook; the notice says where it went, once the
+ * re-plan has it (lib/addedWhere, W3.3).
+ *
+ * A meeting, call, class or shift typed with a time ("team meeting at 2pm 1h",
+ * "lecture 10-11am") is a busy time, not a quest (W3.6): the preview says
+ * "Busy 2:00 PM to 3:00 PM", Enter saves it through the busy store (which
+ * tells the plan), and the notice offers Undo.
  */
 
 import { useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useQuestStore } from '../store/useQuestStore';
-import { useScheduleStore } from '../store/useScheduleStore';
 import { useToastStore } from './toastStore';
-import { CATEGORY_NAMES, CATEGORY_ORDER, QUICK_EXAMPLES, parseQuickAdd, questFields, type Category } from '../lib/quickAdd';
-import { plannedStart } from '../lib/questForm';
+import { useBusyStore } from '../store/useBusyStore';
+import { CATEGORY_NAMES, CATEGORY_ORDER, QUICK_EXAMPLES, busySpan, clockFull, parseQuickAdd, questFields, type BusyParse, type Category } from '../lib/quickAdd';
 import { quickAddNotice } from './quickAddNotice';
+import { placedNotice, whereItLanded } from '../lib/addedWhere';
+import { WORDS } from '../lib/names';
+import { isLate } from '../lib/questState';
 import { sfxClick } from '../lib/sfx';
 import { findDuplicate } from '../lib/duplicates';
 import { formatDeadline } from '../lib/formatters';
-import { CornerDownLeft, Swords, TriangleAlert, Plus } from 'lucide-react';
+import { CalendarClock, CornerDownLeft, Swords, TriangleAlert, Plus } from 'lucide-react';
+
+/** A busy line for the help under the box: the one kind of line that is not a quest. */
+const BUSY_EXAMPLE = 'meeting 2-3pm';
+const CHIP_LOOK = { background: 'color-mix(in srgb, var(--color-primary) 14%, transparent)', color: 'var(--color-primary)' };
 
 export function QuickAddBar() {
   const add = useQuestStore((s) => s.add);
@@ -35,16 +47,17 @@ export function QuickAddBar() {
   /** A category picked by tapping the chip; it outranks the guess until the box is cleared. */
   const [pickedCategory, setPickedCategory] = useState<Category | null>(null);
 
-  const parsed = useMemo(() => parseQuickAdd(text), [text]);
-  const ready = parsed.title.length > 0;
+  const parsed = useMemo(() => parseQuickAdd(text, new Date(), { busy: true }), [text]);
+  const busyTime = parsed.busy ?? null;
+  const ready = parsed.title.length > 0 || !!busyTime;
   const category = pickedCategory ?? parsed.category;
 
-  // Already on the list: an active quest, or failing that a round. It never blocks adding.
-  const dupQuest = useMemo(() => findDuplicate(parsed.title, quests), [parsed.title, quests]);
-  const dupRound = useMemo(() => (dupQuest ? undefined : findDuplicate(parsed.title, rounds)), [parsed.title, dupQuest, rounds]);
+  // Already on the list: an active quest, or failing that a routine. It never blocks adding.
+  const dupQuest = useMemo(() => (busyTime ? undefined : findDuplicate(parsed.title, quests)), [busyTime, parsed.title, quests]);
+  const dupRound = useMemo(() => (busyTime || dupQuest ? undefined : findDuplicate(parsed.title, rounds)), [busyTime, parsed.title, dupQuest, rounds]);
   const dup = dupQuest ?? dupRound;
   const dupNote = dup
-    ? `Already on your list: “${dup.title}”${dupQuest ? (dupQuest.deadline ? ` · ${formatDeadline(dupQuest.deadline)}` : '') : ' · a round'}`
+    ? `Already on your list: “${dup.title}”${dupQuest ? (dupQuest.deadline ? ` · ${formatDeadline(dupQuest.deadline)}` : '') : ` · a ${WORDS.routine.toLowerCase()}`}`
     : null;
 
   /** Tap the category chip: the next category round. */
@@ -53,9 +66,43 @@ export function QuickAddBar() {
     setPickedCategory(CATEGORY_ORDER[(CATEGORY_ORDER.indexOf(now) + 1) % CATEGORY_ORDER.length]!);
   };
 
+  /** Save a busy time, then say so with Undo. */
+  const addBusy = async (b: BusyParse) => {
+    const entry = await useBusyStore.getState().add(
+      b.days ? { title: b.title, startMin: b.startMin, endMin: b.endMin, days: b.days } : { title: b.title, startMin: b.startMin, endMin: b.endMin, date: b.date! },
+    );
+    sfxClick();
+    setText('');
+    setPickedCategory(null);
+    pushToast({
+      icon: CalendarClock,
+      title: `${WORDS.busy} ${b.dayLabel === 'today' ? '' : `${b.dayLabel} `}${busySpan(b.startMin, b.endMin)}: ${b.title}`,
+      sub: 'Work is planned around it.',
+      variant: 'xp',
+      action: {
+        label: 'Undo',
+        run: () => {
+          useBusyStore.getState().remove(entry.id).catch(() => {
+            pushToast({ icon: TriangleAlert, title: 'Could not undo that', sub: 'The busy time is still there. Remove it on the Plan.', variant: 'error' });
+          });
+        },
+      },
+    });
+  };
+
   const submit = async () => {
     if (!ready || busy) return;
     setBusy(true);
+    if (busyTime) {
+      try {
+        await addBusy(busyTime);
+      } catch {
+        pushToast({ icon: TriangleAlert, title: 'Could not add that busy time', sub: 'Your text is still in the box. Try again.', variant: 'error' });
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     try {
       const fields = { ...questFields(parsed), ...(pickedCategory ? { category: pickedCategory } : {}) };
       const created = await add(fields);
@@ -76,12 +123,18 @@ export function QuickAddBar() {
             },
           },
         });
+      } else if (kind === 'todo' && !isLate(created)) {
+        // Free the box at once; the notice follows when the plan has the quest.
+        const title = parsed.title;
+        const tier = created.priorityTier ?? fields.priorityTier ?? null;
+        void whereItLanded(created.id).then((planned) => {
+          pushToast({ icon: Swords, ...placedNotice({ planned, title, priorityTier: tier }), variant: 'xp' });
+        });
       } else {
-        const planned = kind === 'todo' ? plannedStart(useScheduleStore.getState().schedule, created.id) : null;
         pushToast({
           icon: Swords,
           // A deadline already behind it: say it is under Late, not "Added" with no place.
-          title: quickAddNotice({ kind, created, planned }),
+          title: quickAddNotice({ kind, created, planned: null }),
           sub: parsed.title,
           variant: 'xp',
         });
@@ -95,7 +148,7 @@ export function QuickAddBar() {
     }
   };
 
-  const showPreview = text.trim() && (parsed.chips.length > 0 || parsed.warnings.length > 0 || parsed.unread.length > 0 || dupNote);
+  const showPreview = text.trim() && (busyTime || parsed.chips.length > 0 || parsed.warnings.length > 0 || parsed.unread.length > 0 || dupNote);
 
   return (
     <div className="mt-3 rounded-(--radius-card) border border-(--color-border-strong) bg-(--color-bg) py-2 pl-3.5 pr-2 transition-colors focus-within:border-(--color-primary)">
@@ -108,7 +161,8 @@ export function QuickAddBar() {
             if (!e.target.value.trim()) setPickedCategory(null);
           }}
           onKeyDown={(e) => { if (e.key === 'Enter') void submit(); }}
-          placeholder={`Jot a quest… ${QUICK_EXAMPLES[0]}`}
+          // Short enough to show whole in a phone's box (S3.14).
+          placeholder={`e.g. ${QUICK_EXAMPLES[0]}`}
           aria-label="Jot down a quest"
           aria-describedby={text.trim() ? 'quick-add-preview' : 'quick-add-help'}
           className="h-9 min-w-0 flex-1 bg-transparent text-[16px] outline-none placeholder:text-(--color-muted)"
@@ -131,7 +185,7 @@ export function QuickAddBar() {
 
       {!text.trim() && (
         <p id="quick-add-help" className="mt-1 pl-7 text-[11px]" style={{ color: 'var(--color-muted)' }}>
-          Try: {QUICK_EXAMPLES.slice(1).join(' · ')}
+          Try: {[...QUICK_EXAMPLES.slice(1), BUSY_EXAMPLE].join(' · ')}
         </p>
       )}
 
@@ -144,12 +198,31 @@ export function QuickAddBar() {
             exit={{ height: 0, opacity: 0 }}
             className="overflow-hidden"
           >
+            {busyTime ? (
+              <div id="quick-add-preview" className="mt-2 flex flex-wrap items-center gap-1.5 pl-7">
+                <span className="text-[11px]" style={{ color: 'var(--color-muted)' }}>
+                  {busyTime.title}
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold" style={CHIP_LOOK}>
+                  <CalendarClock size={11} aria-hidden /> {WORDS.busy} {clockFull(busyTime.startMin)} to {clockFull(busyTime.endMin)}
+                </span>
+                {busyTime.dayLabel !== 'today' && (
+                  <span className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold" style={CHIP_LOOK}>
+                    {busyTime.dayLabel}
+                  </span>
+                )}
+                <span className="w-full text-[0.65rem]" style={{ color: 'var(--color-muted)' }}>
+                  A busy time: nothing is planned over it.
+                </span>
+              </div>
+            ) : (
+            <>
             <div id="quick-add-preview" className="mt-2 flex flex-wrap items-center gap-1.5 pl-7">
               <span className="text-[11px]" style={{ color: 'var(--color-muted)' }}>
                 {parsed.title || '(no title yet)'}
               </span>
               {parsed.chips.map((c, i) => {
-                const look = { background: 'color-mix(in srgb, var(--color-primary) 14%, transparent)', color: 'var(--color-primary)' };
+                const look = CHIP_LOOK;
                 if (c.key === 'category' && category) {
                   return (
                     // The whole 44px row is the target; the chip inside looks like the others.
@@ -189,6 +262,8 @@ export function QuickAddBar() {
                 {w}
               </p>
             ))}
+            </>
+            )}
           </motion.div>
         )}
       </AnimatePresence>

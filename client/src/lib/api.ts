@@ -578,7 +578,8 @@ export const api = {
     hours: (id: string) =>
       request<{ loggedMinutes: number; entries: TimeEntry[] }>(`/quests/${id}/hours`),
     /** Write down time spent. `date` is a local `YYYY-MM-DD`; leave it out for now. */
-    logHours: (id: string, input: { minutes: number; note?: string; date?: string }) =>
+    /** `idempotencyKey`: one per entry, so a retried send is not counted twice. */
+    logHours: (id: string, input: { minutes: number; note?: string; date?: string; idempotencyKey?: string }) =>
       request<LogHoursResult>(`/quests/${id}/hours`, {
         method: 'POST',
         body: JSON.stringify({ ...input, tz: new Date().getTimezoneOffset() }),
@@ -635,8 +636,12 @@ export const api = {
     uncompleteDaily: (id: string) =>
       request<UncompleteQuestResult>(`/quests/${id}/uncomplete-daily?tz=${tzOffset()}`, { method: 'POST' }),
     /** Log focused minutes against a quest (feeds progress and estimate calibration). */
-    focus: (id: string, minutes: number) =>
-      request<Quest>(`/quests/${id}/focus`, { method: 'POST', body: JSON.stringify({ minutes }) }),
+    /** `idempotencyKey`: one per session (crypto.randomUUID()), so a retried send is not counted twice. */
+    focus: (id: string, minutes: number, idempotencyKey?: string) =>
+      request<Quest>(`/quests/${id}/focus`, {
+        method: 'POST',
+        body: JSON.stringify(idempotencyKey ? { minutes, idempotencyKey } : { minutes }),
+      }),
     notToday: (id: string) =>
       request<Quest>(`/quests/${id}/not-today`, { method: 'POST' }),
     /** Undo a "Not today": the quest is current again. */
@@ -656,7 +661,8 @@ export const api = {
   checkin: {
     today: (clerkId = getCurrentClerkId()) =>
       request<CheckIn | null>(`/checkin/today/${clerkId}`),
-    submit: (input: { energyLevel: number; availableMinutes: number }, clerkId = getCurrentClerkId()) =>
+    /** `availableMinutes: null` saves the energy level only: the time available stays as it is. */
+    submit: (input: { energyLevel: number; availableMinutes: number | null }, clerkId = getCurrentClerkId()) =>
       request<CheckIn>('/checkin', { method: 'POST', body: JSON.stringify({ clerkId, ...input }) }),
   },
   schedule: {
@@ -679,10 +685,11 @@ export const api = {
         method: 'POST',
         body: JSON.stringify({ minutes, tzOffsetMin: tzOffset() }),
       }),
-    replan: (clerkId = getCurrentClerkId()) =>
+    /** `fillToday`: also fill today's free time ("Fill the rest of today"). */
+    replan: (opts: { fillToday?: boolean } = {}, clerkId = getCurrentClerkId()) =>
       request<ScheduleResponse>(`/schedule/${clerkId}/replan`, {
         method: 'POST',
-        body: JSON.stringify({ tzOffsetMin: tzOffset() }),
+        body: JSON.stringify({ tzOffsetMin: tzOffset(), ...(opts.fillToday ? { fillToday: true } : {}) }),
       }),
     edit: (edit: ScheduleEdit, clerkId = getCurrentClerkId()) =>
       request<ScheduleResponse>(`/schedule/${clerkId}/edit`, {
@@ -713,13 +720,14 @@ export const api = {
       request<{ defaults: SchedulerConfigShape; overrides: Partial<SchedulerConfigShape> }>(
         '/settings',
       ),
+    /** `replanned`: the server re-made the plan with the new settings. */
     save: (overrides: Partial<SchedulerConfigShape>) =>
-      request<{ overrides: Partial<SchedulerConfigShape> }>('/settings', {
+      request<{ overrides: Partial<SchedulerConfigShape>; replanned?: boolean }>('/settings', {
         method: 'PUT',
         body: JSON.stringify(overrides),
       }),
     reset: () =>
-      request<{ overrides: Record<string, never> }>('/settings', { method: 'DELETE' }),
+      request<{ overrides: Record<string, never>; replanned?: boolean }>('/settings', { method: 'DELETE' }),
   },
   tracker: {
     /** One call for everything the tracker page renders. */
@@ -1036,6 +1044,27 @@ export interface AvailableTime {
   minutes: number;
   until: string | null;
   set: boolean;
+  /** When the window starts (ISO): the work start while it is still ahead, else now. */
+  from?: string;
+}
+
+/** The server's own count of today (todaySummary.ts): what the Plan's free-time card reads. */
+export interface TodaySummary {
+  dayOff: boolean;
+  availableMin: number;
+  plannedMin: number;
+  openMin: number;
+  usedShare: number;
+  waitingMin: number;
+  canFill: boolean;
+  /** Minutes of focus and hours logged today, in the member's day. */
+  loggedMin?: number;
+}
+
+export interface PlanDay {
+  /** Local `YYYY-MM-DD`. */
+  date: string;
+  dayOff: boolean;
 }
 
 export interface ScheduleResponse {
@@ -1049,6 +1078,9 @@ export interface ScheduleResponse {
   feasibilityReport: { ok: boolean; issues: FeasibilityIssue[] };
   generatedAt: string | null;
   insights?: PlanInsights | null;
+  summary?: { today: TodaySummary };
+  /** The plan's days, with the days off marked. */
+  days?: PlanDay[];
 }
 
 /** Mirrors server lib/scheduler/insights.ts: what the plan can't say by itself. */

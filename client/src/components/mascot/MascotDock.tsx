@@ -3,14 +3,23 @@
  * the phone's top bar, and at the foot of the sidebar on a wide screen.
  * Either way it sits on the app's chrome, never on top of the page.
  *
- * Its face follows the mascot store's mood (faceForMood in tockDay.ts). Tap
- * it for a word of encouragement (and a blip). Tap its speech line to
- * dismiss it early. Lines also clear themselves after a few seconds.
+ * Its face: the reaction's face while one plays (the mascot store's mood,
+ * faceForMood in tockDay.ts), otherwise the Today panel's resting face (the
+ * store's restingFace), so two Tocks on one page agree (R3.10). Tap it for a
+ * word of encouragement (and a blip). Tap its speech line to dismiss it
+ * early. Lines also clear themselves after a few seconds.
  *
- * On a phone the line shows under the top bar, never over the rank, XP and
- * streak in it (NV15). And a phone shows one notice at a time: while a toast
- * is up, Tock's face still changes but it keeps its line to itself, unless
- * the member tapped it, because then they asked.
+ * Where the line shows (R3.6, R3.12): on a phone inside the top bar's row,
+ * beside the head, over the rank while it is up (two short lines at most),
+ * so it never covers a page's title. On a wide screen above the head,
+ * inside the 240 px sidebar, wrapping to two or three lines. And a phone
+ * shows one notice at a time: while a toast is up, Tock's face still
+ * changes but it keeps its line to itself, unless the member tapped it,
+ * because then they asked.
+ *
+ * A seal on any page ("fg:departed", sent at the tap): the head gives a
+ * short stamp nod with the proud face, and the seal's "tock" plays (if sound
+ * is on). Reduced motion: the face only.
  *
  * Level-ups, achievements and streak milestones already announce themselves
  * as toasts from several pages, so rather than threading a mascot call
@@ -26,29 +35,68 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { useLocation } from 'react-router-dom';
 import { Tock } from './Tock';
 import { faceForMood } from './tockDay';
+import type { TockFace } from './tockShapes';
 import { useMascotStore } from '../../store/useMascotStore';
 import { useToastStore } from '../toastStore';
 import { useUserStore } from '../../store/useUserStore';
-import { greetingFor } from '../../lib/mascotLines';
-import { sfxClick } from '../../lib/sfx';
+import { useQuestStore } from '../../store/useQuestStore';
+import { greetingFor, type MascotEvent } from '../../lib/mascotLines';
+import { PAGES } from '../../lib/names';
+import { trophyCount } from '../../lib/completionNotice';
+import { sfxClick, sfxTock } from '../../lib/sfx';
 
 // The key keeps its old name, so a member already greeted this session isn't greeted again.
 const GREETED_KEY = 'fg:duck-greeted';
+const GREET_DELAY_MS = 1400;
+/** How long the head keeps the proud face after a seal. */
+const SEAL_FACE_MS = 1600;
 // Focused, full-screen flows Tock shouldn't sit on top of.
 const HIDDEN_ROUTES = new Set(['/checkin']);
 /** Below this Tock sits in the phone's top bar (Tailwind's lg). */
 const PHONE_QUERY = '(max-width: 1023.98px)';
+/** Where the phone's line starts: right of the head (the dock sits 8 px in; the head is 48 px). */
+const PHONE_LINE_LEFT = 52;
 
 const onPhone = () => typeof window !== 'undefined' && !!window.matchMedia?.(PHONE_QUERY).matches;
 
+/**
+ * On a phone the line covers the rank, and stops where the rank stops (the
+ * streak and the bar's buttons stay in view). Measured when the line shows.
+ */
+function fitPhoneLine(el: HTMLElement | null) {
+  if (!el || !onPhone()) return;
+  const rank = document.querySelector(`.app-topbar a[href="${PAGES.progress.path}"]`);
+  const dock = el.closest('[data-mascot-dock]');
+  const width = rank && dock
+    ? `${Math.max(120, Math.round(rank.getBoundingClientRect().right - dock.getBoundingClientRect().left - PHONE_LINE_LEFT))}px`
+    : 'calc(100vw - 13rem)';
+  el.style.width = width;
+  el.style.maxWidth = width;
+}
+
+/** The first hello: who Tock is for a brand-new member, otherwise the hour's greeting. */
+function greeting(): MascotEvent {
+  const user = useUserStore.getState().user;
+  const q = useQuestStore.getState();
+  // Only when the lists say so: a member whose lists are not loaded yet gets the hour's greeting.
+  const nothingYet = q.loaded && q.quests.length === 0 && q.completed.length === 0 && q.recurring.length === 0;
+  if (user && user.totalXP === 0 && nothingYet) return 'welcome';
+  return greetingFor(new Date().getHours());
+}
+
 export function MascotDock() {
   const { enabled, mood, message, beat, react, dismiss } = useMascotStore();
-  const face = faceForMood(mood);
+  const restingFace = useMascotStore((s) => s.restingFace);
   const { pathname } = useLocation();
   // The reaction (by its beat) whose line is kept quiet because a toast is up.
   const [mutedBeat, setMutedBeat] = useState<number | null>(null);
   // The reaction the member asked for by tapping Tock: always said.
   const pokedBeat = useRef<number | null>(null);
+  // A seal's nod: bumped per seal; the proud face holds while `sealing`.
+  const [sealBeat, setSealBeat] = useState(0);
+  const [sealing, setSealing] = useState(false);
+
+  const face: TockFace = sealing ? 'proud' : message ? faceForMood(mood) : (restingFace ?? faceForMood(mood));
 
   // One notice at a time on a phone: a toast arriving quiets the line on
   // screen, and a line arriving while a toast is up stays quiet.
@@ -71,16 +119,24 @@ export function MascotDock() {
     };
   }, []);
 
-  // One hello per browser session, not per page change.
+  // One hello per browser session, not per page change. The key is written
+  // when the hello is said, so a mount that is undone before then (React's
+  // StrictMode in development runs effects twice) still greets (R3.8).
   useEffect(() => {
     if (!enabled) return;
     try {
       if (sessionStorage.getItem(GREETED_KEY)) return;
-      sessionStorage.setItem(GREETED_KEY, '1');
     } catch {
       // Storage blocked: greet anyway, it's only once per mount.
     }
-    const t = setTimeout(() => react(greetingFor(new Date().getHours())), 1400);
+    const t = setTimeout(() => {
+      try {
+        sessionStorage.setItem(GREETED_KEY, '1');
+      } catch {
+        // Not remembered: at worst a second hello in another mount.
+      }
+      react(greeting());
+    }, GREET_DELAY_MS);
     return () => clearTimeout(t);
   }, [enabled, react]);
 
@@ -91,7 +147,7 @@ export function MascotDock() {
         const fresh = state.toasts.filter((t) => !prev.toasts.some((p) => p.id === t.id));
         for (const t of fresh) {
           if (t.variant === 'levelup') react('levelUp');
-          else if (t.variant === 'badge') react('achievement');
+          else if (t.variant === 'badge') react('achievement', trophyCount(t.title));
           else if (t.variant === 'streak') {
             const n = useUserStore.getState().user?.currentStreak ?? 0;
             if (n >= 2) react('streak', n);
@@ -101,11 +157,39 @@ export function MascotDock() {
     [react],
   );
 
-  if (!enabled || HIDDEN_ROUTES.has(pathname)) return null;
+  // A seal on any page: a stamp nod, the proud face, the "tock".
+  useEffect(() => {
+    if (!enabled) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const onSeal = () => {
+      sfxTock();
+      setSealBeat((n) => n + 1);
+      setSealing(true);
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => setSealing(false), SEAL_FACE_MS);
+    };
+    const onFailed = () => {
+      if (timer) clearTimeout(timer);
+      setSealing(false);
+    };
+    window.addEventListener('fg:departed', onSeal);
+    window.addEventListener('fg:departed-failed', onFailed);
+    return () => {
+      window.removeEventListener('fg:departed', onSeal);
+      window.removeEventListener('fg:departed-failed', onFailed);
+      if (timer) clearTimeout(timer);
+    };
+  }, [enabled]);
+
   const line = message && beat !== mutedBeat ? message : null;
 
+  if (!enabled || HIDDEN_ROUTES.has(pathname)) return null;
+
   return (
-    <div className="pointer-events-none fixed left-2 top-0.5 z-50 flex items-start gap-1 lg:bottom-3 lg:left-3 lg:top-auto lg:items-end edge:max-lg:top-[calc(var(--safe-top)+0.125rem)]">
+    <div
+      data-mascot-dock=""
+      className="pointer-events-none fixed left-2 top-0.5 z-50 flex items-start gap-1 lg:bottom-3 lg:left-3 lg:top-auto lg:items-end edge:max-lg:top-[calc(var(--safe-top)+0.125rem)]"
+    >
       <button
         type="button"
         onClick={() => {
@@ -117,32 +201,34 @@ export function MascotDock() {
         className="pointer-events-auto grid h-12 w-12 place-items-center rounded-full lg:h-14 lg:w-14"
       >
         {/* 34 px tall in the phone's bar, 40 at the sidebar foot. */}
-        {/* Re-keyed on each reaction, so it gives a small nod when it speaks. */}
-        <span key={beat} className="tock-nod grid place-items-center">
+        {/* Re-keyed on each reaction, so it gives a small nod when it speaks, and a stamp nod on a seal. */}
+        <span key={`${beat}-${sealBeat}`} className={`${sealing ? 'tock-seal-nod' : 'tock-nod'} grid place-items-center`}>
           <Tock headOnly size={34} face={face} className="lg:hidden" />
           <Tock headOnly size={40} face={face} className="max-lg:hidden" />
         </span>
       </button>
 
       {/* Polite live region: screen readers hear the line without losing focus.
-          On a phone the line sits under the top bar (h-13), below Tock and
-          clear of the rank, XP and streak; on a wide screen beside Tock. */}
+          Phone: in the top bar's row, right of the head, over the rank.
+          Wide screen: above the head, inside the sidebar. */}
       <div
         role="status"
         aria-live="polite"
-        className="pointer-events-none max-lg:absolute max-lg:left-1 max-lg:top-[calc(3.25rem+0.25rem)] max-lg:w-[calc(100vw-1.5rem)] lg:mb-3"
+        className="pointer-events-none absolute max-lg:top-0 max-lg:flex max-lg:h-12 max-lg:items-center lg:bottom-full lg:left-1 lg:mb-1"
+        style={onPhone() ? { left: PHONE_LINE_LEFT } : undefined}
       >
         <AnimatePresence>
           {line && (
             <motion.button
               key={line}
+              ref={fitPhoneLine}
               type="button"
               onClick={dismiss}
-              initial={{ opacity: 0, y: -4, scale: 0.96 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: -4 }}
+              initial={{ opacity: 0, x: -4, scale: 0.96 }}
+              animate={{ opacity: 1, x: 0, scale: 1 }}
+              exit={{ opacity: 0, x: -4 }}
               transition={{ duration: 0.16 }}
-              className="mascot-bubble pointer-events-auto relative max-w-[min(300px,calc(100vw-1.5rem))] rounded-lg border px-3 py-1.5 text-left text-[13px] leading-tight shadow-lg shadow-black/40 max-lg:line-clamp-2"
+              className="mascot-bubble pointer-events-auto relative min-h-9 rounded-lg border px-2.5 py-1 text-left text-[12.5px] leading-tight shadow-lg shadow-black/40 lg:w-max lg:max-w-[160px] lg:px-3 lg:py-1.5 lg:text-[13px]"
               style={{
                 background: 'var(--color-surface2)',
                 borderColor: 'var(--color-border)',
@@ -150,7 +236,13 @@ export function MascotDock() {
               }}
               title="Dismiss"
             >
-              {line}
+              <span className="block max-lg:line-clamp-2">{line}</span>
+              {/* The tail, toward Tock's head: left on a phone, down on a wide screen. */}
+              <span
+                aria-hidden
+                className="absolute h-2 w-2 rotate-45 border max-lg:-left-[5px] max-lg:top-1/2 max-lg:-mt-1 max-lg:border-r-0 max-lg:border-t-0 lg:-bottom-[5px] lg:left-5 lg:border-l-0 lg:border-t-0"
+                style={{ background: 'var(--color-surface2)', borderColor: 'var(--color-border)' }}
+              />
             </motion.button>
           )}
         </AnimatePresence>

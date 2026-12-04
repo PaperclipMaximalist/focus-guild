@@ -45,6 +45,11 @@ export interface PlanFacts {
   noSharperToday: boolean;
   /** The same, over every day up to the quest's deadline. */
   noSharperBeforeDue: boolean;
+  /**
+   * A High quest's block with work of a lower priority before it that day:
+   * that work, and why it went first. Only reasons the plan can show.
+   */
+  afterLower?: { name: string; why: 'due sooner' | 'pinned' | 'under way' } | null;
 }
 
 export interface WhyContext {
@@ -146,15 +151,25 @@ function rankedClauses(ctx: WhyContext): string[] {
     : left !== null && left < 1 ? 'this finishes it' : null;
   const waited = plan && task.undated ? Math.floor((plan.now - (task.lastWorkedAt ?? task.createdAt)) / DAY_MS) : 0;
 
+  const high = task.urgencyMultiplier >= HIGH_URGENCY;
+  const after = high ? plan?.afterLower ?? null : null;
   return [
+    // A High quest that still sits after other work says why first (W3.2).
+    after ? `high priority, after ${quoteName(after.name)} (${after.why})` : null,
     soon ? due : null,
-    task.urgencyMultiplier >= HIGH_URGENCY ? 'high priority' : null,
+    high && !after ? 'high priority' : null,
     ending,
     slot,
     soon ? null : due,
     waited >= 7 ? `untouched ${waited} days` : null,
     !ending && left !== null && left >= 1 ? `${fmtMin(left)} left after this` : null,
   ].filter((c): c is string => c !== null);
+}
+
+/** A quest's name in quotes, cut to fit a tile. */
+function quoteName(name: string): string {
+  const n = name.trim();
+  return `"${n.length > 18 ? `${n.slice(0, 17).trimEnd()}…` : n}"`;
 }
 
 function sentence(clauses: string[]): string | null {
@@ -242,6 +257,47 @@ export function explainPlan(
     return false;
   };
 
+  /**
+   * For a High quest's block: the most pressing lower-priority work before it
+   * the same day, and the reason it went first. The work due soonest names
+   * it; else a pin; else a sitting already under way. Null when none applies.
+   */
+  const afterLowerOf = (b: Block, task: Task): PlanFacts['afterLower'] => {
+    if (task.urgencyMultiplier < HIGH_URGENCY) return null;
+    const day = dayOf(b.start);
+    const before = work.filter((x) => {
+      if (x === b || x.start >= b.start || dayOf(x.start) !== day) return false;
+      const t = taskMap.get(x.taskId!)!;
+      return t.urgencyMultiplier < HIGH_URGENCY && x.end > now;
+    });
+    let best: { name: string; why: 'due sooner' | 'pinned' | 'under way'; rank: number; at: number } | null = null;
+    for (const x of before) {
+      const t = taskMap.get(x.taskId!)!;
+      // "Due sooner" only for work due that day (or late): High beats the rest.
+      const sooner = !t.undated && (t.late || (t.deadline < task.deadline && t.deadline <= userMidnightUtc(b.start, tz) + DAY_MS));
+      const why = sooner ? 'due sooner' : x.locked ? 'pinned' : x.start <= now ? 'under way' : null;
+      if (!why) continue;
+      const rank = sooner ? 0 : x.locked ? 1 : 2;
+      const at = sooner ? t.deadline : x.start;
+      if (!best || rank < best.rank || (rank === best.rank && at < best.at)) best = { name: t.name, why, rank, at };
+    }
+    return best ? { name: best.name, why: best.why } : null;
+  };
+
+  // A quest's steps are one quest to the reasons (S3.4): "this finishes it"
+  // only on the last block of the last open step, and "N left after this"
+  // counts what is left of the whole quest. (The part of a quest no step has
+  // taken is planned under the quest's own id, so it joins the same group.)
+  const groupOf = (t: Task) => t.parentId ?? t.id;
+  const groupLeft = new Map<string, number>();
+  const groupSize = new Map<string, number>();
+  for (const t of tasks) {
+    if (t.status === 'done') continue;
+    groupLeft.set(groupOf(t), (groupLeft.get(groupOf(t)) ?? 0) + t.remainingMin + (t.committedMin ?? 0));
+    groupSize.set(groupOf(t), (groupSize.get(groupOf(t)) ?? 0) + 1);
+  }
+  const groupDone = new Map<string, number>();
+
   const done = new Map<string, number>();
   const said = new Map<string, number>();
   const whyById = new Map<string, string | null>();
@@ -253,12 +309,17 @@ export function explainPlan(
     prev = b;
     const cum = (done.get(task.id) ?? 0) + (b.end - b.start) / MIN_MS;
     done.set(task.id, cum);
+    const group = groupOf(task);
+    const groupCum = (groupDone.get(group) ?? 0) + (b.end - b.start) / MIN_MS;
+    groupDone.set(group, groupCum);
     if (!parseNote(b.note)) continue; // a block the user made by hand has no reason to rewrite
 
     // In a replan the task arrives with its kept blocks already taken off
     // (`committedMin`); add them back for what is really left. Without this
     // a replan that changed nothing turned "this finishes it" into silence.
-    const left = Math.max(0, Math.round(task.remainingMin + (task.committedMin ?? 0) - cum));
+    const ownLeft = Math.max(0, Math.round(task.remainingMin + (task.committedMin ?? 0) - cum));
+    // A step: what is left of its whole quest (the open steps and the rest of it).
+    const left = (groupSize.get(group) ?? 1) < 2 ? ownLeft : Math.max(ownLeft, Math.round((groupLeft.get(group) ?? 0) - groupCum));
     const heavyLow = task.cognitiveLoad >= 0.7 && energyAt(b.start + (b.end - b.start) / 2) < LOW;
     const today = dayIndex(b.start) >= 0 ? [days[dayIndex(b.start)]!] : [];
     const ranked = rankedClauses({
@@ -269,6 +330,7 @@ export function explainPlan(
         shortAfterMin: lastOf.get(task.id) === b ? shortBy.get(task.id) ?? 0 : 0,
         noSharperToday: heavyLow && today.length > 0 && !sharperFree(b, today, Infinity),
         noSharperBeforeDue: heavyLow && !task.undated && !sharperFree(b, days, task.deadline),
+        afterLower: afterLowerOf(b, task),
       },
     });
     // Said three times already today: keep what is this block's own.

@@ -7,7 +7,9 @@
  *   - which block is next, and what to say when a re-plan moves it;
  *   - how a past block reads (Done or Missed), and which missed blocks still
  *     need fitting back in;
- *   - the line that says what the time available now is.
+ *   - the line that says what the time available now is;
+ *   - moving a block (Earlier, Later, "Do this next"), and what to say when
+ *     the planner cannot move it.
  */
 
 import type { AvailableTime, Quest, ScheduleBlock } from '../lib/api';
@@ -144,6 +146,92 @@ export function missedStops(
     return pastOutcome(b, q, now, opts) === 'missed' && !ahead.has(b.taskId);
   });
   return { count: blocks.length, minutes: blocks.reduce((s, b) => s + b.durationMin, 0), blocks };
+}
+
+/**
+ * How a block's row reads once it is past, so the rows say Missed for
+ * exactly the blocks `missedStops` counts ("Fit them back in" shows the same
+ * number): a missed block of today whose quest already has a new time ahead
+ * is `moved`; one whose quest is put off is `later`. `missedIds` are the ids
+ * of `missedStops(...).blocks`.
+ */
+export function boardOutcome(
+  block: ScheduleBlock,
+  quest: Pick<Quest, 'status'> | null | undefined,
+  now: number,
+  opts: { startedBlockId?: string | null; timingQuestId?: string | null },
+  missedIds: ReadonlySet<string>,
+): PastOutcome | 'moved' | 'later' | null {
+  const o = pastOutcome(block, quest, now, opts);
+  if (o !== 'missed') return o;
+  // Days before today keep the plain word: Fit them back in is about today.
+  if (startMs(block) < startOfLocalDay(now) || missedIds.has(block.id)) return 'missed';
+  return quest?.status === 'NOT_TODAY' ? 'later' : 'moved';
+}
+
+// ─── Moving a block ──────────────────────────────────────────────────────────
+
+type MoveBlock = Pick<ScheduleBlock, 'id' | 'start' | 'end' | 'type' | 'locked' | 'taskId'>;
+
+/** The first block of the day that can still move (a quest block ahead, not pinned): where "Do this next" puts a block. */
+export function firstMovableAhead<B extends MoveBlock>(dayBlocks: B[], now: number): B | null {
+  let best: B | null = null;
+  for (const b of dayBlocks) {
+    if (b.type !== 'work' || b.locked || startMs(b) <= now) continue;
+    if (!best || startMs(b) < startMs(best)) best = b;
+  }
+  return best;
+}
+
+/** The day's quest blocks as one string: the same string after an edit means the edit changed nothing. */
+function workShape(schedule: ScheduleBlock[]): string {
+  return schedule
+    .filter((b) => b.type === 'work')
+    .map((b) => `${b.taskId ?? b.id}@${b.start}+${b.durationMin}`)
+    .sort()
+    .join('|');
+}
+
+/** True when an edit's answer left every quest block where it was. */
+export function planUnchanged(before: ScheduleBlock[], after: ScheduleBlock[]): boolean {
+  return workShape(before) === workShape(after);
+}
+
+/**
+ * What to say when Earlier or Later could not move a block: the server's own
+ * reason when it gave one (contract 11), else the busy time in the way
+ * ("Can't move it past Team meeting."), else a plain "Can't move it earlier."
+ * `isFixed` tells a busy time or calendar event from the rest.
+ */
+export function refusedMoveText(input: {
+  serverMessage?: string | null;
+  dayBlocks: ScheduleBlock[];
+  blockId: string;
+  /** -1 Earlier, 1 Later, 0 "Do this next". */
+  dir: -1 | 0 | 1;
+  isFixed: (b: ScheduleBlock) => boolean;
+  fixedTitle: (b: ScheduleBlock) => string;
+}): string {
+  const msg = input.serverMessage?.trim();
+  if (msg) return msg;
+  const sorted = [...input.dayBlocks].sort((a, b) => startMs(a) - startMs(b));
+  const at = sorted.findIndex((b) => b.id === input.blockId);
+  if (at >= 0) {
+    if (input.dir <= 0) {
+      for (let i = at - 1; i >= 0; i -= 1) {
+        const b = sorted[i]!;
+        if (input.isFixed(b)) return `Can't move it past ${input.fixedTitle(b)}.`;
+        if (b.type === 'work') break;
+      }
+    } else {
+      for (let i = at + 1; i < sorted.length; i += 1) {
+        const b = sorted[i]!;
+        if (input.isFixed(b)) return `Can't move it past ${input.fixedTitle(b)}.`;
+        if (b.type === 'work') break;
+      }
+    }
+  }
+  return input.dir > 0 ? "Can't move it later." : "Can't move it earlier.";
 }
 
 /** "4h", "1h 30m", "45m", "None". */

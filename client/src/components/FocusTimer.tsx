@@ -3,7 +3,9 @@
  *
  * Buttons:
  *   - Pause / Resume — toggles the paused state in useTimerStore (pauses are counted)
- *   - Complete (or "Complete step") — logs the session's time once, then completes
+ *   - Complete (or "Complete step") — logs the session's time once, then completes.
+ *     For "Rest of <title>" (a quest whose steps are still open) it only saves
+ *     the time and says so: completing would close every open step (timerFinish.ts)
  *   - Discard N min — ends the session without logging; Undo in the toast
  *   - Stop for now, save N min — logs the time and ends the session; on a failed
  *     log the session keeps running and the screen says so
@@ -22,6 +24,7 @@ import { Check, Clock, Minus, Pause, Play, Trash2 } from 'lucide-react';
 import { useArmed } from '../lib/useArmed';
 import { useNotificationsOff } from '../native/notify';
 import { clock, clockText, completeText, discardLabel, pausesText, stopLabel } from './focusTimerText';
+import { finishMode, restText } from './timerFinish';
 
 interface Props {
   open: boolean;
@@ -29,8 +32,8 @@ interface Props {
   onComplete: (questId: string) => Promise<void> | void;
 }
 
-/** Real time is what teaches the planner, so it is sent to the server once (useTimerStore.logFocus). */
-const sendFocus = (questId: string, minutes: number) => api.quests.focus(questId, minutes);
+/** Real time is what teaches the planner, so it is sent to the server once (useTimerStore.logFocus), with the session's key. */
+const sendFocus = (questId: string, minutes: number, idempotencyKey: string) => api.quests.focus(questId, minutes, idempotencyKey);
 
 export function FocusTimer({ open, onClose, onComplete }: Props) {
   const { active, pause, resume, stop, remainingMs, logFocus, discard, restore } = useTimerStore();
@@ -45,6 +48,11 @@ export function FocusTimer({ open, onClose, onComplete }: Props) {
   const planQuest = useScheduleStore((s) => (active ? s.blockQuests[active.questId] : undefined));
   const listQuest = useQuestStore((s) => (active ? s.quests.find((q) => q.id === active.questId) : undefined));
   const parentId = planQuest?.parentQuestId ?? listQuest?.parentQuestId ?? null;
+  // In neither loaded list (GET /quests is top level; routines are their own list): a step.
+  const notListed = useQuestStore((s) =>
+    !!active && s.loaded && !active.daily && !s.quests.some((q) => q.id === active.questId) && !s.recurring.some((q) => q.id === active.questId),
+  );
+  const mode = finishMode(planQuest, listQuest, notListed);
   const parentFromList = useQuestStore((s) => (parentId ? s.quests.find((q) => q.id === parentId)?.title : undefined));
 
   // 1s tick to drive the countdown.
@@ -73,7 +81,10 @@ export function FocusTimer({ open, onClose, onComplete }: Props) {
   const pctDone = Math.min(100, Math.max(0, ((totalMs - ms) / totalMs) * 100));
   const paused = active.pausedAt !== null;
   const unlogged = unloggedMinutes(active, now);
-  const done = completeText({ isStep: !!parentId, parentTitle: planQuest?.parentTitle ?? parentFromList });
+  const done =
+    mode === 'rest'
+      ? restText(unlogged)
+      : completeText({ isStep: mode === 'step', parentTitle: planQuest?.parentTitle ?? parentFromList });
   const pauses = pausesText(active.pauseCount);
   const shown = clock(overrun ? -ms : ms);
 
@@ -105,6 +116,8 @@ export function FocusTimer({ open, onClose, onComplete }: Props) {
   };
 
   const handleDone = async () => {
+    // "Rest of" a quest with open steps: save the time and leave the quest (and its steps) open.
+    if (mode === 'rest') return handleKeepProgress();
     if (completing) return;
     setCompleting(true);
     setError(null);
@@ -278,14 +291,17 @@ export function FocusTimer({ open, onClose, onComplete }: Props) {
             {discardLabel(unlogged, armed === 'drop')}
           </button>
         </div>
-        <button
-          onClick={handleKeepProgress}
-          disabled={completing}
-          className="mt-1 min-h-11 px-3 text-xs font-semibold underline-offset-2 hover:underline disabled:opacity-50"
-          style={{ color: 'var(--color-muted)' }}
-        >
-          {stopLabel(unlogged)}
-        </button>
+        {/* For "Rest of" the main button already saves and stops: a second one saying the same is left out. */}
+        {mode !== 'rest' && (
+          <button
+            onClick={handleKeepProgress}
+            disabled={completing}
+            className="mt-1 min-h-11 px-3 text-xs font-semibold underline-offset-2 hover:underline disabled:opacity-50"
+            style={{ color: 'var(--color-muted)' }}
+          >
+            {stopLabel(unlogged)}
+          </button>
+        )}
         {error && (
           <p role="alert" className="mt-3 max-w-sm px-4 text-center text-sm" style={{ color: 'var(--color-fire)' }}>
             {error}

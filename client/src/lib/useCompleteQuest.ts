@@ -18,8 +18,10 @@ import { sfxAchievement, sfxComplete, sfxLevelUp } from './sfx';
  * put its tick back.
  *
  * A completion gets one notice, "+8 XP · Call the plumber", with its streak
- * and trophy news on the line under it and an Undo that takes back that quest
- * and only that one, even after other quests have been ticked since.
+ * news and the new XP total on the line under it and an Undo that takes back
+ * that quest and only that one, even after other quests have been ticked
+ * since. Trophies earned with it get a notice of their own ("Trophy: First
+ * Steps +25 XP").
  */
 export function useCompleteQuest() {
   const user = useUserStore((s) => s.user);
@@ -70,19 +72,22 @@ export function useCompleteQuest() {
       }
     };
 
-    const firstTrophy = result.newlyUnlocked?.[0];
     pushToast({
-      icon: firstTrophy ? achievementIcon(firstTrophy.slug) : Star,
+      icon: Star,
       title: notice.title,
       sub: notice.sub,
       variant: 'xp',
       action: { label: 'Undo', run: () => void undo() },
     });
 
-    // The duck cheers the news the notice carries (it no longer sees separate
-    // streak and trophy toasts to react to).
-    if (notice.trophies.length > 0) duckReact('achievement');
-    else if (notice.streak && result.newStreak >= 2) duckReact('streak', result.newStreak);
+    // Trophies earned with it get their own notice, by name and XP (N3.12).
+    // Tock cheers it from the toast stream (MascotDock, with the count).
+    const firstTrophy = result.newlyUnlocked?.[0];
+    if (firstTrophy && notice.trophyNotice) {
+      pushToast({ icon: achievementIcon(firstTrophy.slug), title: notice.trophyNotice.title, sub: notice.trophyNotice.sub, variant: 'badge' });
+    } else if (notice.streak && result.newStreak >= 2) {
+      duckReact('streak', result.newStreak);
+    }
 
     if (result.newlyUnlocked && result.newlyUnlocked.length > 0) {
       addUnlockedToStore(result.newlyUnlocked.map((a) => ({ ...a, unlockedAt: new Date().toISOString() })));

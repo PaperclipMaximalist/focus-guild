@@ -14,7 +14,7 @@ const line: Line = {
   id: 'deep',
   name: 'Abyssal Line',
   journey: 'The bridge of an old brass submersible, deep in green water, with a whale for company.',
-  windowHint: 'A whale swims alongside while a block is boarding and dives away when you finish a quest.',
+  windowHint: 'A whale swims alongside while a block is on and dives away when you finish a quest.',
   swatch: ['#06110E', '#0C1B16', '#C8F560'],
   order: 2,
   scene,

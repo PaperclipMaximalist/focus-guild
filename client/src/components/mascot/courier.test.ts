@@ -111,6 +111,15 @@ describe('courier (the full figure)', () => {
     }
   });
 
+  it('keeps the stamp’s flash, rays and bloom in their own groups, for the seal animation (R3.4)', () => {
+    const stamp = courier({ pid: 's', pose: 'stamp' });
+    for (const part of ['fx-front', 'fx-back', 'fx-bloom', 'arm-near', 'arm-far']) expect(stamp).toContain(`id="s-${part}"`);
+    expect(xmlProblems(stamp)).toEqual([]);
+    expect(idProblems(stamp)).toEqual([]);
+    const hero = courier({ pid: 'h', pose: 'hero' });
+    expect(hero).not.toContain('fx-front');
+  });
+
   it('bobs the body but not the rings, and blinks only open eyes', () => {
     const svg = courier({ pid: 'b', face: 'idle' });
     expect(svg.match(/class="tock-bob"/g)!.length).toBe(4);

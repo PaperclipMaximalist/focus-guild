@@ -27,7 +27,8 @@ export type MascotEvent =
   | 'undo'
   | 'overdue'
   | 'rescueClear'
-  | 'poke';
+  | 'poke'
+  | 'welcome';
 
 export type MascotMood = 'idle' | 'happy' | 'party' | 'sleepy' | 'sweat';
 
@@ -72,8 +73,8 @@ export const MASCOT_EVENTS: Record<MascotEvent, EventSpec> = {
     mood: 'sleepy',
     priority: 1,
     lines: [
-      'late one? i’ll keep the clock quiet.',
-      'it’s late. tomorrow you says thanks for sleeping.',
+      'up past midnight? i’ll keep the clock quiet.',
+      'it’s late. future you says thanks for sleeping.',
     ],
   },
   questDone: {
@@ -106,16 +107,17 @@ export const MASCOT_EVENTS: Record<MascotEvent, EventSpec> = {
     mood: 'party',
     priority: 3,
     lines: [
-      'LEVEL UP. polishing my seal for this.',
+      'level up! polishing my seal for this.',
       'new rank. i’ll deliver the news myself.',
     ],
   },
   achievement: {
     mood: 'party',
     priority: 3,
+    // n: how many trophies came at once (MascotDock reads it from the toast).
     lines: [
-      'trophy earned. i’ll file it somewhere shiny.',
-      'a trophy! stamping it twice.',
+      { one: 'a trophy! stamping it.', other: '{n} trophies. stamping them all.' },
+      { one: 'trophy earned. i’ll file it somewhere shiny.', other: '{n} trophies earned. i’ll need a bigger shelf.' },
     ],
   },
   checkIn: {
@@ -167,8 +169,9 @@ export const MASCOT_EVENTS: Record<MascotEvent, EventSpec> = {
       },
       'late isn’t failing. pick one and nudge it.',
       {
-        one: 'one late one. new date, finish it, or drop it. all fine.',
-        other: '{n} late ones. a new date, finish one, or drop one. all fine.',
+        // The Late page's own buttons: move it, finish it, delete it.
+        one: 'one late one. move it, finish it or delete it. all fine.',
+        other: '{n} late ones. move one, finish one, or delete one. all fine.',
       },
     ],
   },
@@ -192,6 +195,12 @@ export const MASCOT_EVENTS: Record<MascotEvent, EventSpec> = {
       'starting is the hard part. start badly, it still counts.',
     ],
   },
+  // A brand-new member (no XP, no quests): who Tock is, and what to do first.
+  welcome: {
+    mood: 'happy',
+    priority: 2,
+    lines: ['i’m tock, the guild courier. hand me your first quest.'],
+  },
 };
 
 /** Greeting for the hour of day, local time. */
@@ -202,10 +211,10 @@ export function greetingFor(hour: number): MascotEvent {
   return 'greetNight';
 }
 
-/** Every line of an event as Tock would say it for a count, with `{n}` filled in. */
+/** Every line of an event as Tock would say it for a count, with `{n}` filled in. No count reads as one. */
 export function linesFor(event: MascotEvent, n: number | undefined): string[] {
   return MASCOT_EVENTS[event].lines.map((l) => {
-    const text = typeof l === 'string' ? l : n === 1 ? l.one : l.other;
+    const text = typeof l === 'string' ? l : n === 1 || n === undefined ? l.one : l.other;
     return text.replace('{n}', String(n ?? ''));
   });
 }
@@ -219,19 +228,52 @@ export function pickLine(event: MascotEvent, n: number | undefined, previous: st
 
 /**
  * Tock's one line beside the day's rings on Today: what fits the day so far.
- *   empty  - no quests yet: what to do first
- *   start  - quests planned, nothing done yet
- *   going  - something done, rings still open
- *   closed - all three rings closed
- *   night  - late, rings still open
+ * tockDay.ts (panelState) picks the state.
+ *   welcome        - a brand-new member: who Tock is
+ *   empty          - no quests yet: what to do first
+ *   early          - before the working day (or 00:00 to 05:00), nothing done yet
+ *   dayoff         - a day off, nothing planned
+ *   nothingPlanned - quests exist, none planned today, no routines due
+ *   routinesOnly   - no quests today, routines still to do
+ *   routinesDone   - no quests today, the routines done
+ *   start          - quests planned, nothing done yet
+ *   going          - something done, rings still open
+ *   questsDone     - every quest done, routines left
+ *   delivered      - every quest and routine done, focus time short of the plan
+ *   closed         - all three rings closed
+ *   night          - from 22:00, work open, nothing due today or late
+ *   nightDue       - from 22:00, with something late, due today or on now
+ *
+ * The early line names the time the plan starts when it is known
+ * (EARLY_AT, `{t}` is "9" or "1:30 pm").
  */
-export type PanelState = 'empty' | 'start' | 'going' | 'closed' | 'night';
+export type PanelState =
+  | 'welcome'
+  | 'empty'
+  | 'early'
+  | 'dayoff'
+  | 'nothingPlanned'
+  | 'routinesOnly'
+  | 'routinesDone'
+  | 'start'
+  | 'going'
+  | 'questsDone'
+  | 'delivered'
+  | 'closed'
+  | 'night'
+  | 'nightDue';
 
 export const PANEL_LINES: Record<PanelState, string[]> = {
+  welcome: ['i’m tock, the guild courier. hand me your first quest.'],
   empty: [
     'hand me your first quest and i’ll plan your day.',
     'nothing to carry yet. add a quest to start.',
   ],
+  early: ['still up? today’s plan starts in the morning.'],
+  dayoff: ['day off. i’m charging. you should too.'],
+  nothingPlanned: ['nothing planned today. add one, or enjoy it.'],
+  routinesOnly: ['no quests today. just your routines.'],
+  routinesDone: ['routines done. no quests today.'],
   start: [
     'your day is planned. one small quest to begin?',
     'rings are empty. the first quest fills them.',
@@ -242,6 +284,8 @@ export const PANEL_LINES: Record<PanelState, string[]> = {
     'stamped and filed. what’s next?',
     'steady work. i’m keeping the time.',
   ],
+  questsDone: ['every quest delivered. routines left.'],
+  delivered: ['every quest delivered. that’s the day’s list.'],
   closed: [
     'all three rings closed. the day is delivered.',
     'every ring sealed. rest counts too.',
@@ -250,10 +294,23 @@ export const PANEL_LINES: Record<PanelState, string[]> = {
     'late now. one small thing, or rest.',
     'the rest can wait for tomorrow.',
   ],
+  // Something is late, due today or on now: never "it can wait".
+  nightDue: [
+    'late now. one small thing, or rest.',
+    'one thing’s due today. a small step, then rest.',
+  ],
 };
 
-/** The panel's line for a state. Steady within a day (seed: the day), so it doesn't flicker as the page redraws. */
-export function panelLine(state: PanelState, seed: number): string {
+/** The early line when the plan's start is known. */
+export const EARLY_AT = 'still up? today’s plan starts at {t}.';
+
+/**
+ * The panel's line for a state. Steady within a day (seed: the day), so it
+ * doesn't flicker as the page redraws. `t`: when today's plan starts, for
+ * the early line.
+ */
+export function panelLine(state: PanelState, seed: number, t?: string | null): string {
+  if (state === 'early' && t) return EARLY_AT.replace('{t}', t);
   const pool = PANEL_LINES[state];
   const i = ((Math.floor(seed) % pool.length) + pool.length) % pool.length;
   return pool[i]!;

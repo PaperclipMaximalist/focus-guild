@@ -323,10 +323,16 @@ export const useQuestStore = create<QuestState>((set, get) => {
     },
 
     complete: async (id) => {
-      const result = await api.quests.complete(id);
+      // The seal plays at the tap, not after the server answers (round3 contract 5).
+      window.dispatchEvent(new CustomEvent('fg:departed', { detail: { id } }));
+      let result: CompleteQuestResult;
+      try {
+        result = await api.quests.complete(id);
+      } catch (err) {
+        window.dispatchEvent(new CustomEvent('fg:departed-failed', { detail: { id } }));
+        throw err;
+      }
       duckReact('questDone');
-      // A finished quest is a departure: the platform scene lets its train go.
-      window.dispatchEvent(new CustomEvent('fg:departed'));
       const movedQuest = get().quests.find((q) => q.id === id);
       set({
         quests: get().quests.filter((q) => q.id !== id),
@@ -334,6 +340,8 @@ export const useQuestStore = create<QuestState>((set, get) => {
           ? [{ ...movedQuest, status: 'COMPLETE', completedAt: new Date().toISOString() }, ...get().completed]
           : get().completed,
       });
+      // A step: its main quest's "Steps n/m" comes from the server's count.
+      if (result?.quest?.parentQuestId) void get().load();
       planInputsChanged('quest-finished');
       return result;
     },
@@ -370,20 +378,19 @@ export const useQuestStore = create<QuestState>((set, get) => {
     notToday: async (id) => {
       const quest = await api.quests.notToday(id);
       // Marked in place: it is still the member's quest, just not today's.
-      set({
-        quests: get().quests.map((q) => (q.id === id ? { ...q, ...(quest ?? {}), status: 'NOT_TODAY' } : q)),
-      });
+      const mark = (q: Quest) => (q.id === id ? { ...q, ...(quest ?? {}), status: 'NOT_TODAY' as const } : q);
+      set({ quests: get().quests.map(mark), recurring: get().recurring.map(mark) });
       planInputsChanged('not-today');
     },
 
     bringBack: async (id) => {
       const quest = await api.quests.bringBack(id);
       const status = quest?.status && quest.status !== 'NOT_TODAY' ? quest.status : 'ACTIVE';
-      if (get().quests.some((q) => q.id === id)) {
-        set({ quests: get().quests.map((q) => (q.id === id ? { ...q, ...(quest ?? {}), status } : q)) });
-      } else {
-        await get().load();
-      }
+      const back = (q: Quest) => (q.id === id ? { ...q, ...(quest ?? {}), status } : q);
+      const inQuests = get().quests.some((q) => q.id === id);
+      const inRoutines = get().recurring.some((q) => q.id === id);
+      set({ quests: get().quests.map(back), recurring: get().recurring.map(back) });
+      if (!inQuests && !inRoutines) await get().load();
       planInputsChanged('brought-back');
     },
 

@@ -5,7 +5,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { parseQuickAdd, questFields } from './quickAdd';
+import { busySpan, clockLabel, parseBusy, parseQuickAdd, questFields } from './quickAdd';
 
 // A Wednesday, local noon.
 const NOW = new Date(2026, 8, 16, 12, 0, 0);
@@ -242,7 +242,8 @@ describe('a day with no "by"', () => {
     ['Wrap up sprint Friday 4pm', 'Wrap up sprint', [9, 18, 16, 0]],
     ['Water plants tonight', 'Water plants', [9, 16, 21, 0]],
     ['Essay 2026-10-01', 'Essay', [10, 1, 17, 0]],
-    ['Stand-up prep wed', 'Stand-up prep', [9, 23, 17, 0]],
+    // Typed on a Wednesday at noon: today, while 17:00 is still ahead (W3.5).
+    ['Stand-up prep wed', 'Stand-up prep', [9, 16, 17, 0]],
   ])('%s', (line, title, when) => {
     const r = parse(line);
     expect(r.title).toBe(title);
@@ -540,5 +541,103 @@ describe('the examples on the page', () => {
     expect(at(r.deadline)).toEqual([9, 16, 17, 0]);
     const s = parse('#gym DAILY 45 MIN Leg day');
     expect(s).toMatchObject({ title: 'Leg day', estimatedMinutes: 45, isRecurring: true, tags: ['gym'] });
+  });
+});
+
+describe("today's own weekday (W3.5, N3.15)", () => {
+  // Friday 4 December 2026.
+  const FRI_10AM = new Date(2026, 11, 4, 10, 0);
+  const FRI_6PM = new Date(2026, 11, 4, 18, 0);
+  const when = (line: string, now: Date) => at(parseQuickAdd(line, now).deadline);
+
+  it('"fri" on a Friday morning is today at 17:00, and the chip says so', () => {
+    const r = parseQuickAdd('expense report fri', FRI_10AM);
+    expect(r.title).toBe('expense report');
+    expect(at(r.deadline)).toEqual([12, 4, 17, 0]);
+    expect(r.chips.find((c) => c.key === 'deadline')?.label).toBe('today 5 PM');
+    expect(when('Biology reading ch 4 45m by fri', FRI_10AM)).toEqual([12, 4, 17, 0]);
+    expect(when('expense report by friday', FRI_10AM)).toEqual([12, 4, 17, 0]);
+  });
+
+  it('once its time has gone, it is next week', () => {
+    expect(when('expense report fri', FRI_6PM)).toEqual([12, 11, 17, 0]);
+    expect(when('expense report by fri 9am', FRI_10AM)).toEqual([12, 11, 9, 0]);
+    expect(when('expense report by fri 9pm', FRI_10AM)).toEqual([12, 4, 21, 0]);
+  });
+
+  it('"next fri" is always a week on', () => {
+    const r = parseQuickAdd('expense report next fri', FRI_10AM);
+    expect(r.title).toBe('expense report');
+    expect(at(r.deadline)).toEqual([12, 11, 17, 0]);
+    const s = parseQuickAdd('expense report by next fri', FRI_10AM);
+    expect(s.title).toBe('expense report');
+    expect(at(s.deadline)).toEqual([12, 11, 17, 0]);
+  });
+
+  it('another weekday is still the next one', () => {
+    expect(when('expense report mon', FRI_10AM)).toEqual([12, 7, 17, 0]);
+    expect(when('expense report next mon', FRI_10AM)).toEqual([12, 7, 17, 0]);
+  });
+});
+
+describe('busy times typed in the box (W3.6)', () => {
+  // Friday 4 December 2026, 10:00.
+  const NOW_FRI = new Date(2026, 11, 4, 10, 0);
+  const busy = (line: string, now = NOW_FRI) => parseBusy(line, now);
+
+  it.each([
+    ['meeting at 2pm 1h', 'meeting', 14 * 60, 15 * 60],
+    ['meeting at 2pm', 'meeting', 14 * 60, 15 * 60],
+    ['Team meeting 14:00 30m', 'Team meeting', 14 * 60, 14 * 60 + 30],
+    ['lunch w/ Dana 12:30', 'lunch w/ Dana', 12 * 60 + 30, 13 * 60 + 30],
+    ['lunch with Dana at 12:30', 'lunch with Dana', 12 * 60 + 30, 13 * 60 + 30],
+    ['lecture 10-11am', 'lecture', 10 * 60, 11 * 60],
+    ['shift 2pm-3pm', 'shift', 14 * 60, 15 * 60],
+    ['class 2-3:30pm', 'class', 14 * 60, 15 * 60 + 30],
+    ['dentist appointment 11-1pm', 'dentist appointment', 11 * 60, 13 * 60],
+    ['client call at 4pm for 90 min', 'client call', 16 * 60, 17 * 60 + 30],
+    ['call with Priya at 3', 'call with Priya', 15 * 60, 16 * 60],
+  ])('%s', (line, title, startMin, endMin) => {
+    expect(busy(line)).toMatchObject({ title, startMin, endMin, date: '2026-12-04', dayLabel: 'today' });
+  });
+
+  it('takes a day: tomorrow, a weekday, next week', () => {
+    expect(busy('meeting at 2pm tomorrow')).toMatchObject({ title: 'meeting', date: '2026-12-05', dayLabel: 'tomorrow' });
+    expect(busy('tomorrow 9am standup 15m')).toMatchObject({ title: 'standup', startMin: 9 * 60, endMin: 9 * 60 + 15, date: '2026-12-05' });
+    expect(busy('meeting on mon at 10am')).toMatchObject({ title: 'meeting', date: '2026-12-07' });
+    expect(busy('meeting fri 2pm')).toMatchObject({ date: '2026-12-04', dayLabel: 'today' });
+    expect(busy('meeting next fri 2pm')).toMatchObject({ date: '2026-12-11' });
+  });
+
+  it('a time already over today, with no day said, is tomorrow', () => {
+    expect(busy('meeting at 9am', new Date(2026, 11, 4, 15, 0))).toMatchObject({ date: '2026-12-05', dayLabel: 'tomorrow' });
+  });
+
+  it('takes a weekly rhythm', () => {
+    expect(busy('lecture every mon, wed 10-11am')).toEqual({ title: 'lecture', startMin: 600, endMin: 660, days: [1, 3], dayLabel: 'every Mon, Wed' });
+  });
+
+  it('is not a busy time without a meeting word, a time, or when the line is work about a meeting', () => {
+    expect(busy('call Sam tomorrow 9am')).toBeNull();
+    expect(busy('call Sam 9am 15m')).toBeNull();
+    expect(busy('meeting notes')).toBeNull();
+    expect(busy('essay 2h by fri')).toBeNull();
+    expect(busy('prep slides for 2pm meeting 45m')).toBeNull();
+    expect(busy('agenda for meeting at 2pm')).toBeNull();
+    expect(busy('read class notes ch 2-3')).toBeNull();
+    expect(busy('send meeting recap by 5pm')).toBeNull();
+  });
+
+  it('only the one-line box asks for it: an import or a step stays a quest', () => {
+    expect(parseQuickAdd('meeting at 2pm 1h', NOW_FRI).busy).toBeUndefined();
+    expect(parseQuickAdd('meeting at 2pm 1h', NOW_FRI, { busy: true }).busy).toMatchObject({ startMin: 840, endMin: 900 });
+  });
+
+  it('says the span plainly', () => {
+    expect(busySpan(14 * 60, 15 * 60)).toBe('2:00 to 3:00 PM');
+    expect(busySpan(11 * 60 + 30, 13 * 60)).toBe('11:30 AM to 1:00 PM');
+    expect(clockLabel(17 * 60)).toBe('5 PM');
+    expect(clockLabel(9 * 60 + 30)).toBe('9:30 AM');
+    expect(clockLabel(0)).toBe('12 AM');
   });
 });

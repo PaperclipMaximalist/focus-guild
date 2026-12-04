@@ -3,7 +3,8 @@
  *
  * The session lives in useTimerStore; this only shows it. Completing from the
  * screen runs the shared completion (XP, sounds, toasts) and then tells the
- * page, so the Route can re-plan around the finished quest.
+ * page, so the Plan can re-plan around the finished quest. After a step, the
+ * quest list is read again so its parent's step count is right.
  */
 
 import { useEffect, useRef } from 'react';
@@ -13,6 +14,14 @@ import { useQuestStore } from '../store/useQuestStore';
 import { useCompleteQuest } from '../lib/useCompleteQuest';
 import { onTimerNotificationTap, refreshNotifyPermission } from '../native/notify';
 import { isNativeApp } from '../native/platform';
+import { useScheduleStore } from '../store/useScheduleStore';
+
+/** True when the session's quest is a step: the plan knows its parent, or it is not a top-level quest or routine. */
+function isStepSession(questId: string): boolean {
+  if (useScheduleStore.getState().blockQuests[questId]?.parentQuestId) return true;
+  const q = useQuestStore.getState();
+  return !q.quests.some((x) => x.id === questId) && !q.recurring.some((x) => x.id === questId);
+}
 
 export function FocusTimerHost() {
   const open = useTimerStore((s) => s.open);
@@ -70,9 +79,14 @@ export function FocusTimerHost() {
       onComplete={async (questId) => {
         // The session says whether it is a round; the loaded list is the fallback for a session started before it did.
         const daily = useTimerStore.getState().active?.daily ?? recurring.some((q) => q.id === questId);
+        // Asked before completing: a finished top-level quest leaves the open list.
+        const step = isStepSession(questId);
         await complete(questId, { daily, sub: 'Focus block complete' });
-        // Pages that count finished quests (Mileage) read the list, which may never have been loaded here.
+        // Pages that count finished quests (Progress) read the list, which may never have been loaded here.
         void useQuestStore.getState().loadCompleted();
+        // A step is not in the quest list (GET /quests is top level), so finishing one leaves its parent's
+        // "Steps 0/4" stale: read the list again so the parent's count moves (S3.9).
+        if (step) void useQuestStore.getState().load();
         window.dispatchEvent(new CustomEvent('fg:timer-completed', { detail: { questId } }));
       }}
     />

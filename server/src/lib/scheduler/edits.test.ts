@@ -51,3 +51,51 @@ describe('applyEdit', () => {
     expect(JSON.stringify(s)).toBe(before);
   });
 });
+
+describe('reorder_block past a busy time (W3.4)', () => {
+  const MIN = 60_000;
+  const H = MS_PER_HOUR;
+  const T0 = NOW + 12 * H; // well ahead of the real clock in the test: nothing is under way
+  const blk = (id: string, start: number, min: number, over: Partial<Schedule[number]> = {}): Schedule[number] => ({
+    id, start, end: start + min * MIN, type: 'work', taskId: `t-${id}`, locked: false, note: null, ...over,
+  });
+  const meeting = blk('m', T0 + H, 60, { type: 'fixed', taskId: null, locked: true, note: 'Calendar: Team meeting' });
+
+  it('Earlier moves the block after a meeting into the free time before it', () => {
+    const s = [blk('x', T0 + 30 * MIN, 30), meeting, blk('cfo', T0 + 2 * H, 30)];
+    const out = applyEdit(s, { kind: 'reorder_block', blockId: 'cfo', beforeId: 'x' }, T0);
+    const cfo = out.find((b) => b.id === 'cfo')!;
+    const x = out.find((b) => b.id === 'x')!;
+    expect(cfo.start).toBe(T0 + 30 * MIN);
+    expect(cfo.end).toBe(T0 + H);
+    expect(cfo.locked).toBe(false);
+    // The block it went in front of goes after the meeting; nothing sits on the meeting.
+    expect(x.start).toBe(T0 + 2 * H);
+    for (const b of out) if (b.id !== 'm') expect(b.start < meeting.end && meeting.start < b.end).toBe(false);
+  });
+
+  it('with no free time before the meeting it says why, in words', () => {
+    // 50 minutes do not fit in the 30 before the meeting.
+    const s = [blk('x', T0 + 30 * MIN, 30), meeting, blk('cfo', T0 + 2 * H, 50)];
+    expect(() => applyEdit(s, { kind: 'reorder_block', blockId: 'cfo', beforeId: 'x' }, T0)).toThrow("Can't move it past Team meeting.");
+    try {
+      applyEdit(s, { kind: 'reorder_block', blockId: 'cfo', beforeId: 'x' }, T0);
+    } catch (e) {
+      expect((e as { code?: string }).code).toBe('EDIT_REFUSED');
+    }
+  });
+
+  it('Later moves a block before a meeting to after it', () => {
+    const s = [blk('cfo', T0 + 30 * MIN, 30), meeting, blk('y', T0 + 2 * H, 30)];
+    const out = applyEdit(s, { kind: 'reorder_block', blockId: 'cfo', afterId: 'y' }, T0);
+    // They swap places: the block after the meeting takes the free time before it.
+    expect(out.find((b) => b.id === 'y')!.start).toBe(T0 + 30 * MIN);
+    expect(out.find((b) => b.id === 'cfo')!.start).toBe(T0 + 2 * H);
+  });
+
+  it('with nothing fixed in between it reorders as before', () => {
+    const s = [blk('x', T0, 30), blk('cfo', T0 + H, 30)];
+    const out = applyEdit(s, { kind: 'reorder_block', blockId: 'cfo', beforeId: 'x' }, T0);
+    expect(out.find((b) => b.id === 'cfo')!.start).toBe(T0);
+  });
+});

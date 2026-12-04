@@ -11,6 +11,7 @@
 
 import { CHRONOTYPE_CURVES, defaultConfig, type Chronotype } from './scheduler/config.js';
 import type { UserConfig, Weights, ScoreWeights, BreakPolicy, WorkingHours } from './scheduler/index.js';
+import { readWorkDays } from './scheduler/busy.js';
 
 /**
  * The subset of UserConfig the user can override via the Settings page.
@@ -41,6 +42,11 @@ export interface SchedulerOverrides {
   availableUntil?: string;
   /** Minutes between two quests. Set from the Route's menu; default GAP_MIN. */
   gapMin?: number;
+  /**
+   * The days work is planned on, 0 = Sunday to 6 = Saturday (Settings, days
+   * off). Unset, or all seven, is every day.
+   */
+  workDays?: number[];
   /** Length of the long break, in minutes; 0 for none. Default BREAK_MIN. */
   breakMin?: number;
   /** Minutes of work between long breaks. Default BREAK_EVERY_MIN. */
@@ -91,6 +97,7 @@ export function getUserConfig(
   const base = defaultConfig();
   const overrides = isOverrides(user.schedulerSettings) ? user.schedulerSettings : {};
   const until = typeof overrides.availableUntil === 'string' ? Date.parse(overrides.availableUntil) : NaN;
+  const workDays = readWorkDays(user.schedulerSettings);
 
   return {
     ...base,
@@ -110,6 +117,8 @@ export function getUserConfig(
     // chunk "so that everything will be somewhat covered".
     rotate: true,
     ...(Number.isFinite(until) ? { todayEndsAt: until } : {}),
+    // Days off (round 2): every place that builds a config plans none on them.
+    ...(workDays ? { workDays } : {}),
   };
 }
 

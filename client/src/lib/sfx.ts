@@ -197,26 +197,30 @@ export function sfxStart(): void {
 }
 
 /**
- * Rubber-duck squeak — a quick up-and-down pitch bend on a hollow triangle
- * wave, which is roughly what squeezing air through a rubber reed sounds like.
+ * Tock's seal landing: a short wooden "tock". A bright click that drops in
+ * pitch at once, over a soft low thump, about a tenth of a second in all.
+ * Silent when sound is off, like every effect here.
  */
-export function sfxSqueak(): void {
+export function sfxTock(): void {
   if (!sfxEnabled) return;
   const audio = getCtx();
   if (!audio || !masterGain) return;
   const t0 = audio.currentTime;
-  const osc = audio.createOscillator();
-  const g = audio.createGain();
-  osc.type = 'triangle';
-  osc.frequency.setValueAtTime(820, t0);
-  osc.frequency.exponentialRampToValueAtTime(1480, t0 + 0.06);
-  osc.frequency.exponentialRampToValueAtTime(980, t0 + 0.16);
-  g.gain.setValueAtTime(0.0001, t0);
-  g.gain.exponentialRampToValueAtTime(0.2, t0 + 0.015);
-  g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.19);
-  osc.connect(g);
-  g.connect(masterGain);
-  osc.start(t0);
-  osc.stop(t0 + 0.22);
+  const voice = (type: OscillatorType, from: number, to: number, gain: number, dur: number) => {
+    const osc = audio.createOscillator();
+    const g = audio.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(from, t0);
+    osc.frequency.exponentialRampToValueAtTime(to, t0 + dur * 0.6);
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(gain, t0 + 0.004);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    osc.connect(g);
+    g.connect(masterGain!);
+    osc.start(t0);
+    osc.stop(t0 + dur + 0.02);
+  };
+  voice('triangle', 1250, 620, 0.22, 0.07); // the click of the seal
+  voice('sine', 210, 120, 0.2, 0.11); // the thump of the desk
   vibrate(10, 'light');
 }

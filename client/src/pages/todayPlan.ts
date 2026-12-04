@@ -5,9 +5,10 @@
  *   - Put-off quests ("Not today") are not on today's list at all.
  *   - The rest follow the plan's order (the Plan page's), so Today and the Plan
  *     give the same answer to "what next"; quests the plan has no block for
- *     follow in the list's own order.
- *   - Blocks the plan had for earlier today that were neither done nor
- *     re-planned since are "missed", so Today can offer to fit them back in.
+ *     (all of them, before there is a plan) follow High first, then the
+ *     nearest deadline, then the list's own order.
+ *   - Blocks the plan had for earlier today that were missed are counted by
+ *     the Plan page's own rule (store/routePlan.ts), so both pages agree.
  *   - When today's plan is done and time is left, the next quest to offer.
  *
  * Pure; unit-tested in todayPlan.test.ts.
@@ -15,6 +16,7 @@
 
 import type { AvailableTime, Quest, ScheduleBlock } from '../lib/api';
 import { isLate, isPutOff } from '../lib/questState';
+import { missedStops as planMissedStops } from '../store/routePlan';
 
 export interface TodayLists {
   /** Past their deadline, most overdue first. */
@@ -40,10 +42,27 @@ export function topQuestId(taskId: string, blockQuests: Record<string, Quest | u
   }
 }
 
+const TIER_RANK: Record<string, number> = { HIGH: 0, MED: 1, LOW: 2 };
+const tierRank = (q: Pick<Quest, 'priorityTier'>) => TIER_RANK[q.priorityTier ?? 'MED'] ?? 1;
+const deadlineAt = (q: Pick<Quest, 'deadline'>) => {
+  const t = time(q.deadline);
+  return Number.isNaN(t) ? Infinity : t;
+};
+
+/** High first, then the nearest deadline (none last); 0 when neither decides. */
+export function byTierThenDeadline(a: Pick<Quest, 'priorityTier' | 'deadline'>, b: Pick<Quest, 'priorityTier' | 'deadline'>): number {
+  const tier = tierRank(a) - tierRank(b);
+  if (tier) return tier;
+  const da = deadlineAt(a);
+  const db = deadlineAt(b);
+  if (da === db) return 0;
+  return da < db ? -1 : 1;
+}
+
 /**
  * Quests in the order the plan reaches them: by the start of their first
- * block that has not ended yet. Quests with no such block keep their order and
- * come after.
+ * block that has not ended yet. Quests with no such block come after: High
+ * first, then the nearest deadline, then their order in the list.
  */
 export function planOrder(
   quests: Quest[],
@@ -62,7 +81,11 @@ export function planOrder(
   }
   return quests
     .map((q, i) => ({ q, i, at: first.get(q.id) ?? Infinity }))
-    .sort((a, b) => (a.at === b.at ? a.i - b.i : a.at - b.at))
+    .sort((a, b) => {
+      if (a.at !== b.at) return a.at - b.at;
+      if (a.at === Infinity) return byTierThenDeadline(a.q, b.q) || a.i - b.i;
+      return a.i - b.i;
+    })
     .map((x) => x.q);
 }
 
@@ -92,36 +115,29 @@ export interface MissedStops {
 }
 
 /**
- * Work blocks from earlier today that ended without their quest being done,
- * and that the plan has not been redone since (a re-plan after they ended
- * has already fitted their time back in).
+ * Work blocks from earlier today that were missed and have no new time in the
+ * plan yet. The Plan page's rule (store/routePlan.ts missedStops), so Today
+ * and the Plan always count the same blocks: Today only builds the lookup it
+ * reads, from the plan's own quests, the open list (newer) and what is known
+ * to be done (finished quests and routines ticked today).
  */
 export function missedStops(
   schedule: ScheduleBlock[],
   blockQuests: Record<string, Quest | undefined>,
   doneIds: ReadonlySet<string>,
-  generatedAt: string | null,
   now: number,
+  opts: { startedBlockId?: string | null; timingQuestId?: string | null; openQuests?: Quest[] } = {},
 ): MissedStops {
-  const dayStart = new Date(now);
-  dayStart.setHours(0, 0, 0, 0);
-  const planned = time(generatedAt);
-  let count = 0;
-  let minutes = 0;
-  for (const b of schedule) {
-    if (b.type !== 'work' || !b.taskId) continue;
-    const start = time(b.start);
-    const end = time(b.end);
-    if (!(end <= now) || start < dayStart.getTime()) continue;
-    // Re-planned after it ended: its time is already back in the plan.
-    if (!Number.isNaN(planned) && planned >= end) continue;
-    if (doneIds.has(b.taskId)) continue;
-    const q = blockQuests[b.taskId];
-    // A quest that is gone or finished has nothing to fit back in.
-    if (!q || q.status === 'COMPLETE') continue;
-    count += 1;
-    minutes += b.durationMin;
+  const lookup: Record<string, Pick<Quest, 'status' | 'title'> | undefined> = { ...blockQuests };
+  for (const q of opts.openQuests ?? []) lookup[q.id] = { ...lookup[q.id], ...q };
+  for (const id of doneIds) {
+    const had = lookup[id];
+    if (had) lookup[id] = { ...had, status: 'COMPLETE' };
   }
+  const { count, minutes } = planMissedStops(schedule, lookup, now, {
+    startedBlockId: opts.startedBlockId,
+    timingQuestId: opts.timingQuestId,
+  });
   return { count, minutes };
 }
 
@@ -139,6 +155,20 @@ export function spellMinutes(minutes: number): string {
   const m = minutes % 60;
   if (h && m) return `${h}h ${m}m`;
   return h ? `${h}h` : `${m}m`;
+}
+
+/**
+ * Today's heading: "3 on today's list · 1 late · 1 done today". A late quest is
+ * counted once, as late, never also as on the list.
+ */
+export function todayCountLine(counts: { today: number; late: number; putOff: number; doneToday: number }): string {
+  const parts: string[] = [];
+  if (counts.today > 0 || counts.late === 0) {
+    parts.push(counts.today > 0 ? `${counts.today} on today's list` : counts.putOff > 0 || counts.doneToday > 0 ? 'Nothing left for today' : 'Nothing on the list yet');
+  }
+  if (counts.late > 0) parts.push(`${counts.late} late`);
+  if (counts.doneToday > 0) parts.push(`${counts.doneToday} done today`);
+  return parts.join(' · ');
 }
 
 /** Below this, there is not enough of today left to offer another quest. */

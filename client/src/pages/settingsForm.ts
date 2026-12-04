@@ -283,3 +283,39 @@ export function box<T>(initial: T): Box<T> {
     },
   };
 }
+
+// ─── After a save: is the plan up to date? (S3.3) ────────────────────────────
+
+/** What the page needs from the plan to say whether it was re-made. */
+export interface PlanFollow {
+  /** Read the plan (the server already re-made it). */
+  fetch: () => Promise<boolean>;
+  /** Tell the plan its inputs changed (planInputsChanged('settings')). */
+  notify: () => void;
+  /** Resolves once that re-plan has answered or given up (useScheduleStore.whenPlanned). */
+  whenPlanned: () => Promise<void>;
+  /** When the plan in this tab was made, and whether its last request failed. */
+  stamp: () => { generatedAt: string | null; error: string | null };
+}
+
+/**
+ * After a settings save: when the server re-made the plan, read it (no second
+ * re-plan); otherwise ask for one. Resolves true only when a re-plan really
+ * answered, so the page says "Plan updated" only then.
+ */
+export async function followSettingsSave(replanned: boolean, plan: PlanFollow): Promise<boolean> {
+  if (replanned) {
+    void plan.fetch();
+    return true;
+  }
+  const before = plan.stamp().generatedAt;
+  plan.notify();
+  await plan.whenPlanned();
+  const after = plan.stamp();
+  return after.error === null && after.generatedAt !== null && after.generatedAt !== before;
+}
+
+/** The status bar's words once a save went through. */
+export function savedText(planUpdated: boolean): string {
+  return planUpdated ? 'Saved. Plan updated.' : 'Saved.';
+}

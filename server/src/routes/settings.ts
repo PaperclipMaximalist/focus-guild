@@ -2,7 +2,8 @@
  * Settings — user-tunable scheduler overrides.
  *
  *   GET  /settings       → { defaults, overrides }
- *   PUT  /settings       → save partial overrides
+ *   PUT  /settings       → save partial overrides, re-plan → { overrides, replanned }
+ *   DELETE /settings     → reset, re-plan → { overrides: {}, replanned }
  *
  * Overrides shape is validated loosely (zod) — anything missing falls
  * back to defaults at scheduler time via `getUserConfig`.
@@ -15,6 +16,8 @@ import { db } from '../db/client.js';
 import { defaultConfig } from '../lib/scheduler/index.js';
 import { workingHoursProblem } from '../lib/scheduler/tz.js';
 import { getOverrides, type SchedulerOverrides } from '../lib/userConfig.js';
+import { tzHint } from '../lib/memberDay.js';
+import { replanMember } from './schedule.js';
 
 export const settings = new Hono();
 
@@ -161,7 +164,11 @@ settings.put('/', async (c) => {
     where: { id: user.id },
     data: { schedulerSettings: { ...overrides, ...kept } as object },
   });
-  return c.json({ success: true, data: { overrides } });
+  // The plan follows the new settings on the server, as busy times do, so a
+  // tab that never loaded the plan still gets one that knows (S3.3).
+  // `replanned` says whether it happened: the page says "Plan updated" only then.
+  const replanned = await replanMember(user.id, tzHint(c));
+  return c.json({ success: true, data: { overrides, replanned } });
 });
 
 // DELETE /settings: "Reset all" puts the Settings page's own values back to
@@ -174,5 +181,6 @@ settings.delete('/', async (c) => {
     where: { id: user.id },
     data: { schedulerSettings: Object.keys(kept).length ? (kept as object) : Prisma.JsonNull },
   });
-  return c.json({ success: true, data: { overrides: {} } });
+  const replanned = await replanMember(user.id, tzHint(c));
+  return c.json({ success: true, data: { overrides: {}, replanned } });
 });

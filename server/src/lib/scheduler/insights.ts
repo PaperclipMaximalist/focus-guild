@@ -125,7 +125,7 @@ export interface HoursSuggestion {
  * "Stragglers" only when the text said "overdue", and the server's text said
  * "past their deadlines", so the link never showed).
  *
- *   overdue        quests past their deadline, not in the plan (`count` of them): link to Stragglers (/rescue)
+ *   overdue        quests past their deadline, not in the plan (`count` of them): link to Late quests (/rescue)
  *   working_hours  the working hours leave no time: link to Settings
  *   routines       routines take half the day or more
  *   backlog        undated quests that will take weeks (`count`: weeks, or absent when they get no time)
@@ -237,17 +237,30 @@ export function computeInsights(input: InsightInput): PlanInsights {
   if (windowHours(config.workingHours) <= 0)
     say('working_hours', 'Your working hours start and end at the same time, so nothing can be planned. Change them in Settings.');
 
-  // Overdue: the planner can't schedule past a deadline, so these vanish.
+  // Past their deadline with no time in the plan. Late quests are planned
+  // (late.ts), so a late quest with a block (its own, or one of its steps')
+  // is in the plan, and the note said otherwise right above it (N3.3).
+  const taskById = new Map(tasks.map((t) => [t.id, t]));
+  const planned = new Set<string>();
+  for (const b of schedule) {
+    if (b.type !== 'work' || !b.taskId) continue;
+    // The block's quest and every quest above it (a step's main quest).
+    const seen = new Set<string>();
+    for (let id: string | undefined = b.taskId; id && !seen.has(id); id = taskById.get(id)?.parentId) {
+      seen.add(id);
+      planned.add(id);
+    }
+  }
   const overdue = quests
-    .filter((q) => q.deadline && q.deadline.getTime() < now)
+    .filter((q) => q.deadline && q.deadline.getTime() < now && !planned.has(q.id))
     .map((q) => ({ id: q.id, title: q.title, daysOverdue: Math.max(0, Math.floor((now - q.deadline!.getTime()) / DAY)) }))
     .sort((a, b) => b.daysOverdue - a.daysOverdue);
   if (overdue.length) {
     say(
       'overdue',
       overdue.length === 1
-        ? `"${overdue[0]!.title}" is past its deadline and isn't in the plan. Give it a new date in Stragglers.`
-        : `${overdue.length} quests are past their deadlines and aren't in the plan. Give them new dates in Stragglers.`,
+        ? `"${overdue[0]!.title}" is past its deadline and has no time in the plan. Give it a new date in Late quests.`
+        : `${overdue.length} quests are past their deadlines and have no time in the plan. Give them new dates in Late quests.`,
       overdue.length,
     );
   }

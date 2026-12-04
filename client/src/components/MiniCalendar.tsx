@@ -12,6 +12,11 @@
  * - markers (e.g. other deadlines) render as dots.
  * - `intensity(date)` paints a colored background per cell (rgba string),
  *   for use as a load heatmap.
+ * - `marks(date)` puts a dot on a day and names what is on it (the Plan's
+ *   deadlines: "Problem set 3 due 5 PM"), as the day's tooltip and in its
+ *   accessible name.
+ * - `pastWarning` (default true): the "Past date" tooltip, for picking a
+ *   deadline. The Plan turns it off: there a past day is just a past day.
  * - `footer` replaces the default deadline-picker footer when set.
  * - Month nav: ‹ ›.
  *
@@ -39,9 +44,13 @@ interface Props {
    * the calendar isn't being used to pick a deadline (e.g. day-jumping).
    */
   footer?: React.ReactNode;
+  /** What is on a day (a dot, and this text as its tooltip), or null for nothing. */
+  marks?: (date: Date) => string | null;
+  /** Warn that a past date makes a deadline overdue at once. Default true (the deadline picker). */
+  pastWarning?: boolean;
 }
 
-export function MiniCalendar({ value, onChange, markers = [], minDate, intensity, footer }: Props) {
+export function MiniCalendar({ value, onChange, markers = [], minDate, intensity, footer, marks, pastWarning = true }: Props) {
   const today = startOfDay(new Date());
   // Only enforce a hard minimum when the caller passes one. Otherwise past
   // dates are allowed (they render in red to signal immediately-overdue).
@@ -134,14 +143,18 @@ export function MiniCalendar({ value, onChange, markers = [], minDate, intensity
           // "Past" means before today, not before min. min only blocks selection.
           const isBeforeToday = d.getTime() < today.getTime();
           const isBlocked = min !== null && d.getTime() < min.getTime();
-          const hasMarker = markerSet.has(d.toISOString());
+          const mark = marks?.(d) ?? null;
+          const hasMarker = markerSet.has(d.toISOString()) || !!mark;
+          const tip = mark ?? (pastWarning && isBeforeToday && !isBlocked ? 'Past date — this will be immediately overdue' : undefined);
 
           const baseColor = isSelected
             ? 'var(--color-on-primary)'
             : isBlocked
             ? 'rgba(148,163,184,0.3)'
-            : isBeforeToday
+            : isBeforeToday && pastWarning
             ? 'var(--color-fire)'   // selectable but red — immediately-overdue warning
+            : isBeforeToday
+            ? 'var(--color-muted)'
             : 'var(--color-text)';
 
           // intensity heatmap takes precedence over the default "past" tint
@@ -153,7 +166,7 @@ export function MiniCalendar({ value, onChange, markers = [], minDate, intensity
               ? 'color-mix(in srgb, var(--color-primary) 15%, transparent)'
               : intensityFill
                 ? intensityFill
-                : isBeforeToday && !isBlocked
+                : isBeforeToday && !isBlocked && pastWarning
                   ? 'color-mix(in srgb, var(--color-fire) 5%, transparent)'
                   : 'transparent';
 
@@ -163,7 +176,8 @@ export function MiniCalendar({ value, onChange, markers = [], minDate, intensity
               type="button"
               disabled={isBlocked}
               onClick={() => onChange(isSelected ? null : d)}
-              title={isBeforeToday && !isBlocked ? 'Past date — this will be immediately overdue' : undefined}
+              title={tip}
+              aria-label={mark ? `${d.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}: ${mark}` : undefined}
               className="relative aspect-square rounded-md text-xs font-medium transition-colors"
               style={{
                 background: cellBg,
@@ -173,10 +187,11 @@ export function MiniCalendar({ value, onChange, markers = [], minDate, intensity
               }}
             >
               {d.getDate()}
-              {hasMarker && !isSelected && (
+              {hasMarker && (
                 <span
-                  className="absolute bottom-1 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full"
-                  style={{ background: 'var(--color-gold)' }}
+                  className={`absolute bottom-1 left-1/2 -translate-x-1/2 rounded-full ${mark ? 'w-1.5 h-1.5' : 'w-1 h-1'}`}
+                  style={{ background: isSelected ? 'var(--color-on-primary)' : 'var(--color-gold)' }}
+                  aria-hidden
                 />
               )}
             </button>

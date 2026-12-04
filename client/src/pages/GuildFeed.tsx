@@ -21,7 +21,9 @@ import { QuickAddBar } from '../components/QuickAddBar';
 import { useToastStore } from '../components/toastStore';
 import { useCompleteQuest } from '../lib/useCompleteQuest';
 import { isCurrent } from '../lib/questState';
-import { missedStops, pastOutcome, replanReasonOnOpen } from '../store/routePlan';
+import { boardOutcome, firstMovableAhead, missedStops, planUnchanged, refusedMoveText, replanReasonOnOpen } from '../store/routePlan';
+import { useCheckInStore } from '../store/useCheckInStore';
+import type { WorkHours } from '../components/busyDefaults';
 import { useBusyStore, repeatsText } from '../store/useBusyStore';
 import { BusySheet } from '../components/BusySheet';
 import { QuestDetail } from '../components/QuestDetail';
@@ -29,8 +31,11 @@ import { QuestModal } from '../components/QuestModal';
 import { PAGES, WORDS } from '../lib/names';
 import { onPlanInputsChanged } from '../lib/planEvents';
 import {
+  backOnText,
   blockTitle,
   busyRowsForDay,
+  deadlineMarks,
+  energyWord,
   fillNotice,
   fixedTimeTitle,
   isBusyBlock,
@@ -39,13 +44,14 @@ import {
   isRestOf,
   nextBlockId,
   offerFill,
+  planDayTabs,
   rowStatus,
-  spareToday,
+  waitingFallback,
   workDaysOf,
   workLeftToday,
   workUntilChoice,
 } from './planView';
-import { ArrowDown, ArrowUp, BatteryMedium, CalendarClock, CalendarDays, CalendarOff, Check, ChevronDown, ChevronUp, Clock9, CloudSun, Coffee, Diamond, Ellipsis, Hourglass, Lightbulb, ListTree, Minus, MoonStar, Pin, Play, Plus, RefreshCw, Repeat, RotateCw, Scissors, Timer, TriangleAlert, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, BatteryMedium, ChevronsUp, CalendarClock, CalendarDays, CalendarOff, Check, ChevronDown, ChevronUp, Clock9, CloudSun, Coffee, Diamond, Ellipsis, Hourglass, Lightbulb, ListTree, Minus, MoonStar, Pin, Play, Plus, RefreshCw, Repeat, RotateCw, Scissors, Timer, TriangleAlert, X } from 'lucide-react';
 
 // ─── Layout constants ─────────────────────────────────────────────────────────
 
@@ -58,8 +64,6 @@ const MAX_BLOCK_PX = 92;
 const ROUTINE_MAX_PX = 50;
 /** Width of the time rail to the left of every block. */
 const RAIL_PX = 58;
-/** Number of days in the day-chip strip (today + 2). */
-const DAY_TABS = 3;
 /** How long the quiet "Plan updated" line stays. */
 const NOTICE_MS = 8000;
 
@@ -367,15 +371,17 @@ function BlockTile({
       onDragLeave={onDragLeave}
       onDrop={onDrop}
       className="relative w-full"
-      style={{ height, cursor: draggable ? 'grab' : 'pointer' }}
+      // A floor, not a fixed height: on a phone a title may take two lines.
+      style={{ minHeight: height, cursor: draggable ? 'grab' : 'pointer' }}
     >
       <motion.div
         layout
         initial={{ opacity: 0 }}
         animate={{ opacity: isDragging ? 0.4 : isPast ? 0.55 : 1 }}
         transition={{ duration: 0.15 }}
-        className="group relative grid h-full w-full cursor-pointer items-center gap-3 px-3 text-left"
+        className="group relative grid w-full cursor-pointer items-center gap-3 px-3 text-left max-sm:gap-2 max-sm:py-1.5"
         style={{
+          minHeight: height,
           gridTemplateColumns: `${RAIL_PX}px minmax(0, 1fr) auto`,
           background: isActive ? 'var(--color-surface2)' : 'var(--color-surface)',
           // The block on now is marked in signal yellow; a selected row is outlined.
@@ -448,7 +454,8 @@ function BlockTile({
             )}
             <span
               aria-hidden
-              className={`min-w-0 truncate font-semibold leading-snug ${isRoutine ? 'text-[14px] text-(--color-muted)' : 'text-[15px]'}`}
+              // On a phone the title wraps to two lines, so two similar quests can be told apart.
+              className={`min-w-0 font-semibold leading-snug max-sm:line-clamp-2 max-sm:break-words sm:truncate ${isRoutine ? 'text-[14px] text-(--color-muted)' : 'text-[15px]'}`}
               style={isTicked ? { color: 'var(--color-muted)', textDecoration: 'line-through' } : undefined}
             >
               {title}
@@ -481,7 +488,14 @@ function BlockTile({
 
         {/* Status column */}
         <div className="flex items-center gap-1">
-          <span key={board.label} className="status flap" style={{ color: TONE_COLOR[board.tone] }} aria-hidden>
+          {/* On a phone the word is short and plain beside a coloured dot, so the title keeps the room. */}
+          <span className="h-2 w-2 shrink-0 rounded-full sm:hidden" style={{ background: TONE_COLOR[board.tone] }} aria-hidden />
+          <span
+            key={board.label}
+            className="status flap max-sm:font-sans max-sm:text-[11px] max-sm:font-semibold max-sm:normal-case max-sm:tracking-normal"
+            style={{ color: TONE_COLOR[board.tone] }}
+            aria-hidden
+          >
             {board.label}
           </span>
           {showPin && <Pin size={13} className="text-(--color-muted)" aria-hidden />}
@@ -514,12 +528,23 @@ function BlockTile({
 // ─── Energy meter strip ───────────────────────────────────────────────────────
 
 /**
- * Sparkline of the energy meter through today's working hours. Pure visual
- * advisory — the planner doesn't auto-insert breaks based on this, but the
- * user can see where the meter dips and choose to leave gaps.
+ * How focus holds up through today's working hours, as the planner models it
+ * (a sparkline, advisory only). It is not the member's energy: that is what
+ * they chose in the energy check, shown beside it ("Energy today: Low"), or
+ * a link to the check when there is none yet (W3.8, N3.6).
  */
-function EnergyMeterStrip({ trace }: { trace: EnergyTracePoint[] }) {
-  if (trace.length < 2) return null;
+function EnergyMeterStrip({ trace, level, checked }: { trace: EnergyTracePoint[]; level: string | null; checked: boolean }) {
+  const energyLink = checked ? (
+    <Link
+      to={PAGES.energy.path}
+      className="inline-flex min-h-11 shrink-0 items-center gap-1.5 text-xs font-semibold text-(--color-text) underline-offset-2 hover:underline"
+      aria-label={level ? `Energy today: ${level}, from your ${PAGES.energy.label.toLowerCase()}. Change it` : `Do the ${PAGES.energy.label.toLowerCase()}`}
+    >
+      <BatteryMedium size={14} aria-hidden className="text-(--color-muted)" />
+      {level ? <>Energy today: {level}</> : <span style={{ color: 'var(--color-primary)' }}>Do the {PAGES.energy.label.toLowerCase()}</span>}
+    </Link>
+  ) : null;
+  if (trace.length < 2) return energyLink ? <div className="-mt-2 mb-2 flex items-center">{energyLink}</div> : null;
   const W = 320;
   const H = 36;
   const padY = 4;
@@ -535,11 +560,12 @@ function EnergyMeterStrip({ trace }: { trace: EnergyTracePoint[] }) {
   const tint = lastMeter > 60 ? '#3FB950' : lastMeter > 30 ? '#EC835A' : '#EB6A61';
 
   return (
-    <div className="mb-4 flex items-center gap-3" title="Energy through today's working hours">
-      <span className="flex shrink-0 items-center gap-1.5 text-xs font-medium text-(--color-muted)">
-        <BatteryMedium size={14} aria-hidden /> Energy
+    <div className="-mt-2 mb-2 flex flex-wrap items-center gap-x-3">
+      <div className="flex min-w-0 flex-1 basis-56 items-center gap-3" title="How focus holds up through your working hours, as the planner expects">
+      <span className="shrink-0 text-xs font-medium text-(--color-muted)">
+        Focus through the day
       </span>
-      <svg viewBox={`0 0 ${W} ${H}`} className="min-w-0 flex-1" preserveAspectRatio="none" style={{ height: 22 }}>
+      <svg viewBox={`0 0 ${W} ${H}`} className="min-w-0 flex-1" preserveAspectRatio="none" style={{ height: 22 }} aria-hidden>
         <polyline points={areaPoints} fill={tint} fillOpacity="0.14" stroke="none" />
         <polyline points={points} fill="none" stroke={tint} strokeWidth="1.5" strokeLinejoin="round" />
         {/* 25% threshold line */}
@@ -550,9 +576,8 @@ function EnergyMeterStrip({ trace }: { trace: EnergyTracePoint[] }) {
           stroke="color-mix(in srgb, var(--color-fire) 40%, transparent)" strokeWidth="0.5" strokeDasharray="2 3"
         />
       </svg>
-      <span className="tnum shrink-0 text-xs font-bold" style={{ color: tint }}>
-        {Math.round(lastMeter)}%
-      </span>
+      </div>
+      {energyLink}
     </div>
   );
 }
@@ -733,15 +758,15 @@ function FeedActionsMenu({
 // ─── Day chip ─────────────────────────────────────────────────────────────────
 
 function DayChip({
-  date, active, workMin, onClick,
-}: { date: Date; active: boolean; workMin: number; onClick: () => void }) {
+  date, active, workMin, dayOff, onClick,
+}: { date: Date; active: boolean; workMin: number; dayOff: boolean; onClick: () => void }) {
   const today = new Date();
   const isToday = sameDay(date, today);
   const wkday = date.toLocaleDateString([], { weekday: 'short' });
   const day = date.getDate();
   // Said in full: the chip itself reads "MON 9 1.3h".
   const full = date.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
-  const planned = workMin > 0 ? `${formatMinutes(workMin)} planned` : 'nothing planned';
+  const planned = workMin > 0 ? `${formatMinutes(workMin)} planned` : dayOff ? 'a day off' : 'nothing planned';
   return (
     <button
       type="button"
@@ -755,7 +780,7 @@ function DayChip({
       }}
     >
       <span className="text-[11px] font-bold uppercase tracking-wide" style={{ color: active ? 'var(--color-on-primary)' : 'var(--color-muted)' }}>
-        {isToday ? 'Today' : wkday}
+        {isToday ? 'Today' : wkday}{dayOff ? ' · off' : ''}
       </span>
       <span className="text-lg font-bold leading-none" style={{ color: active ? 'var(--color-on-primary)' : 'var(--color-text)' }}>
         {day}
@@ -896,7 +921,7 @@ function FeasibilityBanner({
 
 function SelectedDrawer({
   block, quest, status, explanation, loadingExplanation,
-  onClose, onStart, onDone, onNotToday, onPin, onMove, canMoveEarlier, canMoveLater, onDelete, onExplain, onOpenSteps, busyEntry,
+  onClose, onStart, onDone, onNotToday, onPin, onMove, canMoveEarlier, canMoveLater, onDoNext, onDelete, onExplain, onOpenSteps, busyEntry,
 }: {
   block: ScheduleBlock;
   quest: Quest | null;
@@ -914,6 +939,8 @@ function SelectedDrawer({
   onMove?: (dir: -1 | 1) => void;
   canMoveEarlier?: boolean;
   canMoveLater?: boolean;
+  /** Put this block first among the day's blocks that can move; absent when it already is. */
+  onDoNext?: () => void;
   onDelete: () => void;
   onExplain: () => void;
   /** "Rest of" a quest with open steps: open the quest's steps instead of a Done. */
@@ -1065,6 +1092,16 @@ function SelectedDrawer({
                 <span className="inline-flex items-center gap-1.5"><ListTree size={14} aria-hidden /> Open steps</span>
               </button>
             )}
+            {status === 'upcoming' && onDoNext && (
+              <button
+                type="button"
+                onClick={onDoNext}
+                className="min-h-11 text-sm px-3 py-1.5 rounded-md border transition-colors"
+                style={{ borderColor: 'var(--color-border)', color: 'var(--color-text)' }}
+              >
+                <span className="inline-flex items-center gap-1.5"><ChevronsUp size={14} aria-hidden /> Do this next</span>
+              </button>
+            )}
             {onNotToday && (
               <button
                 type="button"
@@ -1150,6 +1187,23 @@ function SelectedDrawer({
 export default function GuildFeed() {
   const { schedule, blockQuests, rests, setRests, feasibilityReport, insights, generatedAt, loaded, loading, error, notice, clearNotice, generate, replan, applyEdit, setActiveBlock, activeBlockId, markQuestStatus, available, setAvailable } =
     useScheduleStore();
+  // The server's count of today and the plan's days (contract 2). With no
+  // summary (an older answer) the Plan falls back to its own count.
+  const summaryToday = useScheduleStore((s) => s.summary?.today ?? null);
+  const planDays = useScheduleStore((s) => s.days);
+  const availableFrom = available?.from ?? null;
+  // Today's energy check: the level the member chose, shown beside the focus strip.
+  const checkIn = useCheckInStore((s) => s.today);
+  const checkInLoading = useCheckInStore((s) => s.loading);
+  const loadCheckIn = useCheckInStore((s) => s.load);
+  const [checkInRead, setCheckInRead] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void loadCheckIn().finally(() => live && setCheckInRead(true));
+    return () => {
+      live = false;
+    };
+  }, [loadCheckIn]);
   const busyEntries = useBusyStore((s) => s.entries);
   const loadBusy = useBusyStore((s) => s.load);
   const removeBusy = useBusyStore((s) => s.remove);
@@ -1161,6 +1215,8 @@ export default function GuildFeed() {
   const [editingQuest, setEditingQuest] = useState<Quest | null>(null);
   /** The weekdays the member plans work on (Settings); every day until known. */
   const [workDays, setWorkDays] = useState<number[]>(() => workDaysOf(undefined));
+  /** The member's working hours (Settings), for the Busy sheet's first times. */
+  const [workHours, setWorkHours] = useState<WorkHours | null>(null);
 
   // Busy times and the days off: read on open, and again when Settings change.
   useEffect(() => {
@@ -1169,7 +1225,11 @@ export default function GuildFeed() {
     const readDays = () => {
       api.settings
         .get()
-        .then(({ overrides }) => live && setWorkDays(workDaysOf((overrides as { workDays?: unknown }).workDays)))
+        .then(({ overrides, defaults }) => {
+          if (!live) return;
+          setWorkDays(workDaysOf((overrides as { workDays?: unknown }).workDays));
+          setWorkHours(overrides.workingHours ?? defaults?.workingHours ?? null);
+        })
         .catch(() => {
           // Unknown: every day stays a work day, as before.
         });
@@ -1276,23 +1336,24 @@ export default function GuildFeed() {
     return out;
   }, [schedule]);
 
-  // Day-chip strip: today + next DAY_TABS-1 days, work-min looked up from
-  // the shared workMinByDay map.
+  // Day-chip strip: one tab for each day of the plan's horizon (S3.6), a day
+  // off marked, work minutes looked up from the shared workMinByDay map.
   /** The sign over the board names the day it shows. */
   const boardTitle = sameDay(new Date(selectedDay), new Date())
     ? 'Today'
     : new Date(selectedDay).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'short' });
 
-  const dayList = useMemo(() => {
-    const out: Array<{ ts: number; date: Date; workMin: number }> = [];
-    const t0 = startOfDayMs(now);
-    for (let i = 0; i < DAY_TABS; i += 1) {
-      const ts = t0 + i * 24 * 60 * 60_000;
-      const date = new Date(ts);
-      out.push({ ts, date, workMin: workMinByDay[dayKey(date)] ?? 0 });
-    }
-    return out;
-  }, [workMinByDay, now]);
+  const today0 = startOfDayMs(now);
+  const dayList = useMemo(
+    () =>
+      planDayTabs({ days: planDays, schedule, workDays, now: today0 }).map(({ ts, dayOff }) => {
+        const date = new Date(ts);
+        return { ts, date, dayOff, workMin: workMinByDay[dayKey(date)] ?? 0 };
+      }),
+    [planDays, schedule, workDays, today0, workMinByDay],
+  );
+  // Deadlines on the month calendar: a dot and "Problem set 3 due 5 PM".
+  const dueByDay = useMemo(() => deadlineMarks(Object.values(questById).filter((q): q is Quest => !!q)), [questById]);
 
   // The day's blocks, with any busy time the stored plan does not show yet (no plan, or past its horizon).
   const dayBlocks = useMemo(
@@ -1334,6 +1395,8 @@ export default function GuildFeed() {
   const minute = Math.floor(now / 60_000) * 60_000;
   const outcomeOpts = useMemo(() => ({ startedBlockId: activeBlockId, timingQuestId }), [activeBlockId, timingQuestId]);
   const missed = useMemo(() => missedStops(schedule, questById, minute, outcomeOpts), [schedule, questById, minute, outcomeOpts]);
+  // The rows say Missed for exactly these blocks, so the banner's count matches them (W3.7).
+  const missedIds = useMemo(() => new Set(missed.blocks.map((b) => b.id)), [missed]);
   const [fitting, setFitting] = useState(false);
   const fitMissed = useCallback(async () => {
     setFitting(true);
@@ -1372,18 +1435,24 @@ export default function GuildFeed() {
   const nextId = useMemo(() => nextBlockId(dayBlocks, minute, doneTaskIds), [dayBlocks, minute, doneTaskIds]);
 
   // Today has time the plan leaves empty and open quests wait: offer to fill it (NV5).
-  const fill = isTodaySelected && loaded && !error ? offerFill({ schedule, available, quests, now: minute }) : null;
+  // The figure is the server's own (summary.today.openMin), never the night before the working day (S3.2, X3.2).
+  const fill = isTodaySelected && loaded && !error
+    ? offerFill({ schedule, available: available ? { ...available, from: availableFrom } : null, quests, now: minute, summary: summaryToday, feasible: feasibilityReport.ok })
+    : null;
   const [filling, setFilling] = useState(false);
   const fillToday = useCallback(async () => {
     setFilling(true);
     const before = workLeftToday(useScheduleStore.getState().schedule, Date.now());
-    const ok = await replan();
+    // fillToday: the re-plan brings later work into today's open time (the store passes it on to POST /replan).
+    const ok = await replan({ fillToday: true });
     setFilling(false);
     if (!ok) return;
     const s = useScheduleStore.getState();
     const now2 = Date.now();
+    const after = s.summary?.today ?? null;
+    const waiting = after ? after.waitingMin : waitingFallback(useQuestStore.getState().quests, s.schedule, now2);
     useScheduleStore.setState({
-      notice: { text: fillNotice(before, workLeftToday(s.schedule, now2), spareToday(s.schedule, s.available, now2)), at: now2 },
+      notice: { text: fillNotice(before, workLeftToday(s.schedule, now2), waiting), at: now2 },
     });
   }, [replan]);
 
@@ -1409,20 +1478,80 @@ export default function GuildFeed() {
     [dayBlocks, now],
   );
   const selectedAt = selectedBlock ? movable.findIndex((b) => b.id === selectedBlock.id) : -1;
+
+  /**
+   * Send a move and say so when it did not move (W3.4): the server's reason
+   * when it refused (contract 11), or the busy time in the way when the plan
+   * came back unchanged. A refused move is not a broken plan, so the page's
+   * error box is not shown for it.
+   */
+  const sendMove = useCallback(
+    async (block: ScheduleBlock, edit: Parameters<typeof applyEdit>[0], dir: -1 | 0 | 1) => {
+      const before = useScheduleStore.getState().schedule;
+      const day = dayBlocks;
+      const ok = await applyEdit(edit);
+      const s = useScheduleStore.getState();
+      let serverMessage: string | null = null;
+      if (!ok) {
+        serverMessage = s.error;
+        useScheduleStore.setState({ error: null });
+      } else if (!planUnchanged(before, s.schedule)) {
+        return;
+      }
+      pushToast({
+        icon: TriangleAlert,
+        title: refusedMoveText({ serverMessage, dayBlocks: day, blockId: block.id, dir, isFixed: isFixedTime, fixedTitle: fixedTimeTitle }),
+        variant: 'error',
+      });
+    },
+    [applyEdit, dayBlocks, pushToast],
+  );
   const moveSelected = useCallback(
     (dir: -1 | 1) => {
       const other = movable[selectedAt + dir];
       if (selectedAt < 0 || !selectedBlock || !other) return;
-      applyEdit(dir < 0 ? { kind: 'reorder_block', blockId: selectedBlock.id, beforeId: other.id } : { kind: 'reorder_block', blockId: selectedBlock.id, afterId: other.id });
+      void sendMove(
+        selectedBlock,
+        dir < 0 ? { kind: 'reorder_block', blockId: selectedBlock.id, beforeId: other.id } : { kind: 'reorder_block', blockId: selectedBlock.id, afterId: other.id },
+        dir,
+      );
     },
-    [movable, selectedAt, selectedBlock, applyEdit],
+    [movable, selectedAt, selectedBlock, sendMove],
   );
+  // "Do this next": one move, before the first block of the day that can still move.
+  const firstMovable = useMemo(() => firstMovableAhead(dayBlocks, now), [dayBlocks, now]);
+  const doNext = selectedBlock && selectedAt >= 0 && firstMovable && firstMovable.id !== selectedBlock.id
+    ? () => {
+        void sendMove(selectedBlock, { kind: 'reorder_block', blockId: selectedBlock.id, beforeId: firstMovable.id }, 0);
+        setSelectedBlockId(null);
+      }
+    : undefined;
 
+  // Pin says where it holds the block, with Undo (W3.12).
   const handlePin = useCallback(
-    (block: ScheduleBlock) => {
-      applyEdit(block.locked ? { kind: 'unpin_block', blockId: block.id } : { kind: 'pin_block', blockId: block.id });
+    async (block: ScheduleBlock) => {
+      if (block.locked) {
+        await applyEdit({ kind: 'unpin_block', blockId: block.id });
+        return;
+      }
+      const ok = await applyEdit({ kind: 'pin_block', blockId: block.id });
+      if (!ok) {
+        const msg = useScheduleStore.getState().error;
+        useScheduleStore.setState({ error: null });
+        pushToast({ icon: TriangleAlert, title: 'Not pinned', sub: msg ?? undefined, variant: 'error' });
+        return;
+      }
+      const after = useScheduleStore.getState().schedule;
+      const held = after.find((b) => b.id === block.id) ?? after.find((b) => b.locked && b.taskId === block.taskId && b.type === 'work') ?? block;
+      pushToast({
+        icon: Pin,
+        title: `Pinned at ${formatTime(new Date(held.start))}`,
+        sub: 'A re-plan leaves it there.',
+        variant: 'xp',
+        action: { label: 'Undo', run: () => void applyEdit({ kind: 'unpin_block', blockId: held.id }) },
+      });
     },
-    [applyEdit],
+    [applyEdit, pushToast],
   );
 
   const handleDelete = useCallback(
@@ -1457,7 +1586,8 @@ export default function GuildFeed() {
       pushToast({
         icon: MoonStar,
         title: `${q.title} is off today’s ${WORDS.plan}`,
-        sub: 'It is back tomorrow.',
+        // The next work day, from the plan's days: "It is back Monday." when the weekend is off.
+        sub: `It is back ${backOnText(planDays, workDays, Date.now())}.`,
         variant: 'xp',
         action: {
           label: 'Undo',
@@ -1469,7 +1599,7 @@ export default function GuildFeed() {
         },
       });
     },
-    [notToday, bringBack, markQuestStatus, pushToast],
+    [notToday, bringBack, markQuestStatus, pushToast, planDays, workDays],
   );
 
   const handleDrop = useCallback(
@@ -1567,7 +1697,7 @@ export default function GuildFeed() {
           {notice ? notice.text : ''}
         </p>
 
-        <EnergyMeterStrip trace={energyTrace} />
+        <EnergyMeterStrip trace={energyTrace} level={energyWord(checkIn?.energyLevel)} checked={checkInRead && !checkInLoading} />
         <AvailableTime className="mb-4" />
 
         {missed.count > 0 && (
@@ -1626,6 +1756,7 @@ export default function GuildFeed() {
                 date={d.date}
                 active={d.ts === selectedDay}
                 workMin={d.workMin}
+                dayOff={d.dayOff}
                 onClick={() => { setSelectedDay(d.ts); setSelectedBlockId(null); }}
               />
             ))}
@@ -1656,6 +1787,8 @@ export default function GuildFeed() {
                       setSelectedBlockId(null);
                       setCalendarOpen(false);
                     }}
+                    pastWarning={false}
+                    marks={(d) => dueByDay.get(dayKey(d))?.join(' · ') ?? null}
                     intensity={(d) => {
                       const mins = workMinByDay[dayKey(d)] ?? 0;
                       if (mins < 1) return null;
@@ -1677,6 +1810,10 @@ export default function GuildFeed() {
                         <span className="flex items-center gap-1">
                           <span className="w-2 h-2 rounded-sm" style={{ background: 'color-mix(in srgb, var(--color-primary) 60%, transparent)' }} />
                           <span>3h+</span>
+                        </span>
+                        <span className="flex items-center gap-1">
+                          <span className="h-1.5 w-1.5 rounded-full" style={{ background: 'var(--color-gold)' }} />
+                          <span>Due</span>
                         </span>
                       </div>
                     )}
@@ -1809,7 +1946,7 @@ export default function GuildFeed() {
                               isSelected={selectedBlockId === block.id}
                               onSelect={() => setSelectedBlockId(selectedBlockId === block.id ? null : block.id)}
                               onQuickDelete={() => handleDelete(block.id)}
-                              board={rowStatus(block, quest?.deadline, now, pastOutcome(block, restOf ? null : quest, now, outcomeOpts), nextId)}
+                              board={rowStatus(block, quest?.deadline, now, boardOutcome(block, restOf ? null : quest, now, outcomeOpts, missedIds), nextId)}
                               onTick={quest && block.type === 'work' && !restOf && quest.status !== 'COMPLETE' ? () => handleDone(quest) : undefined}
                               draggable={block.type === 'work' && status === 'upcoming' && !block.locked}
                               isDragging={draggingId === block.id}
@@ -1949,8 +2086,9 @@ export default function GuildFeed() {
                 ? () => void handleNotToday(selectedQuest)
                 : undefined
             }
-            onPin={() => handlePin(selectedBlock)}
+            onPin={() => void handlePin(selectedBlock)}
             onMove={selectedAt >= 0 ? moveSelected : undefined}
+            onDoNext={doNext}
             canMoveEarlier={selectedAt > 0}
             canMoveLater={selectedAt >= 0 && selectedAt < movable.length - 1}
             onDelete={() => handleDelete(selectedBlock.id)}
@@ -1977,6 +2115,8 @@ export default function GuildFeed() {
         {busyOpen && (
           <BusySheet
             day={selectedDay}
+            workHours={workHours}
+            availableFrom={availableFrom}
             onClose={() => setBusyOpen(false)}
             onSaved={(text) => {
               useScheduleStore.setState({ notice: { text, at: Date.now() } });

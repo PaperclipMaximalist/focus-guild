@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import type { Quest } from '../lib/api';
-import { dayLabel, groupDoneByDay, groupQuests, matchesFilter, tagCounts } from './questGroups';
+import {
+  dayLabel,
+  doneMinutesLabel,
+  groupDoneByDay,
+  groupQuests,
+  matchesFilter,
+  questsCountLine,
+  routineCountLabel,
+  routineDay,
+  routineNextText,
+  tagCounts,
+} from './questGroups';
 
 let n = 0;
 const q = (over: Partial<Quest>): Quest => ({
@@ -111,5 +122,76 @@ describe('tagCounts', () => {
       ['a', 2],
       ['b', 1],
     ]);
+  });
+});
+
+describe('By priority (W3.2)', () => {
+  it('puts High first, then the nearest deadline, then the score', () => {
+    const report = q({ title: 'expense report', deadline: '2099-01-08T12:00:00.000Z', priorityScore: 8 });
+    const cfo = q({ title: 'send CFO the numbers', priorityTier: 'HIGH', priorityScore: 2 });
+    const acme = q({ title: 'fix Acme invoice', priorityTier: 'HIGH', deadline: '2099-01-05T12:00:00.000Z', priorityScore: 1 });
+    const jordan = q({ title: 'reply to Jordan', priorityScore: 9 });
+    const low = q({ title: 'tidy desk', priorityTier: 'LOW', deadline: '2099-01-02T12:00:00.000Z', priorityScore: 10 });
+    const g = groupQuests({ quests: [report, cfo, acme, jordan, low], recurring: [], completed: [] }, none);
+    expect(g.active.map((x) => x.title)).toEqual(['fix Acme invoice', 'send CFO the numbers', 'expense report', 'reply to Jordan', 'tidy desk']);
+  });
+});
+
+describe('questsCountLine (W3.9)', () => {
+  it('names the parts rather than folding them into one number', () => {
+    expect(questsCountLine({ late: 0, active: 9, routines: 1, later: 2, done: 1, open: 12, all: 13 })).toBe(
+      "9 on today's list · 2 later · 1 routine · 1 done",
+    );
+    expect(questsCountLine({ late: 2, active: 1, routines: 3, later: 0, done: 0, open: 6, all: 6 })).toBe(
+      "1 on today's list · 2 late · 3 routines",
+    );
+  });
+});
+
+describe('put-off routines (round 2 leftover)', () => {
+  it('sit under Later with Bring back, not under Routines', () => {
+    const gym = q({ title: 'gym', isRecurring: true, status: 'NOT_TODAY' });
+    const walk = q({ title: 'walk', isRecurring: true });
+    const g = groupQuests({ quests: [], recurring: [gym, walk], completed: [] }, none);
+    expect(g.routines.map((x) => x.title)).toEqual(['walk']);
+    expect(g.later.map((x) => [x.title, x.isRecurring])).toEqual([['gym', true]]);
+    expect(g.total.open).toBe(2);
+  });
+});
+
+describe('doneMinutesLabel (S3.5)', () => {
+  it('shows the time focused when known, else the estimate, said as such', () => {
+    expect(doneMinutesLabel({ actualMinutes: 40, estimatedMinutes: 45 })).toBe('40m focused');
+    expect(doneMinutesLabel({ actualMinutes: null, estimatedMinutes: 45 })).toBe('45m estimated');
+    expect(doneMinutesLabel({ actualMinutes: 0, estimatedMinutes: 90, rolledUpMinutes: 120 })).toBe('2h estimated');
+    expect(doneMinutesLabel({ actualMinutes: 0, estimatedMinutes: 0 })).toBeNull();
+  });
+});
+
+describe('Routines on Today (W3.10 / N3.14)', () => {
+  // 2026-12-04 is a Friday.
+  const FRI = '2026-12-04';
+  const monThu = { kind: 'weekly' as const, days: [1, 4] };
+
+  it('a Mon/Thu routine on a Friday: none due today, and Mon is not said twice', () => {
+    const gym = q({ title: 'gym', isRecurring: true, repeat: monThu });
+    const day = routineDay([gym], FRI);
+    expect(day.later.map((x) => x.title)).toEqual(['gym']);
+    expect(routineCountLabel(day)).toBe('None due today');
+    expect(routineNextText(monThu, FRI)).toBe('Next: Mon');
+  });
+
+  it('names the rule when the next day is not in it', () => {
+    expect(routineNextText({ kind: 'weekly', days: [6, 0] }, FRI)).toBe('Next: Tomorrow (Weekends)');
+    expect(routineNextText({ kind: 'interval', every: 3, from: '2026-12-03' }, FRI)).toBe('Next: Sun (Every 3 days)');
+  });
+
+  it('leaves a put-off routine out of the due count', () => {
+    const a = q({ title: 'stretch', isRecurring: true, doneToday: true });
+    const b = q({ title: 'journal', isRecurring: true, status: 'NOT_TODAY' });
+    const c = q({ title: 'read', isRecurring: true });
+    const day = routineDay([a, b, c], FRI);
+    expect(day.putOff.map((x) => x.title)).toEqual(['journal']);
+    expect(routineCountLabel(day)).toBe('1 of 2 done');
   });
 });

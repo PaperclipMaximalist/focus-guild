@@ -14,6 +14,16 @@
  * already taken (`loggedMinutes`), so pressing Complete again after a failed
  * completion, or "Stop for now" after that, never writes the same minutes
  * twice (unloggedMinutes, logFocus).
+ *
+ * Each session also has one random id (`sendKey`, crypto.randomUUID()), sent
+ * as the idempotency key on every send of it (contract 9): a send the server
+ * took but whose answer was lost is not counted again when it is retried.
+ * The key names the session and how many of its minutes were already logged
+ * (sessionSendKey), so a later, separate log of the same session (Stop for now
+ * after a failed Complete) is not mistaken for a retry and dropped.
+ *
+ * After minutes are saved, `fg:focus-logged` (detail { minutes }) is
+ * dispatched on window (contract 6), so Tock's focus ring moves at once.
  */
 
 import { create } from 'zustand';
@@ -38,7 +48,28 @@ export interface ActiveSession {
   loggedMinutes?: number;
   /** How many times the session was paused (interruptions). */
   pauseCount?: number;
+  /** One random id per session, the base of its idempotency keys. Absent on sessions saved before it existed: made on first log. */
+  sendKey?: string;
 }
+
+/** A random id for a session: crypto.randomUUID() where there is one (every supported browser and the app). */
+export function newSendKey(): string {
+  const c = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
+  if (c?.randomUUID) return c.randomUUID();
+  return `s-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
+/**
+ * The idempotency key of the session's next send. The same while the send is
+ * retried (nothing more is logged until it succeeds); a new one for the next
+ * separate log, since `loggedMinutes` has moved on by then.
+ */
+export function sessionSendKey(s: ActiveSession): string {
+  return `${s.sendKey ?? 'session'}:${Math.max(0, s.loggedMinutes ?? 0)}`;
+}
+
+/** Tells the page minutes of focus were saved (contract 6). */
+export const FOCUS_LOGGED_EVENT = 'fg:focus-logged';
 
 /** The most one session logs, the same cap as POST /quests/:id/focus. */
 export const MAX_SESSION_MIN = 600;
@@ -66,8 +97,8 @@ export function withLogged(s: ActiveSession, minutes: number): ActiveSession {
   return { ...s, loggedMinutes: (s.loggedMinutes ?? 0) + minutes };
 }
 
-/** Sends minutes to the server (api.quests.focus); rejects when they were not saved. */
-export type SendFocus = (questId: string, minutes: number) => Promise<unknown>;
+/** Sends minutes to the server (api.quests.focus) with the session's idempotency key; rejects when they were not saved. */
+export type SendFocus = (questId: string, minutes: number, idempotencyKey: string) => Promise<unknown>;
 
 interface TimerState {
   active: ActiveSession | null;
@@ -150,6 +181,7 @@ export const useTimerStore = create<TimerState>((set, get) => ({
       pausedTotalMs: 0,
       loggedMinutes: 0,
       pauseCount: 0,
+      sendKey: newSendKey(),
     };
     saveToStorage(session);
     set({ active: session, open: true });
@@ -187,13 +219,20 @@ export const useTimerStore = create<TimerState>((set, get) => ({
 
   logFocus: (send) => {
     if (logging) return logging;
-    const s = get().active;
+    let s = get().active;
     if (!s) return Promise.resolve(0);
     const minutes = unloggedMinutes(s, Date.now());
     if (minutes < 1) return Promise.resolve(0);
+    // A session saved before keys existed gets one now, kept so its retries send the same key.
+    if (!s.sendKey) {
+      s = { ...s, sendKey: newSendKey() };
+      saveToStorage(s);
+      set({ active: s });
+    }
+    const key = sessionSendKey(s);
     logging = (async () => {
       try {
-        await send(s.questId, minutes);
+        await send(s.questId, minutes, key);
       } finally {
         logging = null;
       }
@@ -205,6 +244,7 @@ export const useTimerStore = create<TimerState>((set, get) => ({
         set({ active: next });
       }
       planInputsChanged('time-logged');
+      if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(FOCUS_LOGGED_EVENT, { detail: { minutes } }));
       return minutes;
     })();
     return logging;

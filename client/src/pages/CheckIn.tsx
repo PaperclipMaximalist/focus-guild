@@ -5,8 +5,8 @@ import { useScheduleStore } from '../store/useScheduleStore';
 import { useToastStore } from '../components/toastStore';
 import { rangeFill } from '../lib/rangeFill';
 import { errorText } from '../lib/api';
-import { availableText, spellMinutes } from '../store/routePlan';
-import { checkInMinutes, CHECKIN_MAX_MIN, CHECKIN_STEP_MIN } from './checkInTime';
+import { availableText } from '../store/routePlan';
+import { busyMinutesIn, busyOfWindowText, checkInWindow, CHECKIN_MAX_MIN, CHECKIN_STEP_MIN } from './checkInTime';
 import { PAGES } from '../lib/names';
 import { busyLine, useBusyStore } from '../store/useBusyStore';
 import { BatteryFull, BatteryLow, BatteryMedium, BatteryWarning, CalendarClock, CalendarOff, ChevronLeft, TriangleAlert, Zap } from 'lucide-react';
@@ -28,7 +28,8 @@ export default function CheckIn() {
   const busyEntries = useBusyStore((s) => s.entries);
   const loadBusy = useBusyStore((s) => s.load);
 
-  const [energy, setEnergy] = useState(3);
+  // Nothing chosen until the member picks, unless today's check already says (N3.6).
+  const [energy, setEnergy] = useState<number | null>(null);
   // Null until the member moves it: until then it shows the time the plan already has.
   const [picked, setPicked] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
@@ -50,28 +51,40 @@ export default function CheckIn() {
     if (today) setEnergy(today.energyLevel);
   }
 
-  const minutes = checkInMinutes(picked, available, today);
+  // One place gives the label and what is saved: untouched, the plan's own
+  // window (the working hours, from their start); moved, from the window start.
+  const time = checkInWindow(picked, available, today, now);
+  const { minutes } = time;
   // `now` is the clock this page reads from (set on open and when the time moves).
   const busyToday = busyLine(busyEntries, new Date(now));
-  // Untouched, it is the plan's own end of today, word for word the Plan's; moved, it is from now.
-  const untilMs = picked === null && available?.until ? Date.parse(available.until) : now + minutes * 60_000;
-  const until = new Date(untilMs).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const busyOfIt = minutes > 0 ? busyOfWindowText(busyMinutesIn(busyEntries, time.startMs, time.endMs)) : null;
 
   const save = async () => {
+    if (energy === null) return;
     setSaving(true);
     try {
-      await submit({ energyLevel: energy, availableMinutes: minutes });
+      // null (slider untouched) keeps the time available as it is.
+      await submit({
+        energyLevel: energy,
+        availableMinutes: time.save,
+      });
     } catch (e) {
       // Stay here with the answers still set, so Save works again once the connection is back.
       pushToast({ icon: TriangleAlert, title: `${PAGES.energy.label} not saved`, sub: errorText(e), variant: 'error' });
       setSaving(false);
       return;
     }
-    // One value: the check sets the time available (the Plan's slider), which re-makes the plan.
-    const replanned = await useScheduleStore.getState().setAvailable(minutes);
+    const schedule = useScheduleStore.getState();
+    // Moved: the check sets the time available (the Plan's slider), which re-makes the plan.
+    // Untouched: the time stays; a re-plan applies the energy level.
+    const replanned = time.save !== null ? await schedule.setAvailable(time.save) : await schedule.replan();
     setSaving(false);
     if (replanned) {
-      pushToast({ icon: CalendarClock, title: availableText(useScheduleStore.getState().available), sub: `${PAGES.energy.label} saved`, variant: 'xp' });
+      pushToast(
+        time.save !== null
+          ? { icon: CalendarClock, title: availableText(useScheduleStore.getState().available), sub: `${PAGES.energy.label} saved`, variant: 'xp' }
+          : { icon: CalendarClock, title: `${PAGES.energy.label} saved. Plan updated.`, variant: 'xp' },
+      );
     } else {
       pushToast({
         icon: TriangleAlert,
@@ -124,7 +137,7 @@ export default function CheckIn() {
         <label htmlFor="checkin-hours" className="text-sm text-(--color-text)">
           Time available today:{' '}
           <span className="font-medium text-(--color-text)">
-            {minutes > 0 ? `${spellMinutes(minutes)}, until ${until}` : 'none'}
+            {time.label}
           </span>
         </label>
         <input
@@ -135,7 +148,7 @@ export default function CheckIn() {
           step={CHECKIN_STEP_MIN}
           value={minutes}
           aria-describedby="checkin-hours-hint"
-          aria-valuetext={minutes > 0 ? `${spellMinutes(minutes)}, until ${until}` : 'None today'}
+          aria-valuetext={minutes > 0 ? time.label : 'None today'}
           onChange={(e) => {
             setPicked(Number(e.target.value));
             setNow(Date.now());
@@ -144,7 +157,7 @@ export default function CheckIn() {
           style={{ accentColor: 'var(--color-primary)', ...rangeFill(minutes, 0, CHECKIN_MAX_MIN) }}
         />
         <p id="checkin-hours-hint" className="text-xs text-(--color-muted)">
-          From now. The same as Time available on the {PAGES.plan.label} page: your plan fills this much.
+          {busyOfIt ? `${busyOfIt}. ` : ''}The same as Time available on the {PAGES.plan.label} page: your plan fills this much.
         </p>
         {busyToday && (
           // Meetings and classes already take their time out of the day (they are set on the Plan page).
@@ -158,10 +171,14 @@ export default function CheckIn() {
         )}
       </section>
 
+      {energy === null && (
+        <p id="checkin-pick-first" className="-mb-6 text-xs text-(--color-muted)">Pick an energy level to save.</p>
+      )}
       <button
         type="button"
         onClick={save}
-        disabled={saving}
+        disabled={saving || energy === null}
+        aria-describedby={energy === null ? 'checkin-pick-first' : undefined}
         className="rounded-lg bg-(--color-primary) px-4 py-3 font-medium text-(--color-on-primary) hover:bg-(--color-primary-d) disabled:opacity-40 transition-colors"
       >
         {saving ? 'Saving…' : 'Save and see my plan'}

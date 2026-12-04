@@ -47,10 +47,14 @@ import { deleteAccountFromWebsite } from '../lib/accountDeletion';
 import { LEGAL_PAGES, legalHref } from '../lib/legalLinks';
 import { rangeFill } from '../lib/rangeFill';
 import { planInputsChanged } from '../lib/planEvents';
+import { useScheduleStore } from '../store/useScheduleStore';
 import {
   checkWholeNumber,
   createAutosaver,
   diffFromDefault,
+  followSettingsSave,
+  savedText,
+  type PlanFollow,
   hoursAreEmpty,
   knownOverrides,
   mergeConfig,
@@ -117,6 +121,17 @@ const CHRONOTYPES: Array<{ id: Chronotype; label: string; peak: string }> = [
   { id: 'owl', label: 'Night owl', peak: '19–24' },
 ];
 
+/** How this page follows the plan after a save (settingsForm.followSettingsSave). */
+const PLAN_FOLLOW: PlanFollow = {
+  fetch: () => useScheduleStore.getState().fetch(),
+  notify: () => planInputsChanged('settings'),
+  whenPlanned: () => useScheduleStore.getState().whenPlanned(),
+  stamp: () => {
+    const s = useScheduleStore.getState();
+    return { generatedAt: s.generatedAt, error: s.error };
+  },
+};
+
 // Display order: the two main forces, then variety, then the fine-tuners.
 const WEIGHT_ORDER: Array<keyof ScoreWeights> = [
   'energy', 'urgency', 'monotony', 'prefHour', 'batch', 'tedium', 'cooldown', 'session',
@@ -139,22 +154,38 @@ export default function Settings() {
   // cannot be saved as it stands (hours that leave no time, a bad number), if it cannot.
   const [mounted] = useState(() => box(true));
   const [unsavable] = useState(() => box<string | null>(null));
+  // Whether the server re-made the plan with the last save (PUT /settings answers `replanned`).
+  const [serverReplanned] = useState(() => box(false));
+  // Counts saves, so the answer for an older save cannot speak for a newer one.
+  const [saveSeq] = useState(() => box(0));
+  // "Plan updated" only once a re-plan has answered (S3.3).
+  const [planUpdated, setPlanUpdated] = useState(false);
 
   const [saver] = useState(() =>
     createAutosaver<PlannerOverrides>({
       initial: {},
       save: async (v) => {
-        await api.settings.save(v);
+        saveSeq.set(saveSeq.get() + 1);
+        const r = await api.settings.save(v);
+        serverReplanned.set(r?.replanned === true);
       },
       same: sameValue,
       delayMs: SAVE_PAUSE_MS,
       onState: (s) => {
-        if (mounted.get()) setSaveState(s);
+        if (mounted.get()) {
+          setSaveState(s);
+          if (s.kind !== 'saved') setPlanUpdated(false);
+        }
         // A save sent on the way out that fails must not fail silently.
         else if (s.kind === 'error') pushToast({ icon: TriangleAlert, title: 'Settings not saved', sub: s.message, variant: 'error' });
       },
-      onSaved: () => planInputsChanged('settings'),
-          }),
+      onSaved: () => {
+        const seq = saveSeq.get();
+        void followSettingsSave(serverReplanned.get(), PLAN_FOLLOW).then((updated) => {
+          if (mounted.get() && seq === saveSeq.get()) setPlanUpdated(updated);
+        });
+      },
+    }),
   );
 
   // State is only set once the request settles, so the first run can live in an effect.
@@ -226,15 +257,15 @@ export default function Settings() {
     saver.cancel();
     await saver.flush();
     try {
-      await api.settings.reset();
+      const r = await api.settings.reset();
       saver.reset({});
       setOverrides({});
       setNumberProblems({});
-      planInputsChanged('settings');
+      const updated = await followSettingsSave(r?.replanned === true, PLAN_FOLLOW);
       pushToast({
         icon: RotateCcw,
         title: 'Planner settings reset',
-        sub: `Your ${RESET_WHAT} are back to their defaults. Plan updated.`,
+        sub: `Your ${RESET_WHAT} are back to their defaults.${updated ? ' Plan updated.' : ''}`,
         variant: 'xp',
       });
     } catch (e) {
@@ -299,7 +330,7 @@ export default function Settings() {
     (saveState.kind === 'pending' || saveState.kind === 'saving'
       ? 'Saving…'
       : saveState.kind === 'saved'
-        ? 'Saved. Plan updated.'
+        ? savedText(planUpdated)
         : saveState.kind === 'error'
           ? `Not saved. ${saveState.message}`
           : 'Everything saved');
@@ -314,7 +345,8 @@ export default function Settings() {
   };
 
   return (
-    <div className="page flex flex-col gap-5">
+    // The bottom padding leaves room for the sticky bar (about 3.5rem tall), so it never sits over the last card (X3.9).
+    <div className="page flex flex-col gap-5 pb-32 lg:pb-30">
       <header>
         <h1 className="page-title">{PAGES.settings.label}</h1>
         <p className="mt-1.5 text-sm text-(--color-muted)">
@@ -456,8 +488,9 @@ export default function Settings() {
       {/* Signed-in iPhones, Sign out (app), the public pages and Delete account, on the website and in the app. */}
       <AccountSection />
 
-      {/* Action bar: where saving stands, and Reset. In the app the tab bar is taller by the home indicator. */}
-      <div className="sticky bottom-20 edge:max-lg:bottom-[calc(5rem+var(--safe-bottom))] z-40 flex items-center justify-between gap-2 rounded-md border px-4 py-2.5 shadow-xl"
+      {/* Action bar: where saving stands, and Reset. Above the tab bar on a phone (taller in the app by the
+          home indicator); a laptop has no tab bar, so it sits near the window's edge there. */}
+      <div className="sticky bottom-20 lg:bottom-4 edge:max-lg:bottom-[calc(5rem+var(--safe-bottom))] z-40 flex items-center justify-between gap-2 rounded-md border px-4 py-2.5 shadow-xl"
         style={{
           background: 'var(--color-surface)',
           borderColor: inSync ? 'var(--color-border)' : 'color-mix(in srgb, var(--color-gold) 50%, transparent)',
@@ -503,8 +536,8 @@ export default function Settings() {
 // ─── Experience section (client-only toggles, persisted to localStorage) ──────
 
 function ExperienceSection() {
-  const duck = useMascotStore((s) => s.enabled);
-  const setDuck = useMascotStore((s) => s.setEnabled);
+  const tock = useMascotStore((s) => s.enabled);
+  const setTock = useMascotStore((s) => s.setEnabled);
   const [sfx, setSfx] = useState(isSfxEnabled());
   const [haptics, setHaptics] = useState(isHapticsEnabled());
   const [rankTheme, setRankTheme] = useState(isRankThemeEnabled());
@@ -543,10 +576,10 @@ function ExperienceSection() {
         onChange={(v) => setHapticsEnabled(v)}
       />
       <Toggle
-        label="Rubber duck"
-        hint="A small duck in the corner that cheers you on. Tap it for a pep talk. Turn it off if it's distracting."
-        on={duck}
-        onChange={(v) => setDuck(v)}
+        label="Tock"
+        hint="Tock, the guild's courier robot, in the top bar and on Today. Tap him for a word of encouragement. Off hides him; Today still shows your three rings."
+        on={tock}
+        onChange={(v) => setTock(v)}
       />
       <Toggle
         label="Rank theming"

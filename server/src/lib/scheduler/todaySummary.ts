@@ -4,9 +4,11 @@
  * has room the plan left open and there is work that could go in it.
  *
  * "Open" is free time the planner itself would count: today's window from
- * now, less every block (work, breaks, busy times, routines), less the gap
- * kept either side of a quest and the meal, in stretches of at least a
- * sitting. Pure.
+ * where it starts (`from`: the working hours' start while that is ahead, else
+ * now; see available.ts windowStart) to where it stops, less every block
+ * (work, breaks, busy times, routines), less the gap kept either side of a
+ * quest and the meal, in stretches of at least a sitting. The night before
+ * the working day is never counted (W3.1). Pure.
  */
 
 import { buildDayInfo, isToday } from './budget.js';
@@ -19,7 +21,7 @@ export const FILL_OFFER_MIN = 15;
 export interface TodaySummary {
   /** Today is a day off (Settings, "Days I plan work"). */
   dayOff: boolean;
-  /** Minutes from now to the end of today's work. */
+  /** Minutes from the window's start (now, or the working hours' start while ahead) to the end of today's work. */
   availableMin: number;
   /** Minutes of quest work planned in that time. */
   plannedMin: number;
@@ -31,6 +33,17 @@ export interface TodaySummary {
   waitingMin: number;
   /** Open time and waiting work: "Fill the rest of today" would add something. */
   canFill: boolean;
+  /** Minutes of focus and hours logged today, in the member's day (the route reads them; 0 here otherwise). */
+  loggedMin: number;
+}
+
+export interface TodaySummaryOptions {
+  /** Today is a day off. */
+  dayOff?: boolean;
+  /** Where today's window starts (UTC ms); never before now. Default: now. */
+  from?: number;
+  /** Minutes of focus and hours logged today. */
+  loggedMin?: number;
 }
 
 export function todaySummary(
@@ -38,17 +51,23 @@ export function todaySummary(
   tasks: readonly Task[],
   config: UserConfig,
   now: number,
-  dayOff = false,
+  options: boolean | TodaySummaryOptions = {},
 ): TodaySummary {
-  const none: TodaySummary = { dayOff, availableMin: 0, plannedMin: 0, openMin: 0, usedShare: 0, waitingMin: 0, canFill: false };
+  const opts: TodaySummaryOptions = typeof options === 'boolean' ? { dayOff: options } : options;
+  const dayOff = opts.dayOff ?? false;
+  const loggedMin = Math.max(0, Math.round(opts.loggedMin ?? 0));
+  const none: TodaySummary = { dayOff, availableMin: 0, plannedMin: 0, openMin: 0, usedShare: 0, waitingMin: 0, canFill: false, loggedMin };
   if (dayOff) return none;
   const ahead = schedule.filter((b) => Number.isFinite(b.start) && b.end > now);
   const day = buildDayInfo(config, now, ahead)[0];
   const bare = buildDayInfo(config, now, [])[0];
   if (!day || !bare || !isToday(bare, now, config.tzOffsetMin ?? 0) || bare.workStart >= bare.workEnd) return none;
 
-  const from = Math.max(now, bare.workStart);
+  // The night before the working day is not today's time, even when the
+  // slider was set in it and the planner's own day starts at now.
+  const from = Math.max(now, bare.workStart, opts.from ?? now);
   const to = bare.workEnd;
+  if (to <= from) return none;
   const availableMin = Math.max(0, Math.round((to - from) / MS_PER_MIN));
   const work = (b: Block) => b.type === 'work' && !!b.taskId;
   const inToday = (b: Block) => Math.max(0, Math.min(b.end, to) - Math.max(b.start, from)) / MS_PER_MIN;
@@ -56,7 +75,7 @@ export function todaySummary(
   const openMin = Math.round(
     day.key === bare.key
       ? day.freeIntervals.reduce((m, iv) => {
-          const len = (iv.end - iv.start) / MS_PER_MIN;
+          const len = Math.max(0, Math.min(iv.end, to) - Math.max(iv.start, from)) / MS_PER_MIN;
           return len >= FILL_OFFER_MIN ? m + len : m;
         }, 0)
       : 0,
@@ -85,5 +104,20 @@ export function todaySummary(
     usedShare: availableMin > 0 ? Math.min(1, Math.round(((availableMin - openMin) / availableMin) * 100) / 100) : 0,
     waitingMin,
     canFill: openMin >= FILL_OFFER_MIN && waitingMin >= FILL_OFFER_MIN,
+    loggedMin,
   };
+}
+
+/**
+ * The minutes in activity-log rows of focus sessions and hour entries (their
+ * `data.minutes`, as logTime writes it). Rows without a readable number count
+ * nothing.
+ */
+export function loggedMinutes(rows: ReadonlyArray<{ data: unknown }>): number {
+  let total = 0;
+  for (const r of rows) {
+    const m = typeof r.data === 'object' && r.data !== null ? (r.data as { minutes?: unknown }).minutes : undefined;
+    if (typeof m === 'number' && Number.isFinite(m) && m > 0) total += m;
+  }
+  return Math.round(total);
 }

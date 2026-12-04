@@ -21,7 +21,7 @@ const line: Line = {
   id: 'star',
   name: 'Star Guild',
   journey: 'A guild lounge on an orbital station in a violet nebula: moulded panels, mission patches, the guild flag flying outside the glass.',
-  windowHint: 'A guild shuttle holds station outside the glass while a block is boarding and burns away when you finish a quest.',
+  windowHint: 'A guild shuttle holds station outside the glass while a block is on and burns away when you finish a quest.',
   swatch: ['#0A0820', '#1C1850', '#FF85B8'],
   order: 6,
   finish: 'painted',

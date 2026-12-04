@@ -32,9 +32,9 @@ describe('questStatus', () => {
 describe('blockStatus', () => {
   const work = (startH: number, endH: number) => ({ start: at(8, startH), end: at(8, endH), type: 'work' });
 
-  it('follows the clock: departed, boarding, on time', () => {
-    expect(blockStatus(work(9, 10), null, NOW).label).toBe('Departed');
-    expect(blockStatus(work(14, 15), null, NOW)).toEqual({ label: 'Boarding', tone: 'now' });
+  it('follows the clock in plain words: Done, Now, On time', () => {
+    expect(blockStatus(work(9, 10), null, NOW)).toEqual({ label: 'Done', tone: 'dim' });
+    expect(blockStatus(work(14, 15), null, NOW)).toEqual({ label: 'Now', tone: 'now' });
     expect(blockStatus(work(16, 17), null, NOW)).toEqual({ label: 'On time', tone: 'ok' });
   });
 
@@ -44,7 +44,13 @@ describe('blockStatus', () => {
     expect(blockStatus(work(16, 17), at(8, 17), NOW).label).toBe('On time');
   });
 
-  it('labels an upcoming routine as a round', () => {
-    expect(blockStatus({ start: at(8, 19), end: at(8, 20), type: 'fixed' }, null, NOW)).toEqual({ label: 'Round', tone: 'dim' });
+  it('labels a routine Routine, never Round', () => {
+    expect(blockStatus({ start: at(8, 19), end: at(8, 20), type: 'fixed' }, null, NOW)).toEqual({ label: 'Routine', tone: 'dim' });
+    expect(blockStatus({ start: at(8, 9), end: at(8, 10), type: 'fixed' }, null, NOW)).toEqual({ label: 'Routine', tone: 'dim' });
+  });
+
+  it('never says a journey word', () => {
+    const words = [work(9, 10), work(14, 15), work(16, 17), { start: at(8, 19), end: at(8, 20), type: 'fixed' }].map((b) => blockStatus(b, null, NOW).label);
+    for (const w of words) expect(w).not.toMatch(/Departed|Boarding|Round/);
   });
 });

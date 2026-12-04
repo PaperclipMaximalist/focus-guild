@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import type { Quest, ScheduleBlock } from '../../lib/api';
-import { faceForMood, panelLook, ringWords, routinesTicked, spellFocus, tockDay, type TockDayInput } from './tockDay';
+import {
+  faceForMood,
+  panelLook,
+  panelState,
+  ringsAsked,
+  ringWords,
+  routinesTicked,
+  spellFocus,
+  spellStart,
+  tockDay,
+  type TockDayInput,
+} from './tockDay';
 
 // Thursday 3 December 2026, 14:00 on this machine's clock.
 const NOW = new Date(2026, 11, 3, 14, 0).getTime();
@@ -50,10 +61,11 @@ describe('tockDay', () => {
     const step = quest('step', { parentQuestId: 'main', status: 'COMPLETE' });
     const day = tockDay(input({ quests: [quest('main')], schedule: [block('1', 'step', 9, 25)], blockQuests: { step } }));
     expect(day.quests).toMatchObject({ done: 1, total: 1, closed: true });
-    expect(day.focus).toMatchObject({ done: 25, total: 25 });
+    // nothing was focused: the plan's 25 minutes are the goal, none done
+    expect(day.focus).toMatchObject({ done: 0, total: 25 });
   });
 
-  it('counts focus as the minutes of today’s planned work that is done', () => {
+  it('counts focus as minutes really focused today, out of today’s planned work (R3.2)', () => {
     const a = quest('a', { status: 'COMPLETE', completedAt: at(10) });
     const b = quest('b');
     const day = tockDay(input({
@@ -61,19 +73,49 @@ describe('tockDay', () => {
       completed: [a],
       schedule: [block('1', 'a', 9, 60), block('2', 'a', 10, 40), block('3', 'b', 15, 80), block('4', null, 12, 30, { type: 'fixed' })],
       blockQuests: { a, b },
+      loggedMin: 62,
     }));
-    expect(day.focus).toMatchObject({ done: 100, total: 180 });
-    expect(ringWords(day)[1]).toBe('1h 40 of 3h focus');
+    // a finished quest's planned minutes are not focus; the 62 logged are
+    expect(day.focus).toMatchObject({ done: 62, total: 180 });
+    expect(ringWords(day)[1]).toBe('1h 2m of 3h focus');
   });
 
-  it('counts work sealed today that the plan no longer holds by its estimate', () => {
+  it('never counts the estimates of finished quests, and the goal is never less than what was done', () => {
     const main = quest('main', { status: 'COMPLETE', completedAt: at(11), estimatedMinutes: 90 });
     const step = quest('step', { status: 'COMPLETE', completedAt: at(10), parentQuestId: 'main', estimatedMinutes: 25 });
     const quick = quest('quick', { status: 'COMPLETE', completedAt: at(9), estimatedMinutes: 15 });
     const day = tockDay(input({ quests: [quest('b')], completed: [main, step, quick], schedule: [block('1', 'b', 15, 60)], blockQuests: { b: quest('b') } }));
-    // the step and the quick one count (40); main is counted by its step, not again
-    expect(day.focus).toMatchObject({ done: 40, total: 100 });
+    expect(day.focus).toMatchObject({ done: 0, total: 60 });
     expect(day.quests).toMatchObject({ done: 3, total: 4 });
+    // more focused than planned, nothing left open: the goal is what was done
+    const sealedB = quest('b', { status: 'COMPLETE', completedAt: at(13) });
+    const over = tockDay(input({ completed: [sealedB], schedule: [block('1', 'b', 9, 60)], blockQuests: { b: sealedB }, loggedMin: 75 }));
+    expect(over.focus).toMatchObject({ done: 75, total: 75, closed: true });
+    // partly focused: the plan keeps only the minutes left, the goal stays whole
+    const partly = tockDay(input({ quests: [quest('b')], schedule: [block('1', 'b', 15, 5)], blockQuests: { b: quest('b') }, loggedMin: 25 }));
+    expect(partly.focus).toMatchObject({ done: 25, total: 30 });
+    // a member with no plan who focused: the ring holds what was done
+    expect(tockDay(input({ quests: [quest('b')], loggedMin: 1 })).focus).toMatchObject({ done: 1, total: 1 });
+  });
+
+  it('keeps a sealed quest’s planned minutes in the goal after a re-plan drops its blocks (N3.7)', () => {
+    const a = quest('a');
+    const b = quest('b');
+    const before = tockDay(input({ quests: [a, b], schedule: [block('1', 'a', 15, 30), block('2', 'b', 16, 60)], blockQuests: { a, b } }));
+    expect(before.focus.total).toBe(90);
+    expect(before.plannedById).toEqual({ a: 30, b: 60 });
+    const sealedA = quest('a', { status: 'COMPLETE', completedAt: at(14) });
+    const after = tockDay(input({
+      quests: [b],
+      completed: [sealedA],
+      schedule: [block('2', 'b', 16, 60)],
+      blockQuests: { b },
+      plannedEarlier: before.plannedById,
+      loggedMin: 20,
+    }));
+    expect(after.focus).toMatchObject({ done: 20, total: 90 });
+    // without the memory the goal would shrink to what the plan still holds
+    expect(tockDay(input({ quests: [b], completed: [sealedA], schedule: [block('2', 'b', 16, 60)], blockQuests: { b } })).focus.total).toBe(60);
   });
 
   it('leaves out quests put off since the plan was made', () => {
@@ -93,37 +135,119 @@ describe('tockDay', () => {
     const day = tockDay(input({ recurring, schedule: [block('1', 'daily', 8, 20), block('2', 'thu', 18, 30)], blockQuests: {} }));
     expect(day.routines).toMatchObject({ done: 2, total: 3 });
     expect(day.quests.total).toBe(0); // routines are not quests here
-    // walk (20) and thu (30) are planned; monDone was done without a block, so its 30 counts on both sides
-    expect(day.focus).toMatchObject({ done: 50, total: 80 });
+    // routines move the routines ring only (R3.3)
+    expect(day.focus).toMatchObject({ done: 0, total: 0 });
     expect(ringWords(day)[2]).toBe('2 of 3 routines');
   });
 
-  it('closes the day when every ring that asks something is closed', () => {
+  it('never closes every ring on routines alone (R3.3)', () => {
+    const day = tockDay(input({ recurring: [quest('stretch', { isRecurring: true, doneToday: true })], schedule: [block('1', 'stretch', 8, 10)] }));
+    expect(day.routines.closed).toBe(true);
+    expect(day.allClosed).toBe(false);
+    expect(ringsAsked(day)).toEqual([false, false, true]);
+    expect(ringWords(day)).toEqual(['No quests today', 'No focus time planned', '1 of 1 routine']);
+    expect(panelState(day, { now: NOW })).toBe('routinesDone');
+    // ticking a routine leaves the focus goal where it was
+    const q = quest('a');
+    const before = tockDay(input({ quests: [q], recurring: [quest('r', { isRecurring: true })], schedule: [block('1', 'a', 15, 90)], blockQuests: { a: q } }));
+    const after = tockDay(input({ quests: [q], recurring: [quest('r', { isRecurring: true, doneToday: true })], schedule: [block('1', 'a', 15, 90)], blockQuests: { a: q } }));
+    expect(after.focus).toEqual(before.focus);
+  });
+
+  it('closes the day when the quests ring and every other ring that asks something are closed', () => {
     const a = quest('a', { status: 'COMPLETE', completedAt: at(10) });
     const day = tockDay(input({
       completed: [a],
       recurring: [quest('r', { isRecurring: true, doneToday: true })],
       schedule: [block('1', 'a', 9, 30)],
       blockQuests: { a },
+      loggedMin: 30,
     }));
     expect([day.quests.closed, day.focus.closed, day.routines.closed]).toEqual([true, true, true]);
     expect(day.allClosed).toBe(true);
+    // the quests are done but the focus is short of the plan: not every ring
+    const short = tockDay(input({ completed: [a], schedule: [block('1', 'a', 9, 30)], blockQuests: { a }, loggedMin: 5 }));
+    expect(short.allClosed).toBe(false);
+    expect(panelState(short, { now: NOW })).toBe('delivered');
     // with nothing done, nothing is closed
     expect(tockDay(input({ quests: [quest('x')] })).allClosed).toBe(false);
   });
 
   it('says the rings in plain words', () => {
     const empty = tockDay(input({ quests: [quest('x')] }));
-    expect(ringWords(empty)).toEqual(['No quests planned', 'No focus time planned', 'No routines today']);
+    expect(ringWords(empty)).toEqual(['No quests today', 'No focus time planned', 'No routines today']);
     const one = tockDay(input({ quests: [quest('x')], schedule: [block('1', 'x', 15, 40)], blockQuests: { x: quest('x') } }));
-    expect(ringWords(one)[0]).toBe('0 of 1 quest');
-    expect(ringWords(one)[1]).toBe('0 min of 40 min focus');
+    expect(ringWords(one)[0]).toBe('0 of 1 quest today');
+    expect(ringWords(one)[1]).toBe('0m of 40m focus');
+    // 25 minutes focused on x: the plan keeps x's last 5
+    const three = tockDay(input({
+      quests: [quest('x'), quest('y'), quest('z')],
+      schedule: [block('1', 'x', 15, 5), block('2', 'y', 16, 30), block('3', 'z', 17, 30)],
+      blockQuests: { x: quest('x'), y: quest('y'), z: quest('z') },
+      loggedMin: 25,
+    }));
+    expect(ringWords(three).slice(0, 2)).toEqual(['0 of 3 quests today', '25m of 1h 30m focus']);
   });
 });
 
 describe('spellFocus', () => {
-  it.each([[0, '0 min'], [40, '40 min'], [60, '1h'], [100, '1h 40'], [185, '3h 05']])('%i minutes is "%s"', (m, s) => {
+  it.each([[0, '0m'], [40, '40m'], [60, '1h'], [62, '1h 2m'], [100, '1h 40m'], [185, '3h 5m']])('%i minutes is "%s"', (m, s) => {
     expect(spellFocus(m)).toBe(s);
+  });
+});
+
+describe('spellStart', () => {
+  it('says when the plan starts, plainly', () => {
+    expect(spellStart(new Date(2026, 11, 3, 9, 0))).toBe('9');
+    expect(spellStart(new Date(2026, 11, 3, 8, 30))).toBe('8:30');
+    expect(spellStart(new Date(2026, 11, 3, 13, 0))).toBe('1 pm');
+  });
+});
+
+describe('which line Tock says (panelState)', () => {
+  const nine = new Date(2026, 11, 3, 9, 0).getTime();
+  const at00 = (h: number, m = 0) => new Date(2026, 11, 3, h, m).getTime();
+  const planned = (over: Partial<TockDayInput> = {}) => {
+    const x = quest('x');
+    return tockDay(input({ quests: [x], schedule: [block('1', 'x', 15, 40)], blockQuests: { x }, ...over }));
+  };
+
+  it('greets a newcomer, and tells anyone with nothing what to do first', () => {
+    expect(panelState(tockDay(input()), { now: NOW, newcomer: true })).toBe('welcome');
+    expect(panelState(tockDay(input()), { now: NOW })).toBe('empty');
+  });
+
+  it('is early, not night, between midnight and 5, and before the working day (R3.7)', () => {
+    const day = planned({ now: at00(0, 15) });
+    expect(panelState(day, { now: at00(0, 15), workStart: nine })).toBe('early');
+    expect(panelState(day, { now: at00(7), workStart: nine })).toBe('early');
+    expect(panelState(day, { now: at00(10), workStart: at00(10) })).toBe('start');
+  });
+
+  it('says night only from 22:00, and never “it can wait” with something due today (S3.8)', () => {
+    expect(panelState(planned({ now: at00(23) }), { now: at00(23) })).toBe('night');
+    const due = quest('x', { deadline: at(23, 30) });
+    const day = tockDay(input({ quests: [due], schedule: [block('1', 'x', 15, 40)], blockQuests: { x: due }, now: at00(22, 30) }));
+    expect(day.urgent).toBe(true);
+    expect(panelState(day, { now: at00(22, 30) })).toBe('nightDue');
+    const late = quest('x', { deadline: at(9, 0, -1) });
+    expect(tockDay(input({ quests: [late], now: at00(22, 30) })).urgent).toBe(true);
+  });
+
+  it('knows a day off, an unplanned day, and quests all done with routines left', () => {
+    expect(panelState(tockDay(input({ quests: [quest('x')] })), { now: NOW, dayOff: true })).toBe('dayoff');
+    expect(panelState(tockDay(input({ quests: [quest('x')] })), { now: NOW })).toBe('nothingPlanned');
+    const a = quest('a', { status: 'COMPLETE', completedAt: at(10) });
+    const day = tockDay(input({ completed: [a], recurring: [quest('r', { isRecurring: true })], schedule: [block('1', 'a', 9, 30)], blockQuests: { a } }));
+    expect(panelState(day, { now: NOW })).toBe('questsDone');
+  });
+
+  it('starts, then goes, then closes', () => {
+    expect(panelState(planned(), { now: NOW })).toBe('start');
+    expect(panelState(planned({ loggedMin: 10 }), { now: NOW })).toBe('going');
+    const a = quest('a', { status: 'COMPLETE', completedAt: at(10) });
+    const closed = tockDay(input({ completed: [a], schedule: [block('1', 'a', 9, 30)], blockQuests: { a }, loggedMin: 30 }));
+    expect(panelState(closed, { now: NOW })).toBe('closed');
   });
 });
 
@@ -133,6 +257,7 @@ describe('how Tock looks', () => {
     completed: [quest('a', { status: 'COMPLETE', completedAt: at(10) })],
     schedule: [block('1', 'a', 9, 30)],
     blockQuests: { a: quest('a', { status: 'COMPLETE' }) },
+    loggedMin: 30,
   }));
 
   it('waves at a member with no quests', () => {

@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { useAchievementsStore } from '../store/useAchievementsStore';
 import { ACHIEVEMENT_CATALOG, TOTAL_ACHIEVEMENTS } from '../lib/achievementCatalog';
+import { PAGES } from '../lib/names';
 import { Trophy } from 'lucide-react';
 
 export function BadgesPanel() {
@@ -24,7 +25,7 @@ export function BadgesPanel() {
   return (
     <div className="panel p-4">
       <div className="flex items-center justify-between gap-1.5">
-        <h2 className="section-label">Trophies</h2>
+        <h2 className="section-label">{PAGES.trophies.label}</h2>
         <span className="tnum text-xs text-(--color-muted)">
           {unlockedSlugs.size} of {TOTAL_ACHIEVEMENTS}
         </span>
@@ -55,10 +56,10 @@ export function BadgesPanel() {
         })}
       </div>
       <Link
-        to="/trophies"
+        to={PAGES.trophies.path}
         className="btn-quiet mt-3 w-full text-xs"
       >
-        <span className="inline-flex items-center gap-1.5"><Trophy size={14} strokeWidth={2} aria-hidden /> Trophy Room</span>
+        <span className="inline-flex items-center gap-1.5"><Trophy size={14} strokeWidth={2} aria-hidden /> All {PAGES.trophies.label.toLowerCase()}</span>
       </Link>
     </div>
   );

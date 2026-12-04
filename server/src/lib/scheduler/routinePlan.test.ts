@@ -73,4 +73,18 @@ describe('refreshRoutines: a re-plan lays the routines out on every day (SD5)', 
     const overlapping = second.filter((b) => b.type === 'work' && lec.some((l) => b.start < l.end && l.start < b.end));
     expect(overlapping).toEqual([]);
   });
+
+  it('a routine today that a busy time now covers is placed again around it (S3.1)', () => {
+    const old = planWith([meds, piano]);
+    const todayPiano = old.find((b) => b.note === 'Daily: Piano' && dayKey(b.start, tz) === '2026-12-03')!;
+    // A lecture added after the plan, right over today's piano (17:00 local).
+    const lec: Block = { id: 'busy-lec-0', start: todayPiano.start - 30 * MIN, end: todayPiano.end + 60 * MIN, type: 'fixed', taskId: null, locked: true, note: 'Calendar: Lectures PM' };
+    const out = refreshRoutines([...old, lec], [meds, piano], new Set(), cfg, now);
+    const pianos = out.filter((b) => b.note === 'Daily: Piano' && dayKey(b.start, tz) === '2026-12-03');
+    expect(pianos).toHaveLength(1);
+    expect(pianos[0]!.start < lec.end && lec.start < pianos[0]!.end).toBe(false);
+    // Other days keep theirs.
+    expect(routineDays(out, 'Piano')).toHaveLength(7);
+  });
 });
+

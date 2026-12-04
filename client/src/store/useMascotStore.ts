@@ -14,6 +14,7 @@
 
 import { create } from 'zustand';
 import { MASCOT_EVENTS, pickLine, type MascotEvent, type MascotMood } from '../lib/mascotLines';
+import type { TockFace } from '../components/mascot/tockShapes';
 
 const ENABLED_KEY = 'fg:mascot-enabled';
 /** How long a line stays up. Long enough to read, short enough to not nag. */
@@ -34,6 +35,13 @@ interface MascotState {
   /** Bumps on every reaction, so the mascot can react again (the dock's nod). */
   beat: number;
   priority: number;
+  /**
+   * The face Tock rests with when no reaction is playing: the Today panel's
+   * face (TockPanel sets it, and clears it when it leaves), so the dock's
+   * head and the panel never disagree (R3.10). Null: the mood's face.
+   */
+  restingFace: TockFace | null;
+  setRestingFace: (face: TockFace | null) => void;
   react: (event: MascotEvent, n?: number) => void;
   dismiss: () => void;
   setEnabled: (on: boolean) => void;
@@ -47,6 +55,11 @@ export const useMascotStore = create<MascotState>((set, get) => ({
   message: null,
   beat: 0,
   priority: 0,
+  restingFace: null,
+
+  setRestingFace: (face) => {
+    if (get().restingFace !== face) set({ restingFace: face });
+  },
 
   react: (event, n) => {
     const { enabled, message, priority } = get();

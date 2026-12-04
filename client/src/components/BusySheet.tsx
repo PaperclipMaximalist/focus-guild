@@ -3,7 +3,8 @@
  * shift), on the day being looked at or every week on chosen days. The
  * planner then plans nothing over it (SD3, WD6; contract in round2-plan.md).
  *
- * Built to be fast: the start is already the next half hour, a tap on a
+ * Built to be fast: the start is already the next half hour (the working
+ * day's start when now is outside the working hours), a tap on a
  * length sets the end, the name is optional ("Busy"), and Enter saves. A
  * meeting takes a few seconds.
  */
@@ -14,7 +15,8 @@ import { X } from 'lucide-react';
 import { useDialog } from '../lib/useDialog';
 import { errorText } from '../lib/api';
 import { WORDS } from '../lib/names';
-import { WEEK, checkBusyForm, defaultStart, hhmmOf, minutesOf, useBusyStore } from '../store/useBusyStore';
+import { WEEK, checkBusyForm, hhmmOf, minutesOf, useBusyStore } from '../store/useBusyStore';
+import { busyDefaults, type WorkHours } from './busyDefaults';
 
 /** Lengths offered as one tap each. */
 const LENGTHS = [30, 60, 90, 120] as const;
@@ -30,9 +32,13 @@ interface Props {
   onClose: () => void;
   /** After a save, with what to say ("Busy 10:00 to 11:00 added"). */
   onSaved: (text: string) => void;
+  /** The member's working hours: outside them, the start is the working day's start. */
+  workHours?: WorkHours | null;
+  /** The plan's window start (`available.from`), when the hours are not known. */
+  availableFrom?: string | null;
 }
 
-export function BusySheet({ day, onClose, onSaved }: Props) {
+export function BusySheet({ day, onClose, onSaved, workHours, availableFrom }: Props) {
   const add = useBusyStore((s) => s.add);
   const present = useIsPresent();
   const boxRef = useDialog(present, onClose);
@@ -41,10 +47,11 @@ export function BusySheet({ day, onClose, onSaved }: Props) {
   const startId = useId();
   const endId = useId();
 
-  const startMin = defaultStart(day);
+  // Read once, when the sheet opens: the fields are the member's after that.
+  const [first] = useState(() => busyDefaults(day, Date.now(), workHours, availableFrom));
   const [name, setName] = useState('');
-  const [start, setStart] = useState(hhmmOf(startMin));
-  const [end, setEnd] = useState(hhmmOf(Math.min(startMin + 60, 23 * 60 + 59)));
+  const [start, setStart] = useState(hhmmOf(first.startMin));
+  const [end, setEnd] = useState(hhmmOf(first.endMin));
   const [repeat, setRepeat] = useState(false);
   const [days, setDays] = useState<number[]>(() => [new Date(day).getDay()]);
   const [saving, setSaving] = useState(false);

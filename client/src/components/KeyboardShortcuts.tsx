@@ -3,9 +3,10 @@
  *
  * Shortcuts:
  *   N      — open the QuestModal for a new quest (lib/questEditor.ts).
- *   S      — emit `spin-wheel:open`. Today.tsx listens; opens the SpinWheel (so only on Today).
+ *   S      — emit `spin-wheel:open` ("Pick one for me"). Today.tsx listens; opens the SpinWheel (so only on Today).
  *   ?      — toggle this overlay.
- *   G then a letter — go to a page (GO_TO below; names from lib/names.ts).
+ *   G then a letter — go to a page (GO_TO in navModel.ts: P Plan, S Progress, L Late quests, E Expeditions;
+ *          the old letters F, R and K still work).
  *   Escape — close any overlay/modal (handled inside each)
  *
  * Shortcuts are ignored when focus is in an input / textarea / contenteditable.
@@ -17,9 +18,12 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { Keyboard } from 'lucide-react';
 import { openNewQuest } from '../lib/questEditor';
 import { dialogOpen, useDialog } from '../lib/useDialog';
-import { PAGES } from '../lib/names';
+import { PAGES, WORDS } from '../lib/names';
 import { paletteChord } from './paletteSearch';
-import { GO_TO } from './navModel';
+import { GO_TO, goToPage } from './navModel';
+
+// The Today button's name (contract 10).
+const PICK_ONE = WORDS.pickOne;
 
 
 function inEditable(): boolean {
@@ -45,9 +49,8 @@ export function KeyboardShortcuts() {
       if (pendingG) {
         e.preventDefault();
         setPendingG(false);
-        const k = e.key.toLowerCase() === '.' ? ',' : e.key.toLowerCase();
-        const to = GO_TO.find((g) => g.key === k);
-        if (to) navigate(PAGES[to.page].path);
+        const to = goToPage(e.key);
+        if (to) navigate(PAGES[to].path);
         return;
       }
 
@@ -133,7 +136,7 @@ export function KeyboardShortcuts() {
               <div className="space-y-1.5 text-sm" style={{ color: 'var(--color-text)' }}>
                 <Row k={paletteChord()} desc="Find a quest, a page or an action" />
                 <Row k="N" desc="New quest" />
-                <Row k="S" desc={`Dealer’s choice: pick a quest for me (on ${PAGES.today.label})`} />
+                <Row k="S" desc={`${PICK_ONE} (on ${PAGES.today.label})`} />
                 <Row k="/" desc={`Search (on ${PAGES.quests.label})`} />
                 <Row k="?" desc="Show this help" />
                 <Row k="Esc" desc="Close a modal or overlay" />

@@ -12,6 +12,7 @@ import { useToastStore } from './toastStore';
 import { useAchievementsStore } from '../store/useAchievementsStore';
 import { sfxSpin, sfxAchievement } from '../lib/sfx';
 import { Check, Dices, Target } from 'lucide-react';
+import { WORDS } from '../lib/names';
 
 interface Props {
   open: boolean;
@@ -96,7 +97,7 @@ export function SpinWheel({ open, onClose, onAccept }: Props) {
             }}
           >
             <h2 id="spin-title" className="text-lg font-bold mb-1" style={{ color: 'var(--color-text)' }}>
-              <span className="inline-flex items-center gap-1.5"><Dices size={20} aria-hidden /> Dealer’s choice</span>
+              <span className="inline-flex items-center gap-1.5"><Dices size={20} aria-hidden /> {WORDS.pickOne}</span>
             </h2>
             <p className="text-xs mb-4" style={{ color: 'var(--color-muted)' }}>
               Random quest, weighted by priority. Let the dice decide.

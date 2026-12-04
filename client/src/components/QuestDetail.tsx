@@ -9,8 +9,12 @@
  * that step in this same sheet (with Back to its quest), where it can be
  * started, completed, edited (an editor opens over the sheet) or deleted.
  *
- * "Break down" asks the AI for steps and files the ones you keep. With no AI
- * connected the button says so and links to the page that connects one.
+ * "Add a first step" (in the steps list) is the main way to add steps. With an
+ * AI connected, a small "Break down with AI" link asks it for steps and files
+ * the ones you keep; with none, nothing about AI shows here.
+ *
+ * The facts line says what the member chose in words ("High priority · Load:
+ * medium", questWords.ts), never the planner's score.
  *
  * "Not today" puts the quest off until tomorrow; its toast has Undo, and a
  * quest already put off shows "Bring back" instead. The store re-plans after
@@ -18,7 +22,6 @@
  */
 
 import { useEffect, useId, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ApiRequestError, aiApi, aiFeatures, api, errorText, type Quest, type XPEventDTO } from '../lib/api';
 import { isPutOff } from '../lib/questState';
@@ -26,6 +29,8 @@ import { planInputsChanged } from '../lib/planEvents';
 import { isConsentDeclined } from '../lib/aiConsent';
 import { useQuestStore } from '../store/useQuestStore';
 import { useTimerStore } from '../store/useTimerStore';
+import { useScheduleStore } from '../store/useScheduleStore';
+import { backDay, questFacts } from './questWords';
 import { sfxStart } from '../lib/sfx';
 import { useCompleteQuest } from '../lib/useCompleteQuest';
 import { useToastStore } from './toastStore';
@@ -67,6 +72,8 @@ export function QuestDetail({ open, quest: parentQuest, onClose, onEdit, onCompl
   const startTimer = useTimerStore((s) => s.start);
   const showTimer = useTimerStore((s) => s.show);
   const timerRunning = useTimerStore((s) => !!s.active);
+  // The plan's days and which are off (round3 contract 2), for "back Monday".
+  const planDays = useScheduleStore((s) => s.days);
 
   const [xpEvents, setXpEvents] = useState<XPEventDTO[]>([]);
   const [loading, setLoading] = useState(false);
@@ -78,7 +85,7 @@ export function QuestDetail({ open, quest: parentQuest, onClose, onEdit, onCompl
   const [aiSuggestions, setAiSuggestions] = useState<
     Array<{ title: string; estimatedMinutes: number; rationale: string; keep: boolean }>
   >([]);
-  /** Null until known; false when no AI is connected, so Break down says so before it is pressed. */
+  /** Null until known; true when an AI is connected, the only time the AI break-down shows. */
   const [aiReady, setAiReady] = useState<boolean | null>(null);
   /** Steps opened from this sheet, deepest last; the sheet shows the last one. */
   const [trail, setTrail] = useState<Quest[]>([]);
@@ -247,7 +254,7 @@ export function QuestDetail({ open, quest: parentQuest, onClose, onEdit, onCompl
       pushToast({
         icon: CalendarClock,
         title: 'Not today',
-        sub: `${title} is back tomorrow`,
+        sub: `${title} is back ${backDay(planDays)}`,
         variant: 'xp',
         action: { label: 'Undo', run: () => void handleBringBack(id, title) },
       });
@@ -361,7 +368,7 @@ export function QuestDetail({ open, quest: parentQuest, onClose, onEdit, onCompl
                 </h2>
                 <p className="text-xs mt-1" style={{ color: 'var(--color-muted)' }}>
                   {isStep && 'Step · '}
-                  {isPutOff(quest) && 'Back tomorrow · '}
+                  {isPutOff(quest) && `Back ${backDay(planDays)} · `}
                   {formatMinutes(quest.rolledUpMinutes ?? quest.estimatedMinutes)}
                   {` · ${deadlineLine}`}
                   {quest.category && ` · ${CATEGORY_LABEL[quest.category] ?? quest.category}`}
@@ -377,22 +384,11 @@ export function QuestDetail({ open, quest: parentQuest, onClose, onEdit, onCompl
               </button>
             </div>
 
-            {/* Top-line stats */}
-            {/* Three boxes sit in one row at any width; a fourth (XP earned) makes it two rows of two on a phone. */}
-            <div className={`grid gap-2 mb-4 ${totalXP > 0 ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'}`}>
-              <Pill label="Impact" value={`${quest.impact}/10`} />
-              <Pill label="Mental load" value={`${quest.mentalLoad}/10`} />
-              {/* How the planner ranks it: deadline, impact and load together, out of 10. */}
-              <Pill
-                label="Priority"
-                value={
-                  quest.priorityScore != null
-                    ? quest.priorityScore.toFixed(1)
-                    : quest.priorityTier === 'HIGH' ? 'High' : quest.priorityTier === 'LOW' ? 'Low' : 'Normal'
-                }
-              />
-              {totalXP > 0 && <Pill label="XP earned" value={totalXP.toString()} />}
-            </div>
+            {/* What the member chose, in words; the planner's own numbers stay out of the way. */}
+            <p className="mb-4 text-sm font-semibold" style={{ color: 'var(--color-text)' }}>
+              {questFacts(quest)}
+              {totalXP > 0 && <span className="font-normal" style={{ color: 'var(--color-muted)' }}>{` · ${totalXP} XP earned`}</span>}
+            </p>
 
             {/* Tags */}
             {quest.tags && quest.tags.length > 0 && (
@@ -418,33 +414,16 @@ export function QuestDetail({ open, quest: parentQuest, onClose, onEdit, onCompl
                 >
                   Steps
                 </h3>
-                {aiReady === false ? (
-                  <Link
-                    to="/advanced/ai"
-                    onClick={onClose}
-                    className="inline-flex min-h-9 items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold"
-                    style={{
-                      background: 'color-mix(in srgb, var(--color-gold) 15%, transparent)',
-                      color: 'var(--color-gold)',
-                      border: '1px solid color-mix(in srgb, var(--color-gold) 40%, transparent)',
-                    }}
-                  >
-                    <WandSparkles size={12} aria-hidden /> Break down: connect an AI first
-                  </Link>
-                ) : (
+                {/* "Add a first step" below is the main control; the AI is a small extra, only when one is connected. */}
+                {aiReady === true && (
                   <button
                     type="button"
                     onClick={askAi}
                     disabled={aiBusy}
-                    title="Break down with AI"
-                    className="min-h-9 text-xs rounded-md px-2.5 py-1 font-semibold transition-opacity disabled:opacity-40"
-                    style={{
-                      background: 'color-mix(in srgb, var(--color-gold) 15%, transparent)',
-                      color: 'var(--color-gold)',
-                      border: '1px solid color-mix(in srgb, var(--color-gold) 40%, transparent)',
-                    }}
+                    className="inline-flex min-h-9 items-center gap-1.5 px-1 text-xs font-semibold underline-offset-2 hover:underline disabled:opacity-40"
+                    style={{ color: 'var(--color-muted)' }}
                   >
-                    {aiBusy ? '…' : <span className="inline-flex items-center gap-1.5"><WandSparkles size={12} aria-hidden /> Break down</span>}
+                    <WandSparkles size={12} aria-hidden /> {aiBusy ? 'Asking…' : 'Break down with AI'}
                   </button>
                 )}
               </div>
@@ -644,19 +623,5 @@ export function QuestDetail({ open, quest: parentQuest, onClose, onEdit, onCompl
         />
       )}
     </AnimatePresence>
-  );
-}
-
-function Pill({ label, value }: { label: string; value: string }) {
-  return (
-    <div
-      className="rounded-lg border px-2 py-1.5 text-center"
-      style={{ borderColor: 'var(--color-border)', background: 'rgba(255,255,255,0.04)' }}
-    >
-      <p className="text-sm font-bold" style={{ color: 'var(--color-text)' }}>{value}</p>
-      <p className="text-[11px] uppercase tracking-wide" style={{ color: 'var(--color-muted)' }}>
-        {label}
-      </p>
-    </div>
   );
 }

@@ -86,11 +86,36 @@ export interface QuickAddParse {
   warnings: string[];
   /** Words that look like part of the grammar but were not understood; they stay in the title. */
   unread: string[];
+  /** Set when the line is a busy time, not a quest (only with `options.busy`). */
+  busy?: BusyParse;
 }
 
 export interface QuickAddOptions {
   /** Guess the category from the first word (default true). The importer turns it off. */
   guessCategory?: boolean;
+  /**
+   * Read a meeting, call, class or shift typed with a time as a busy time
+   * (`busy` on the result). Only the one-line box asks: an import line or a
+   * step is always a quest.
+   */
+  busy?: boolean;
+}
+
+/**
+ * A busy time read from a line ("team meeting at 2pm 1h", "lecture 10-11am
+ * tomorrow"): what POST /busy takes, plus what the preview says.
+ */
+export interface BusyParse {
+  title: string;
+  /** Minutes from local midnight. */
+  startMin: number;
+  endMin: number;
+  /** 'YYYY-MM-DD' for a one-off; absent when it repeats. */
+  date?: string;
+  /** 0 = Sunday … 6 = Saturday, for one that comes every week. */
+  days?: number[];
+  /** "today", "tomorrow", "Fri, Dec 11" or "every Mon, Wed". */
+  dayLabel: string;
 }
 
 export type Category = 'deep_work' | 'comms' | 'admin' | 'creative';
@@ -246,6 +271,11 @@ interface DayRead {
   dated: boolean;
   /** The day word, lower case ("fri", "today"), or '' for a date. */
   word: string;
+  /**
+   * Today's own weekday, typed without "next" ("fri" on a Friday): today,
+   * unless the time it names has already gone, then a week on.
+   */
+  rollIfPast?: boolean;
 }
 
 /** A day at the start of `rest`, at 17:00, or null when it isn't one. */
@@ -274,8 +304,11 @@ function readDay(rest: string, now: Date): DayRead | null {
   if ((m = new RegExp(`^(\\d{1,2})(?:st|nd|rd|th)?\\s+(${MONTH})\\.?(?:,?\\s+(\\d{4}))?${EDGE}`, 'i').exec(rest))) {
     return { length: m[0].length, day: coming(monthOf(m[2]!), parseInt(m[1]!, 10), m[3]), dated: true, word: '' };
   }
-  if ((m = new RegExp(`^(${DAY_WORD})${EDGE}`, 'i').exec(rest))) {
-    const word = m[1]!.toLowerCase();
+  if ((m = new RegExp(`^(?:(next|this)\\s+)?(${DAY_WORD})${EDGE}`, 'i').exec(rest))) {
+    const lead = m[1]?.toLowerCase();
+    const word = m[2]!.toLowerCase();
+    // "next" and "this" go with a weekday only ("next today" is not a day).
+    if (lead && WEEKDAYS[word] === undefined) return null;
     const day = new Date(now);
     day.setHours(17, 0, 0, 0);
     if (word === 'tonight') {
@@ -286,8 +319,11 @@ function readDay(rest: string, now: Date): DayRead | null {
       day.setDate(day.getDate() - 1);
     } else if (word !== 'today') {
       let delta = (WEEKDAYS[word]! - day.getDay() + 7) % 7;
-      if (delta === 0) delta = 7; // "by fri" on a Friday = NEXT Friday
+      // "by fri" on a Friday is today while its time is still ahead (readWhen
+      // moves it a week on once that time has gone); "next fri" is a week on.
+      if (delta === 0 && lead === 'next') delta = 7;
       day.setDate(day.getDate() + delta);
+      if (delta === 0) return { length: m[0].length, day, dated: false, word, rollIfPast: true };
     }
     return { length: m[0].length, day, dated: false, word };
   }
@@ -338,6 +374,8 @@ function readWhen(rest: string, now: Date): When | null {
     // keep today 17:00; if that's already past, end of today (23:00)
     day!.setHours(23, 0, 0, 0);
   }
+  // "fri" typed on a Friday after its time (17:00 when none): next Friday.
+  if (d?.rollIfPast && day && day.getTime() <= now.getTime()) day.setDate(day.getDate() + 7);
   return { length: used, date: day, timed: clock !== null, hasDay: d !== null };
 }
 
@@ -416,6 +454,207 @@ function describeRule(rule: RepeatRule | null): string {
   const weekend = rule.days.length === 2 && rule.days.includes(0) && rule.days.includes(6);
   const days = weekdays ? 'weekday' : weekend ? 'weekend' : [...rule.days].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7)).map((d) => SHORT_DAY[d]).join(', ');
   return (rule.every ?? 1) > 1 ? `every ${rule.every} weeks: ${days}` : `every ${days}`;
+}
+
+/** Same calendar day. */
+function sameDay(a: Date, b: Date): boolean {
+  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+}
+
+/** "5 PM", "9:30 AM" from minutes after midnight. */
+export function clockLabel(min: number): string {
+  const h = Math.floor(min / 60) % 24;
+  const m = min % 60;
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return `${h12}${m ? `:${String(m).padStart(2, '0')}` : ''} ${h < 12 ? 'AM' : 'PM'}`;
+}
+
+/** "2:00 PM" (always with minutes), for a busy time's span. */
+export function clockFull(min: number): string {
+  const h = Math.floor(min / 60) % 24;
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return `${h12}:${String(min % 60).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
+}
+
+/** "2:00 to 3:00 PM", or "11:30 AM to 1:00 PM" when the halves differ. */
+export function busySpan(startMin: number, endMin: number): string {
+  const end = clockFull(endMin);
+  const start = clockFull(startMin);
+  return start.slice(-2) === end.slice(-2) ? `${start.slice(0, -3)} to ${end}` : `${start} to ${end}`;
+}
+
+/** Words that make a line with a time a busy time. "call" counts unless it opens the line ("call Sam 9am" is a to-do). */
+const BUSY_WORD = /(?:^|\s)(meetings?|mtg|calls?|class(?:es)?|lectures?|seminars?|tutorials?|shifts?|appointments?|appt|interviews?|stand-?ups?|lunch\s+(?:with|w\/)|dinner\s+(?:with|w\/))(?=[\s.,!?:]|$)/i;
+/** Words before the meeting word that make the line work about a meeting ("prep for the 2pm meeting"). */
+const ABOUT_MEETING = /(?:^|\s)(?:for|before|after|prep|prepare|agenda|notes|slides|recap|follow[- ]?up|reschedule|cancel|book|schedule)(?=\s)/i;
+
+/** "10-11am", "2pm-3pm", "10:30 to 11:15", "from 2 to 3pm". */
+const RANGE = /(?:^|\s)(?:from\s+)?(\d{1,2}(?::\d{2})?)\s*(am|pm)?\s*(?:-|–|to|until|till)\s*(\d{1,2}(?::\d{2})?)\s*(am|pm)?(?=[\s.,!?]|$)/i;
+/** "at 2pm", "@ 14:00", "at 2". */
+const AT_TIME = /(?:^|\s)(?:at|@)\s*(\d{1,2}(?::\d{2})?)\s*(am|pm)?(?=[\s.,!?]|$)/i;
+/** "2pm", "14:00", "12:30" with nothing in front. */
+const BARE_TIME = /(?:^|\s)(\d{1,2}:\d{2}|\d{1,2})\s*(am|pm)?(?=[\s.,!?]|$)/gi;
+/** "1h", "90m", "1h30m", "45 min", "for an hour". */
+const BUSY_LENGTH = /(?:^|\s)(?:for\s+)?(?:(\d+(?:[.,]\d+)?)\s*h(?:ours?|rs?)?(?:\s*(\d{1,2})\s*m(?:in(?:ute)?s?)?)?|(\d+)\s*m(?:in(?:ute)?s?)?|(an?|one)\s+hour|(half\s+an?\s+hour))(?=[\s.,!?]|$)/i;
+
+/** Hours and minutes of "2", "14:00" with an optional half; null when it is not a time. */
+function hm(s: string, half: string | undefined): { h: number; m: number; half: boolean } | null {
+  const [hs, ms] = s.split(':');
+  let h = Number(hs);
+  const m = ms === undefined ? 0 : Number(ms);
+  if (!Number.isInteger(h) || !Number.isInteger(m) || m > 59) return null;
+  if (half) {
+    if (h < 1 || h > 12) return null;
+    h = (h % 12) + (half.toLowerCase() === 'pm' ? 12 : 0);
+    return { h, m, half: true };
+  }
+  return h <= 23 ? { h, m, half: false } : null;
+}
+
+/** A time with no am/pm said: 1 to 6 is the afternoon (meetings are seldom at 3 at night); 7 to 11 the morning. */
+function guessHalf(t: { h: number; m: number; half: boolean }, colon: boolean): number {
+  if (t.half || t.h >= 13 || t.h === 0) return t.h * 60 + t.m;
+  if (colon && t.h >= 7) return t.h * 60 + t.m;
+  return (t.h >= 1 && t.h <= 6 ? t.h + 12 : t.h) * 60 + t.m;
+}
+
+/**
+ * A busy time in a line, or null. It needs a meeting word and a time; a
+ * length ("1h") is optional and defaults to an hour. A day (today, tomorrow,
+ * a weekday, "next fri") or a weekly rhythm ("every mon, wed") may be given.
+ */
+export function parseBusy(input: string, now: Date = new Date()): BusyParse | null {
+  let text = ` ${input.replace(/\s+/g, ' ').trim()} `;
+  if (!text.trim()) return null;
+  // A deadline, an hour log or a setting: a quest, not a busy time.
+  if (/\s(?:by|due|before)\s/i.test(text) || /^\s(?:log|track)\s/i.test(text) || /\s[a-z]+:\S/i.test(text)) return null;
+  const word = BUSY_WORD.exec(text);
+  if (!word) return null;
+  const firstWord = text.trim().split(' ')[0]!.toLowerCase();
+  if (/^calls?$/.test(word[1]!.toLowerCase()) && firstWord === word[1]!.toLowerCase() && !/^\s*calls?\s+with\s/i.test(text)) return null;
+  if (ABOUT_MEETING.test(text.slice(0, word.index + 1))) return null;
+  // "slides for 2pm meeting": the time is a deadline.
+  if (/\sfor\s+(?:the\s+)?(?:\d{1,2}:\d{2}|\d{1,2}\s*(?:am|pm))(?=[\s.,!?])/i.test(text)) return null;
+
+  const cut = (start: number, length: number) => {
+    text = `${text.slice(0, start)} ${text.slice(start + length)}`;
+  };
+
+  let startMin: number | null = null;
+  let endMin: number | null = null;
+  const range = RANGE.exec(text);
+  if (range) {
+    const a = hm(range[1]!, range[2]);
+    const b = hm(range[3]!, range[4] ?? range[2]);
+    // "2-3" alone is a page range; a range needs am/pm or a colon somewhere.
+    const timeLike = !!(range[2] || range[4] || range[1]!.includes(':') || range[3]!.includes(':'));
+    if (a && b && timeLike) {
+      const e = guessHalf(b, range[3]!.includes(':'));
+      let st: number;
+      if (a.half) st = a.h * 60 + a.m;
+      else if (range[4]) {
+        // "10-11am", "2-3pm", "11-1pm": the end's half, unless that puts the start after the end.
+        const same = hm(range[1]!, range[4]);
+        st = same && same.h * 60 + same.m < e ? same.h * 60 + same.m : a.h * 60 + a.m;
+      } else st = guessHalf(a, range[1]!.includes(':'));
+      if (e > st && e <= 24 * 60) {
+        startMin = st;
+        endMin = e;
+        cut(range.index, range[0].length);
+      }
+    }
+  }
+  if (startMin === null) {
+    const at = AT_TIME.exec(text);
+    const t = at ? hm(at[1]!, at[2]) : null;
+    if (at && t) {
+      startMin = guessHalf(t, at[1]!.includes(':'));
+      cut(at.index, at[0].length);
+    } else {
+      for (const m of text.matchAll(BARE_TIME)) {
+        // A bare number is a count ("3 calls"); a time has am/pm or a colon.
+        if (!m[2] && !m[1]!.includes(':')) continue;
+        const bt = hm(m[1]!, m[2]);
+        if (!bt) continue;
+        startMin = guessHalf(bt, m[1]!.includes(':'));
+        cut(m.index!, m[0].length);
+        break;
+      }
+    }
+  }
+  if (startMin === null) return null;
+
+  if (endMin === null) {
+    let length = 60;
+    const len = BUSY_LENGTH.exec(text);
+    if (len) {
+      if (len[1]) length = Math.round(parseFloat(len[1].replace(',', '.')) * 60 + (len[2] ? parseInt(len[2], 10) : 0));
+      else if (len[3]) length = parseInt(len[3], 10);
+      else if (len[4]) length = 60;
+      else if (len[5]) length = 30;
+      cut(len.index, len[0].length);
+    }
+    if (length < 5) return null;
+    endMin = Math.min(startMin + length, 24 * 60 - 1);
+    if (endMin <= startMin) return null;
+  }
+
+  // ── a weekly rhythm, or a day ──
+  let days: number[] | undefined;
+  const every = new RegExp(`\\s(?:every\\s+(${DAY_LIST})|(every\\s+day|daily)|(every\\s+weekday|(?:on\\s+)?weekdays))${EDGE}`, 'i').exec(text);
+  if (every) {
+    days = every[1] ? (readDayList(every[1]) ?? undefined) : every[2] ? [0, 1, 2, 3, 4, 5, 6] : [1, 2, 3, 4, 5];
+    if (!days) return null;
+    cut(every.index, every[0].length);
+  }
+  let day = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  let named = false;
+  if (!days) {
+    for (const m of text.matchAll(/\S+/g)) {
+      const at = m.index!;
+      const lead = /^(on|this|next)$/i.test(m[0]) ? m[0].toLowerCase() : '';
+      const from = lead ? at + m[0].length + 1 : at;
+      const d = new RegExp(`^(${DAY_WORD})${EDGE}`, 'i').exec(text.slice(from));
+      if (!d) continue;
+      const w = d[1]!.toLowerCase();
+      if (w === 'yesterday') return null;
+      if (AMBIGUOUS_DAY.test(w) && (d[1] === d[1]!.toUpperCase() || isCapitalised(d[1]))) continue;
+      if (w === 'tomorrow' || w === 'tmr') day.setDate(day.getDate() + 1);
+      else if (w !== 'today' && w !== 'tonight') {
+        let delta = (WEEKDAYS[w]! - day.getDay() + 7) % 7;
+        // Today's weekday: today while the busy time is still ahead; "next" is a week on.
+        if (delta === 0 && (lead === 'next' || now.getHours() * 60 + now.getMinutes() >= startMin)) delta = 7;
+        day.setDate(day.getDate() + delta);
+      }
+      named = true;
+      cut(at, from - at + d[1]!.length);
+      break;
+    }
+    // No day said and it is already over today: tomorrow.
+    if (!named && now.getHours() * 60 + now.getMinutes() >= endMin) {
+      day = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1);
+    }
+  }
+
+  // What is left is the name, without tags, priorities or a dangling "at".
+  const title = text
+    .replace(/\s#[\w-]+/g, ' ')
+    .replace(/\s!\S+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^(?:on|at|from)\s+/i, '')
+    .replace(/\s+(?:on|at|from|for)$/i, '')
+    .replace(/[\s,.;:-]+$/, '')
+    .slice(0, 80);
+  if (!title) return null;
+
+  if (days) {
+    const label = days.length === 7 ? 'every day' : describeRule({ kind: 'weekly', days });
+    return { title, startMin, endMin, days, dayLabel: label };
+  }
+  const diff = Math.round((day.getTime() - new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()) / 86_400_000);
+  const dayLabel = diff === 0 ? 'today' : diff === 1 ? 'tomorrow' : day.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+  return { title, startMin, endMin, date: dayKey(day), dayLabel };
 }
 
 export function parseQuickAdd(input: string, now: Date = new Date(), options: QuickAddOptions = {}): QuickAddParse {
@@ -721,7 +960,8 @@ export function parseQuickAdd(input: string, now: Date = new Date(), options: Qu
     const d = new Date(out.deadline);
     chips.push({
       icon: CalendarDays,
-      label: d.toLocaleString(undefined, {
+      // Today says so ("today 5 PM"): "fri" typed on a Friday is today, and the chip shows it.
+      label: sameDay(d, now) ? `today ${clockLabel(d.getHours() * 60 + d.getMinutes())}` : d.toLocaleString(undefined, {
         weekday: 'short',
         month: 'short',
         day: 'numeric',
@@ -749,6 +989,11 @@ export function parseQuickAdd(input: string, now: Date = new Date(), options: Qu
     [out.urgencyMult !== undefined && `urgency ${out.urgencyMult}×`, 'setting'],
   ];
   for (const [label, key] of settings) if (typeof label === 'string') chips.push({ icon: SlidersHorizontal, label, key });
+
+  if (options.busy) {
+    const busy = parseBusy(input, now);
+    if (busy) out.busy = busy;
+  }
 
   return out;
 }

@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { ApiRequestError, ConnectionError, type CompleteQuestResult, type Quest } from './api';
-import { completionNotice, undoFailedText } from './completionNotice';
+import { completionNotice, trophyCount, undoFailedText } from './completionNotice';
 
 const result = (over: Partial<CompleteQuestResult> = {}): CompleteQuestResult => ({
   quest: { id: 'q1', title: 'Call the plumber' } as Quest,
@@ -18,20 +18,42 @@ const result = (over: Partial<CompleteQuestResult> = {}): CompleteQuestResult =>
 });
 
 describe('completionNotice', () => {
-  it('names the quest and its XP', () => {
-    expect(completionNotice(result())).toEqual({ title: '+8 XP · Call the plumber', sub: '', streak: undefined, trophies: [] });
+  it('names the quest and its XP, and says the total', () => {
+    expect(completionNotice(result())).toEqual({
+      title: '+8 XP · Call the plumber',
+      sub: '100 XP total',
+      streak: undefined,
+      trophies: [],
+      trophyNotice: null,
+    });
   });
 
-  it('puts streak and trophy news in the same notice', () => {
+  it('puts streak news in the notice, and a trophy in a notice of its own (N3.12)', () => {
     const n = completionNotice(
       result({
         streakEvent: 'started',
-        newlyUnlocked: [{ slug: 'first-steps', title: 'First Steps', description: 'd', xpReward: 10 } as never],
+        totalXP: 96,
+        newlyUnlocked: [{ slug: 'first-steps', title: 'First Steps', description: 'd', xpReward: 25 } as never],
       }),
     );
     expect(n.title).toBe('+8 XP · Call the plumber');
-    expect(n.sub).toBe('Streak started · Trophy: First Steps');
+    expect(n.sub).toBe('Streak started · 96 XP total');
     expect(n.trophies).toEqual(['First Steps']);
+    expect(n.trophyNotice).toEqual({ title: 'Trophy: First Steps +25 XP', sub: '' });
+  });
+
+  it('names every trophy earned at once, with its XP', () => {
+    const n = completionNotice(
+      result({
+        newlyUnlocked: [
+          { title: 'First Steps', xpReward: 25 },
+          { title: 'Night Owl', xpReward: 60 },
+        ] as never,
+      }),
+    );
+    expect(n.trophyNotice).toEqual({ title: '2 trophies +85 XP', sub: 'First Steps +25 · Night Owl +60' });
+    expect(trophyCount(n.trophyNotice!.title)).toBe(2);
+    expect(trophyCount('Trophy: First Steps +25 XP')).toBe(1);
   });
 
   it('keeps the caller’s context first, and counts several trophies', () => {
@@ -43,7 +65,9 @@ describe('completionNotice', () => {
       }),
       'Round done',
     );
-    expect(n.sub).toBe('Round done · 7-day streak · 2 trophies');
+    expect(n.sub).toBe('Round done · 7-day streak · 100 XP total');
+    expect(n.trophies).toEqual(['A', 'B']);
+    expect(n.trophyNotice?.title).toBe('2 trophies');
   });
 
   it('a streak day that is not a milestone is not news', () => {

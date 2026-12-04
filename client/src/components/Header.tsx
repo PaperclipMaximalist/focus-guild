@@ -1,8 +1,8 @@
 /**
  * Header — the phone's top bar, rendered once in App.tsx.
  *
- * One slim row: the duck (see MascotDock, which sits in the left slot), the
- * rank with a thin XP line, the streak, and two quiet icon buttons. It used
+ * One slim row: Tock (see MascotDock, which sits in the left slot), the
+ * rank ("Level 1 · Foggy Brain", see rankWords.ts) with a thin XP line, the streak, and two quiet icon buttons. It used
  * to be a tall status block that only three pages rendered, so the app had a
  * header on some screens and none on others.
  *
@@ -22,6 +22,7 @@ import { TimerChip } from './TimerChip';
 import { levelFromXP, progressToNextLevel } from '../lib/levels';
 import { isNativeApp } from '../native/platform';
 import { PAGES } from '../lib/names';
+import { rankWords } from './rankWords';
 
 // Not in the iOS app: Clerk is not mounted there, and its components throw without it.
 const CLERK_ENABLED = Boolean(import.meta.env.VITE_CLERK_PUBLISHABLE_KEY) && !isNativeApp;
@@ -34,6 +35,7 @@ export function Header() {
 
   const level = levelFromXP(user.totalXP);
   const progress = progressToNextLevel(user.totalXP);
+  const rank = rankWords(user.totalXP);
 
   return (
     // In the app its background runs up under the status bar; the row sits below it.
@@ -48,10 +50,10 @@ export function Header() {
           </span>
         )}
 
-        <Link to={PAGES.progress.path} className="min-w-0 flex-1" title={`Level ${level.level}: ${level.title}`}>
-          <div className="flex items-baseline gap-1.5">
-            <span className="truncate text-[13px] font-bold leading-tight">{level.title}</span>
-            <span className="tnum shrink-0 text-[11px] text-(--color-muted)">Lv {level.level}</span>
+        {/* The rank, labelled and quieter than a name would be (N3.8): "Level 1 · Foggy Brain". */}
+        <Link to={PAGES.progress.path} className="min-w-0 flex-1" title={rank.hint} aria-label={rank.hint}>
+          <div className="truncate text-[12px] font-semibold leading-tight text-(--color-muted)">
+            <span className="tnum">{rank.line}</span>
           </div>
           <div
             className="mt-1.5 h-[3px] max-w-40 overflow-hidden rounded-full bg-(--color-surface2)"

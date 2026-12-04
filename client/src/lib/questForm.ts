@@ -12,6 +12,7 @@
 
 import type { PriorityTier, Quest, ScheduleBlock } from './api';
 import { todayKey, type RepeatRule } from './repeat';
+import { WORDS } from './names';
 
 /** To-do: done once, maybe by a deadline. Routine: comes round. Log hours: no end, time is written down. */
 export type QuestKind = 'todo' | 'routine' | 'log';
@@ -325,11 +326,11 @@ export function whenLabel(d: Date, now = new Date()): string {
 }
 
 /**
- * The notice after a quest is added: where it went. Rounds (the routines'
- * section on Today) and Hour logs (on Quests) are the names on screen.
+ * The notice after a quest is added: where it went. Routines (the section on
+ * Today, WORDS.routines) and Hour logs (on Quests) are the names on screen.
  */
 export function addedNotice(o: { kind: QuestKind; parentTitle?: string | null; planned?: Date | null; now?: Date }): string {
-  if (o.kind === 'routine') return 'Added to Rounds';
+  if (o.kind === 'routine') return `Added to ${WORDS.routines}`;
   if (o.kind === 'log') return 'Added to Hour logs';
   if (o.parentTitle) return `Added as a step of “${o.parentTitle}”`;
   if (o.planned) return `Added, planned for ${whenLabel(o.planned, o.now)}`;
@@ -339,7 +340,7 @@ export function addedNotice(o: { kind: QuestKind; parentTitle?: string | null; p
 /** The notice after an edit: where the quest is now, when that changed. */
 export function savedNotice(from: QuestKind, to: QuestKind): string {
   if (from === to) return 'Changes saved';
-  if (to === 'routine') return 'Saved. It is under Rounds now';
+  if (to === 'routine') return `Saved. It is under ${WORDS.routines} now`;
   if (to === 'log') return 'Saved. It is under Hour logs now';
   return 'Saved. It is on your quest list now';
 }
@@ -358,4 +359,54 @@ export function withTime(day: Date, time: string): Date {
   if (m) d.setHours(Number(m[1]), Number(m[2]), 0, 0);
   else d.setHours(23, 59, 0, 0);
   return d;
+}
+
+// ─── The new-quest draft (N3.13) ─────────────────────────────────────────────
+// A reload in the middle of the editor used to lose what was typed. The form
+// for a new quest is kept in sessionStorage as it changes, offered again the
+// next time the editor opens ("Continue your draft?"), and cleared on Add or
+// Cancel. Per tab, like the form itself: another tab starts fresh.
+
+export const DRAFT_KEY = 'fg:new-quest-draft';
+
+/** Nothing typed or chosen yet: the form a new quest opens with. */
+export function isBlankForm(f: QuestForm, today = new Date()): boolean {
+  const fields = createFields(f, today);
+  return fields.title === '' && Object.keys(fields).length === 1;
+}
+
+/** The form as stored text (a deadline as an ISO time). */
+export function draftText(f: QuestForm): string {
+  return JSON.stringify({ ...f, deadline: f.deadline ? f.deadline.toISOString() : null });
+}
+
+/**
+ * The form back from stored text, or null when there is none worth offering
+ * (unreadable, or nothing in it). Fields that are missing or of the wrong type
+ * take the blank form's value, so an old draft cannot break the editor.
+ */
+export function readDraft(raw: string | null, today = new Date()): QuestForm | null {
+  if (!raw) return null;
+  let data: unknown;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!data || typeof data !== 'object') return null;
+  const d = data as Record<string, unknown>;
+  const blank = blankForm(today);
+  const out: QuestForm = { ...blank };
+  for (const key of Object.keys(blank) as Array<keyof QuestForm>) {
+    if (key === 'deadline') continue;
+    const v = d[key];
+    const want = blank[key];
+    if (Array.isArray(want) ? Array.isArray(v) : typeof v === typeof want) (out as unknown as Record<string, unknown>)[key] = v;
+  }
+  if (!['todo', 'routine', 'log'].includes(out.kind)) out.kind = 'todo';
+  if (typeof d.deadline === 'string') {
+    const when = new Date(d.deadline);
+    if (!Number.isNaN(when.getTime())) out.deadline = when;
+  }
+  return isBlankForm(out, today) ? null : out;
 }

@@ -6,9 +6,14 @@
 import { describe, expect, it } from 'vitest';
 import type { ScheduleBlock } from '../lib/api';
 import {
+  backOnText,
   blockTitle,
   busyRowsForDay,
+  deadlineMarks,
+  energyWord,
   fillNotice,
+  nextWorkDay,
+  planDayTabs,
   isDayOff,
   isFixedTime,
   isRestOf,
@@ -138,5 +143,95 @@ describe('Fill the rest of today', () => {
     expect(fillNotice(60, 180, 0)).toBe('Added 2h of work to today.');
     expect(fillNotice(60, 90, 120)).toMatch(/^Added 30m of work to today\. The planner keeps the rest/);
     expect(fillNotice(60, 60, 300)).toMatch(/^The planner kept today as it was/);
+  });
+});
+
+describe('Fill the rest of today is honest (S3.2, X3.2)', () => {
+  // 1:15 AM, working hours 9:00 to 18:00: the night is not free time.
+  const night = new Date(2026, 11, 3, 1, 15).getTime();
+  const quests = [{ id: 'q-a', status: 'ACTIVE' as const, deadline: null }];
+  const available = { minutes: 9 * 60, until: at(18), from: at(9) };
+
+  it('counts from the start of the working day, not from now in the night', () => {
+    expect(spareToday([], available, night)).toBe(9 * 60);
+    expect(spareToday([block('m', [10, 0], [11, 30], { type: 'calendar', source: 'busy', busyId: 'e', taskId: null })], available, night)).toBe(7 * 60 + 30);
+    // No `from`: from now, as before.
+    expect(spareToday([], { minutes: 6 * 60, until: at(18) }, NOW)).toBe(6 * 60);
+  });
+
+  it('uses the server’s summary: shown only when it can fill, with its open minutes', () => {
+    const summary = { availableMin: 540, plannedMin: 225, openMin: 0, waitingMin: 0, canFill: false };
+    expect(offerFill({ schedule: [], available, quests, now: night, summary })).toBeNull();
+    expect(offerFill({ schedule: [], available, quests, now: night, summary: { ...summary, openMin: 95, waitingMin: 60, canFill: true } })).toEqual({ spare: 95 });
+    expect(offerFill({ schedule: [], available, quests, now: night, summary: { ...summary, openMin: 95, canFill: true, dayOff: true } })).toBeNull();
+  });
+
+  it('is hidden while a quest won’t finish before its deadline', () => {
+    const summary = { availableMin: 540, plannedMin: 0, openMin: 300, waitingMin: 120, canFill: true };
+    expect(offerFill({ schedule: [], available, quests, now: night, summary, feasible: false })).toBeNull();
+    expect(offerFill({ schedule: [], available, quests, now: night, feasible: false })).toBeNull();
+  });
+
+  it('says "keeps the rest for later days" only when work is still waiting', () => {
+    expect(fillNotice(0, 345, 0)).toBe('Added 5h 45m of work to today.');
+    expect(fillNotice(0, 345, 30)).toMatch(/keeps the rest for later days/);
+    expect(fillNotice(60, 60, 0)).toBe('Nothing more to add today: every open quest already has its time.');
+  });
+});
+
+describe('a missed block already re-planned, or put off', () => {
+  it('reads Moved or Later, not Missed', () => {
+    const past = block('p', [9, 0], [10, 0]);
+    expect(rowStatus(past, null, NOW, 'moved', null)).toEqual({ label: 'Moved', tone: 'dim' });
+    expect(rowStatus(past, null, NOW, 'later', null)).toEqual({ label: 'Later', tone: 'dim' });
+  });
+});
+
+describe('day tabs: the plan’s horizon (S3.6, W3.12)', () => {
+  // Friday 4 December 2026.
+  const fri = new Date(2026, 11, 4, 1, 0).getTime();
+  const days = ['2026-12-04', '2026-12-05', '2026-12-06', '2026-12-07', '2026-12-08', '2026-12-09', '2026-12-10'].map((date, i) => ({ date, dayOff: i === 1 || i === 2 }));
+
+  it('one tab for each day the plan holds, days off marked', () => {
+    const tabs = planDayTabs({ days, schedule: [], workDays: [0, 1, 2, 3, 4, 5, 6], now: fri });
+    expect(tabs).toHaveLength(7);
+    expect(tabs[0]!.ts).toBe(new Date(2026, 11, 4).getTime());
+    expect(tabs.map((t) => t.dayOff)).toEqual([false, true, true, false, false, false, false]);
+  });
+
+  it('without the server’s days: today to the last planned day, at least three', () => {
+    expect(planDayTabs({ days: null, schedule: [], workDays: [1, 2, 3, 4, 5], now: fri }).map((t) => t.dayOff)).toEqual([false, true, true]);
+    const later = [block('x', [9, 0], [10, 0], { start: new Date(2026, 11, 9, 9).toISOString(), end: new Date(2026, 11, 9, 10).toISOString() })];
+    expect(planDayTabs({ days: undefined, schedule: later, workDays: [1, 2, 3, 4, 5], now: fri })).toHaveLength(6);
+  });
+
+  it('a quest put off on Friday is back Monday when the weekend is off; tomorrow otherwise', () => {
+    expect(nextWorkDay(days, [0, 1, 2, 3, 4, 5, 6], fri)).toBe(new Date(2026, 11, 7).getTime());
+    expect(backOnText(days, [0, 1, 2, 3, 4, 5, 6], fri)).toMatch(/^Monday$/);
+    expect(backOnText(null, [1, 2, 3, 4, 5], fri)).toMatch(/^Monday$/);
+    expect(backOnText(null, [0, 1, 2, 3, 4, 5, 6], fri)).toBe('tomorrow');
+  });
+});
+
+describe('deadlines on the month calendar (S3.6)', () => {
+  it('marks each day an open quest is due, with its title and time', () => {
+    const marks = deadlineMarks([
+      { title: 'Problem set 3', status: 'ACTIVE', deadline: new Date(2026, 11, 11, 17).toISOString() },
+      { title: 'Lab', status: 'ACTIVE', deadline: new Date(2026, 11, 11, 9, 30).toISOString() },
+      { title: 'Done one', status: 'COMPLETE', deadline: new Date(2026, 11, 12, 9).toISOString() },
+      { title: 'No date', status: 'ACTIVE', deadline: null },
+    ]);
+    expect([...marks.keys()]).toEqual(['2026-12-11']);
+    expect(marks.get('2026-12-11')![0]).toMatch(/^Problem set 3 due 5\s?PM$|^Problem set 3 due 17$/);
+    expect(marks.get('2026-12-11')![1]).toMatch(/^Lab due (9:30\s?AM|09:30)$/);
+  });
+});
+
+describe('the energy level from the check (W3.8)', () => {
+  it('names the level the member chose', () => {
+    expect(energyWord(2)).toBe('Low');
+    expect(energyWord(5)).toBe('Peak');
+    expect(energyWord(0)).toBeNull();
+    expect(energyWord(undefined)).toBeNull();
   });
 });

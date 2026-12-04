@@ -3,7 +3,7 @@
  * permission, asks once, schedules one fixed-id notification, and never throws.
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const plugin = {
   checkPermissions: vi.fn(),
@@ -25,11 +25,40 @@ const proxied = new Proxy(plugin, {
 });
 vi.mock('@capacitor/local-notifications', () => ({ LocalNotifications: proxied }));
 
+/**
+ * Every schedule a test starts, so the next test does not begin while one is still running: under
+ * load a test that timed out left its schedule call to land in the next test's counts (X3.8).
+ */
+let inFlight: Promise<unknown>[] = [];
+
 async function load(native: boolean) {
   vi.resetModules();
   vi.doMock('./platform', () => ({ isNativeApp: native }));
-  return import('./notify');
+  const mod = await import('./notify');
+  return {
+    ...mod,
+    scheduleTimerEnd: (...args: Parameters<typeof mod.scheduleTimerEnd>) => {
+      const p = mod.scheduleTimerEnd(...args);
+      inFlight.push(p);
+      return p;
+    },
+  };
 }
+
+// The first dynamic import can take longer than vitest's 5 s default on a busy machine: warm it once,
+// and give every test more room.
+vi.setConfig({ testTimeout: 15_000 });
+beforeAll(async () => {
+  await load(true);
+  await load(false);
+}, 60_000);
+
+// Let a schedule still running settle (or give up after 2 s) before the next test resets the fakes.
+afterEach(async () => {
+  const pending = inFlight;
+  inFlight = [];
+  await Promise.race([Promise.allSettled(pending), new Promise((r) => setTimeout(r, 2_000))]);
+});
 
 const endsAt = () => new Date(Date.now() + 25 * 60_000);
 

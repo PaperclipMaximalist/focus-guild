@@ -26,7 +26,9 @@ import { Keyboard } from '@capacitor/keyboard';
 import { SplashScreen } from '@capacitor/splash-screen';
 import { StatusBar, Style } from '@capacitor/status-bar';
 import { routeLink } from './links';
-import { isStale, refreshAfterResume } from './resume';
+import { refreshAfterResume } from './resume';
+import { appLifecycleHandlers } from './appLifecycle';
+import { flushPendingDeletes } from '../store/useQuestStore';
 import { useNativeAuth } from './auth';
 import { useUserStore } from '../store/useUserStore';
 
@@ -202,20 +204,14 @@ function keepLinksInApp(): void {
 
 // ─── Back from the background ─────────────────────────────────────────────────
 
-/** `pause` and `resume` are @capacitor/app's; on the web it fires them on visibilitychange. */
+/**
+ * `pause` and `resume` are @capacitor/app's; on the web it fires them on visibilitychange.
+ * Pause sends the deletes waiting on Undo (the app may be killed in the background); resume
+ * refetches after a while away. appLifecycle.ts holds the rules.
+ */
 function refreshOnResume(): void {
   if (!has('App')) return;
-  let pausedAt: number | null = null;
-  quietly(() =>
-    App.addListener('pause', () => {
-      pausedAt = Date.now();
-    }),
-  );
-  quietly(() =>
-    App.addListener('resume', () => {
-      const now = Date.now();
-      if (isStale(pausedAt, now)) refreshAfterResume(now - (pausedAt ?? now));
-      pausedAt = null;
-    }),
-  );
+  const { onPause, onResume } = appLifecycleHandlers({ flush: flushPendingDeletes, refresh: refreshAfterResume });
+  quietly(() => App.addListener('pause', onPause));
+  quietly(() => App.addListener('resume', onResume));
 }

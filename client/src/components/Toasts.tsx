@@ -40,7 +40,8 @@ export function ToastContainer() {
             <t.icon className="shrink-0" size={18} strokeWidth={2} aria-hidden style={{ color: TINT[t.variant] }} />
             <div className="min-w-0 flex-1 leading-tight">
               <strong className="block max-lg:truncate">{t.title}</strong>
-              {t.sub && <span className="block text-xs text-(--color-muted) max-lg:truncate">{t.sub}</span>}
+              {/* The second line may wrap once, so news is never cut to an ellipsis mid-word (N3.12). */}
+              {t.sub && <span className="line-clamp-2 block text-xs text-(--color-muted)">{t.sub}</span>}
             </div>
             {t.action && (
               <button

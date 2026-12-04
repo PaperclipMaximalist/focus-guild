@@ -68,6 +68,12 @@ export interface Task {
    * "Late", never "due today".
    */
   late?: boolean;
+  /**
+   * A step: the quest it belongs to. Steps of one quest are planned in list
+   * order (steps.ts orderSteps), their order being `createdAt`, then `id`,
+   * as the quest's steps list shows them.
+   */
+  parentId?: string;
 }
 
 export interface Block {

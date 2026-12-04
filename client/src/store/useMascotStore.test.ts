@@ -54,4 +54,13 @@ describe('the mascot store', () => {
     expect(useMascotStore.getState().message).toBeNull();
     expect(useMascotStore.getState().priority).toBe(0);
   });
+
+  it('keeps the panel’s resting face for the dock, and lets it go (R3.10)', () => {
+    useMascotStore.getState().setRestingFace('sleepy');
+    expect(useMascotStore.getState().restingFace).toBe('sleepy');
+    duckReact('poke'); // a reaction does not change the resting face
+    expect(useMascotStore.getState().restingFace).toBe('sleepy');
+    useMascotStore.getState().setRestingFace(null);
+    expect(useMascotStore.getState().restingFace).toBeNull();
+  });
 });

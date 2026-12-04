@@ -21,7 +21,7 @@ const line: Line = {
   id: 'spire',
   name: 'Spire Guild',
   journey: 'A guild airship moored over a cathedral city in green mist: banners on iron poles, amber windows, gold on black iron.',
-  windowHint: 'Another guild ship moors beside the tower while a block is boarding and casts off when you finish a quest.',
+  windowHint: 'Another guild ship moors beside the tower while a block is on and casts off when you finish a quest.',
   swatch: ['#07110E', '#11261F', '#F5B63C'],
   order: 5,
   finish: 'painted',

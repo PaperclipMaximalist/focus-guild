@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MANIFEST_EXAMPLE, MANIFEST_HEADER, MAX_IMPORT, manifestBody, manifestGuide, parseManifest, toManifest, type ManifestQuest } from './manifest';
+import { MANIFEST_EXAMPLE, MANIFEST_HEADER, MAX_IMPORT, importQuests, manifestBody, manifestGuide, parseManifest, toManifest, type ManifestQuest } from './manifest';
 
 // A Wednesday, mid-morning, local time.
 const NOW = new Date(2026, 9, 7, 10, 0, 0);
@@ -123,7 +123,7 @@ describe('steps', () => {
     expect(r.quests).toEqual([{ title: 'Piano', trackHours: true }, { title: 'Stretch', isRecurring: true }, { title: 'After' }]);
     expect(r.rows.filter((x) => x.skipped).map((x) => x.raw)).toEqual(['Scales', 'C major', 'Hamstrings']);
     expect(r.rows[1]!.skipped).toMatch(/hour log/);
-    expect(r.rows[4]!.skipped).toMatch(/daily round/);
+    expect(r.rows[4]!.skipped).toMatch(/A routine can't have steps/);
     expect(r.counts).toEqual({ quests: 1, steps: 0, hourLogs: 1, routines: 1, total: 3 });
   });
 
@@ -272,6 +272,57 @@ describe('writing a manifest', () => {
   });
 });
 
+describe('routines and one sitting, written and read back', () => {
+  const routines: ManifestQuest[] = [
+    { title: 'Gym', estimatedMinutes: 45, isRecurring: true, repeat: { kind: 'weekly', days: [1, 4] } },
+    { title: 'Standup notes', estimatedMinutes: 10, isRecurring: true, repeat: { kind: 'weekly', days: [1, 2, 3, 4, 5] } },
+    { title: 'Laundry', estimatedMinutes: 30, isRecurring: true, repeat: { kind: 'weekly', days: [0, 6] } },
+    { title: 'Water plants', estimatedMinutes: 5, isRecurring: true, repeat: { kind: 'interval', every: 3, from: '2026-10-07' } },
+    { title: 'Stretch', estimatedMinutes: 10, isRecurring: true },
+    { title: 'Mock exam', estimatedMinutes: 90, oneSitting: true },
+  ];
+
+  it('writes the days as a repeat: value and one sitting as "in one go"', () => {
+    expect(toManifest(routines, NOW).split('\n').slice(1, 7)).toEqual([
+      'Gym 45m repeat:mon,thu',
+      'Standup notes 10m repeat:weekdays',
+      'Laundry 30m repeat:weekends',
+      'Water plants 5m repeat:3d',
+      'Stretch 10m repeat:daily',
+      'Mock exam 1h30m in one go',
+    ]);
+  });
+
+  it('reads them back as the same tree, with no warnings', () => {
+    const back = parse(toManifest(routines, NOW));
+    expect(back.quests).toEqual(routines);
+    expect(back.rows.every((r) => r.warnings.length === 0 && !r.skipped)).toBe(true);
+    expect(back.counts.routines).toBe(5);
+  });
+
+  it('every other week keeps its days and its rhythm', () => {
+    const back = parse(toManifest([{ title: 'Team lunch', isRecurring: true, repeat: { kind: 'weekly', days: [4], every: 2, from: '2026-10-07' } }], NOW));
+    expect(back.quests[0]!.repeat).toEqual({ kind: 'weekly', days: [4], every: 2, from: '2026-10-07' });
+  });
+});
+
+describe('the import body', () => {
+  it('gives each quest and step the line it came from, leaving the parsed tree as it was', () => {
+    const r = parse(['focus-guild manifest 1', '// a comment', 'Essay 2h', '  Outline 30m', 'Gym every mon'].join('\n'));
+    const body = importQuests(r);
+    expect(body).toEqual([
+      { title: 'Essay', estimatedMinutes: 120, line: 3, steps: [{ title: 'Outline', estimatedMinutes: 30, line: 4 }] },
+      { title: 'Gym', isRecurring: true, repeat: { kind: 'weekly', days: [1] }, line: 5 },
+    ]);
+    expect(r.quests[0]).not.toHaveProperty('line');
+  });
+
+  it('keeps the lines when some top-level quests are left out', () => {
+    const r = parse(['A', 'B', '  b1'].join('\n'));
+    expect(importQuests({ rows: r.rows, quests: r.quests.slice(1) })).toEqual([{ title: 'B', line: 2, steps: [{ title: 'b1', line: 3 }] }]);
+  });
+});
+
 describe('the guide and the example', () => {
   it('ships an example that imports clean', () => {
     const r = parse(MANIFEST_EXAMPLE);
@@ -303,17 +354,24 @@ describe('the line grammar it shares with the jot box', () => {
     expect(parse('Call the dentist').quests).toEqual([{ title: 'Call the dentist' }]);
   });
 
-  it('imports a weekly routine as a daily one and says so, since the import takes no rule', () => {
+  it('imports a routine with its days, without a warning (the import takes the rule)', () => {
     const r = parse('Water plants every mon,thu');
-    expect(r.quests).toEqual([{ title: 'Water plants', isRecurring: true }]);
-    expect(r.rows[0]!.warnings[0]).toMatch(/every day/);
-    expect(r.rows[0]!.chips.map((c) => c.label)).toContain('daily');
+    expect(r.quests).toEqual([{ title: 'Water plants', isRecurring: true, repeat: { kind: 'weekly', days: [1, 4] } }]);
+    expect(r.rows[0]!.warnings).toEqual([]);
+    expect(r.rows[0]!.chips.map((c) => c.label)).not.toContain('daily');
   });
 
-  it('reads words for lengths and priority, and leaves out "in one go" with a note', () => {
+  it('reads words for lengths and priority, and keeps "in one go"', () => {
     const r = parse('Mock exam an hour and a half urgent in one go');
-    expect(r.quests).toEqual([{ title: 'Mock exam', estimatedMinutes: 90, priorityTier: 'HIGH' }]);
-    expect(r.rows[0]!.warnings[0]).toMatch(/in one go/i);
+    expect(r.quests).toEqual([{ title: 'Mock exam', estimatedMinutes: 90, priorityTier: 'HIGH', oneSitting: true }]);
+    expect(r.rows[0]!.warnings).toEqual([]);
+  });
+
+  it('a step or an hour log cannot carry a routine’s days', () => {
+    const r = parse(['Essay', '  Stretch repeat:mon,thu', 'Piano track:hours repeat:weekdays'].join('\n'));
+    expect(r.quests[0]!.steps).toEqual([{ title: 'Stretch' }]);
+    expect(r.quests[1]).toEqual({ title: 'Piano', trackHours: true });
+    expect(r.rows[1]!.warnings[0]).toMatch(/routine/);
   });
 
   it('notes words it did not understand', () => {

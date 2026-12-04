@@ -41,14 +41,20 @@ import { reviveDeferred } from '../lib/deferral.js';
 import { calibrateEstimates, computeInsights, type PlanInsights } from '../lib/scheduler/insights.js';
 import { syncStaleForUser, upcomingEvents } from '../lib/calendar/sync.js';
 import { dayKey, isWorkDay, workDayMidnightUtc, workWindowUtc } from '../lib/scheduler/tz.js';
-import { busyBlocks, busyIdOf, readBusy, readWorkDays } from '../lib/scheduler/busy.js';
-import { todaySummary } from '../lib/scheduler/todaySummary.js';
+import { busyBlocks, busyIdOf, readBusy } from '../lib/scheduler/busy.js';
+import { loggedMinutes, todaySummary } from '../lib/scheduler/todaySummary.js';
 import { getPlanState, resetPlanStates, type UserScheduleState } from '../lib/scheduler/planState.js';
 import { plannableQuests, type PlanTreeRow } from '../lib/scheduler/questPlan.js';
 import { refreshRoutines, withoutDoneToday } from '../lib/scheduler/routinePlan.js';
-import { availableUntilFromCheckIn, offerWorkingLater } from '../lib/scheduler/available.js';
+import {
+  availableUntilFromCheckIn,
+  availableUntilFromSlider,
+  holdUntilWindow,
+  offerWorkingLater,
+  windowStart,
+} from '../lib/scheduler/available.js';
 import { buildDayInfo, isToday, todayEndInForce } from '../lib/scheduler/budget.js';
-import { isOpenEnded } from '../lib/hourLog.js';
+import { FOCUS_KIND, HOURS_KIND, isOpenEnded } from '../lib/hourLog.js';
 import { memberDay, tzHint } from '../lib/memberDay.js';
 import { roundsDoneToday, todaysCheckIn } from '../lib/memberDayStore.js';
 
@@ -108,13 +114,12 @@ function oneAtATime<T>(userId: string, work: () => Promise<T>): Promise<T> {
  * overrode, and the two disagreed on the same screen (SV7, SD4, WD3).
  */
 /**
- * The member's config with the planner settings lib/userConfig.ts does not
- * read yet: the days work is planned on (`workDays`, Settings).
+ * The member's config. lib/userConfig.ts reads every planner setting now,
+ * the days work is planned on (`workDays`) included; kept as a name for
+ * the callers that use it.
  */
 export function plannerConfig(user: { schedulerSettings?: unknown }, tzOffsetMin?: number): ReturnType<typeof getUserConfig> {
-  const cfg = getUserConfig(user, tzOffsetMin);
-  const workDays = readWorkDays(user.schedulerSettings);
-  return workDays ? { ...cfg, workDays } : cfg;
+  return getUserConfig(user, tzOffsetMin);
 }
 
 /** Is the member's current day a day off? */
@@ -140,26 +145,50 @@ async function configForUser(
   };
 }
 
+/** Where today's window starts for this member (lib/scheduler/available.ts windowStart). */
+function fromOf(cfg: ReturnType<typeof getUserConfig>, now: number): number {
+  return windowStart(now, cfg.tzOffsetMin ?? 0, cfg.workingHours);
+}
+
 /**
- * The time available for quests today, for the slider: minutes from now to
- * the end of today's window, and whether that end is the slider's or the
- * working hours'.
+ * The time available for quests today, for the slider: minutes from the
+ * window's start (`from`: today's working hours' start while it is ahead,
+ * else now) to the end of today's window, and whether that end is the
+ * slider's or the working hours'. Contract 1 of round 3: `from` is ISO.
  */
-function availableNow(cfg: ReturnType<typeof getUserConfig>, now: number) {
+export function availableNow(cfg: ReturnType<typeof getUserConfig>, now: number) {
   const set = todayEndInForce(cfg, now);
+  const fromMs = fromOf(cfg, now);
+  const from = new Date(fromMs).toISOString();
   // A day off has no time for quests, whatever the slider says.
-  if (todayIsOff(cfg, now)) return { minutes: 0, until: null, set };
-  // The slider's own end, while it is still ahead.
-  if (set && cfg.todayEndsAt! > now) {
-    return { minutes: Math.round((cfg.todayEndsAt! - now) / 60_000), until: new Date(cfg.todayEndsAt!).toISOString(), set };
+  if (todayIsOff(cfg, now)) return { minutes: 0, until: null, from, set };
+  // The slider's own end, while it is still ahead of the window's start.
+  if (set && cfg.todayEndsAt! > fromMs) {
+    return { minutes: Math.round((cfg.todayEndsAt! - fromMs) / 60_000), until: new Date(cfg.todayEndsAt!).toISOString(), from, set };
   }
   const first = buildDayInfo(cfg, now, [])[0];
-  if (!first || !isToday(first, now, cfg.tzOffsetMin ?? 0) || first.workEnd <= now) return { minutes: 0, until: null, set };
+  if (!first || !isToday(first, now, cfg.tzOffsetMin ?? 0) || first.workEnd <= fromMs) return { minutes: 0, until: null, from, set };
   return {
-    minutes: Math.round((first.workEnd - Math.max(now, first.workStart)) / 60_000),
+    minutes: Math.round((first.workEnd - Math.max(fromMs, first.workStart)) / 60_000),
     until: new Date(first.workEnd).toISOString(),
+    from,
     set,
   };
+}
+
+/**
+ * The quests as the planner takes them, held to the window's start: no work
+ * for today lands before it (W3.1, X3.1). With the slider set in the night
+ * the planner's own day starts at now; this keeps 01:00 free.
+ */
+function planTasks(
+  loaded: Awaited<ReturnType<typeof loadQuestsForUser>>,
+  state: UserScheduleState,
+  cfg: ReturnType<typeof getUserConfig>,
+  now: number,
+) {
+  const tasks = questsToTasks(loaded.regular, state.overrides, now, cfg.tzOffsetMin, loaded.calibration, cfg.workingHours);
+  return holdUntilWindow(tasks, fromOf(cfg, now), now);
 }
 
 /** How far back finished quests count toward estimate calibration. */
@@ -313,7 +342,7 @@ function regenerate(
 ) {
   if (!loaded) return;
   const now = Date.now();
-  const tasks = questsToTasks(loaded.regular, state.overrides, now, cfg.tzOffsetMin, loaded.calibration, cfg.workingHours);
+  const tasks = planTasks(loaded, state, cfg, now);
   const taskIds = new Set(tasks.map((t) => t.id));
 
   const recurringFillers = recurringToFillers(loaded.recurring);
@@ -532,6 +561,24 @@ function planDays(cfg: ReturnType<typeof getUserConfig>, now: number): Array<{ d
   });
 }
 
+/**
+ * Minutes of focus and hours logged today in the member's day: the rows
+ * logTime writes to the activity log (routes/quests.ts). 0 when they can't
+ * be read: the plan still answers.
+ */
+async function loggedToday(userId: string, cfg: ReturnType<typeof getUserConfig>, now: number): Promise<number> {
+  const day = memberDay(now, cfg.tzOffsetMin ?? 0, cfg.workingHours);
+  try {
+    const rows = await db.activityEntry.findMany({
+      where: { userId, kind: { in: [FOCUS_KIND, HOURS_KIND] }, at: { gte: new Date(day.start), lt: new Date(day.end) } },
+      select: { data: true },
+    });
+    return loggedMinutes(rows);
+  } catch {
+    return 0;
+  }
+}
+
 /** What every plan answer carries. */
 async function planPayload(
   state: UserScheduleState,
@@ -539,14 +586,18 @@ async function planPayload(
   cfg: ReturnType<typeof getUserConfig>,
 ) {
   const now = Date.now();
+  const loggedMin = await loggedToday(user.id, cfg, now);
   return {
     schedule: state.schedule.map(serializeBlock),
     quests: await blockQuests(user.id, state.schedule),
     available: availableNow(cfg, now),
     // The plan's days, a day off marked, so the Plan can say so.
     days: planDays(cfg, now),
-    // How much of today's time the plan uses ("Fill the rest of today").
-    summary: { today: todaySummary(state.schedule, state.tasks ?? [], cfg, now, todayIsOff(cfg, now)) },
+    // How much of today's time the plan uses ("Fill the rest of today"),
+    // over the same window as `available`, and the minutes logged today.
+    summary: {
+      today: todaySummary(state.schedule, state.tasks ?? [], cfg, now, { dayOff: todayIsOff(cfg, now), from: fromOf(cfg, now), loggedMin }),
+    },
     rests: restsFor(user),
     feasibilityReport: state.feasibilityReport,
     insights: state.insights ?? null,
@@ -583,6 +634,21 @@ schedule.post('/generate', async (c) => {
   });
 });
 
+/**
+ * Is the stored plan older than a change to the member's quests (X3.3, S3.3)?
+ * Any quest, of any status, steps and routines included, changed after the
+ * plan was made: a quest added on another device, by an import or the MCP
+ * connector, or in a tab that never loaded the plan. One indexed read. With
+ * no plan made yet, any quest at all counts.
+ */
+async function questsChangedSince(userId: string, generatedAt: number | null | undefined): Promise<boolean> {
+  const changed = await db.quest.findFirst({
+    where: { userId, updatedAt: { gt: new Date(generatedAt ?? 0) } },
+    select: { id: true },
+  });
+  return !!changed;
+}
+
 schedule.get('/:clerkId', async (c) => {
   const user = c.get('user');
   const state = getState(user.id);
@@ -591,6 +657,22 @@ schedule.get('/:clerkId', async (c) => {
   // Hydrate from DB on cold cache. Subsequent requests use in-memory state
   // (which mutations keep in sync).
   await hydrateIfCold(state, user.id, tz);
+
+  // A plan that never heard about a quest change is made again first, the
+  // way replanMember does it (pins kept). Only in the member's own time: with
+  // no offset known it would be planned in UTC (see replanMember). It cannot
+  // loop: a re-plan stamps the plan with a time after every change it read.
+  if (tz !== undefined && (await questsChangedSince(user.id, state.lastGeneratedAt).catch(() => false))) {
+    const payload = await oneAtATime(user.id, async () => {
+      // Another request may have re-planned while this one waited.
+      if (!(await questsChangedSince(user.id, state.lastGeneratedAt))) return null;
+      return replanNow(user, tz);
+    }).catch((e) => {
+      console.error('[schedule] re-plan on read failed', { userId: user.id, e });
+      return null;
+    });
+    if (payload) return ok(c, payload);
+  }
 
   const cfg = await configForUser(user, tz);
   return ok(c, await planPayload(state, user, cfg));
@@ -608,27 +690,34 @@ async function replanFor(
   /** "Fill the rest of today" (ReplanOptions.fillToday). */
   opts: { fillToday?: boolean } = {},
 ) {
-  return oneAtATime(user.id, async () => {
-    const state = getState(user.id);
-    // Cold after a restart: a re-plan from an empty plan would save over the pins.
-    await hydrateIfCold(state, user.id, tzOffsetMin);
-    const loaded = await loadQuestsForUser(user, tzOffsetMin);
-    const now = Date.now();
-    const cfg = await configForUser(user, tzOffsetMin);
-    const tasks = questsToTasks(loaded.regular, state.overrides, now, cfg.tzOffsetMin, loaded.calibration, cfg.workingHours);
-    // Swap stale calendar blocks for fresh ones; reflow keeps fixed blocks in place.
-    const calendar = await fixedTimesFor(user, cfg);
-    const current = [...state.schedule.filter((b) => !isCalendarBlock(b)), ...calendar];
-    const fillers = [...recurringToFillers(loaded.recurring), ...state.fillers];
-    const withRoutines = refreshRoutines(current, fillers, loaded.doneToday, cfg, now);
-    const result = replan(withRoutines, tasks, cfg, now, { routines: fillers, ...(opts.fillToday ? { fillToday: true } : {}) });
-    state.schedule = result.schedule;
-    state.feasibilityReport = finishReport(result.feasibilityReport, tasks, cfg, now);
-    state.lastGeneratedAt = now;
-    refreshInsights(state, loaded, tasks, cfg, now);
-    await persistState(state, user.id, loaded, now);
-    return planPayload(state, user, cfg);
-  });
+  return oneAtATime(user.id, () => replanNow(user, tzOffsetMin, opts));
+}
+
+/** replanFor's work, for a caller already holding the member's turn (oneAtATime). */
+async function replanNow(
+  user: { id: string; schedulerSettings?: unknown },
+  tzOffsetMin: number | undefined,
+  opts: { fillToday?: boolean } = {},
+) {
+  const state = getState(user.id);
+  // Cold after a restart: a re-plan from an empty plan would save over the pins.
+  await hydrateIfCold(state, user.id, tzOffsetMin);
+  const loaded = await loadQuestsForUser(user, tzOffsetMin);
+  const now = Date.now();
+  const cfg = await configForUser(user, tzOffsetMin);
+  const tasks = planTasks(loaded, state, cfg, now);
+  // Swap stale calendar blocks for fresh ones; reflow keeps fixed blocks in place.
+  const calendar = await fixedTimesFor(user, cfg);
+  const current = [...state.schedule.filter((b) => !isCalendarBlock(b)), ...calendar];
+  const fillers = [...recurringToFillers(loaded.recurring), ...state.fillers];
+  const withRoutines = refreshRoutines(current, fillers, loaded.doneToday, cfg, now);
+  const result = replan(withRoutines, tasks, cfg, now, { routines: fillers, ...(opts.fillToday ? { fillToday: true } : {}) });
+  state.schedule = result.schedule;
+  state.feasibilityReport = finishReport(result.feasibilityReport, tasks, cfg, now);
+  state.lastGeneratedAt = now;
+  refreshInsights(state, loaded, tasks, cfg, now);
+  await persistState(state, user.id, loaded, now);
+  return planPayload(state, user, cfg);
 }
 
 /**
@@ -700,13 +789,14 @@ schedule.post('/:clerkId/rests', async (c) => {
 });
 
 const AvailableSchema = z.object({
-  /** Minutes from now that today's quests may run for; null goes back to working hours. */
+  /** Minutes from the window's start (now, or today's work start while ahead) that today's quests may run for; null goes back to working hours. */
   minutes: z.number().min(0).max(24 * 60).nullable(),
   tzOffsetMin: z.number().int().min(-720).max(840).optional(),
 });
 
 // POST /schedule/:clerkId/available: the "available time" slider. Today's
-// quests run from now for this many minutes, whatever the working hours say,
+// quests run for this many minutes from the window's start (today's work
+// start while it is ahead, else now), whatever the working hours' end says,
 // and the plan is rerouted to fill exactly that. The fuel check's free hours
 // are the same value (POST /checkin sets it too), so the fuel check is
 // brought in line with the slider here.
@@ -717,8 +807,13 @@ schedule.post('/:clerkId/available', async (c) => {
   const tz = rememberTz(user.id, tzHint(c, parsed.data.tzOffsetMin));
 
   const settings = settingsOf(user);
+  // From the window's start: at 01:00 with hours 9 to 18, three hours run
+  // 09:00 to 12:00, not through the night (W3.1, X3.1).
   if (parsed.data.minutes === null) delete settings.availableUntil;
-  else settings.availableUntil = new Date(Date.now() + Math.round(parsed.data.minutes) * 60_000).toISOString();
+  else {
+    const until = availableUntilFromSlider(Date.now(), parsed.data.minutes, tz ?? 0, getUserConfig(user).workingHours);
+    settings.availableUntil = new Date(until).toISOString();
+  }
   await db.user.update({ where: { id: user.id }, data: { schedulerSettings: settings as object } });
   if (parsed.data.minutes !== null) {
     const day = memberDay(Date.now(), tz ?? 0, getUserConfig(user).workingHours);
@@ -751,13 +846,21 @@ schedule.post('/:clerkId/edit', async (c) => {
     const edit: Edit = raw.kind === 'move_block'
       ? { kind: 'move_block', blockId: raw.blockId, newStart: new Date(raw.newStart).getTime() }
       : (raw as Edit);
-    state.schedule = applyEdit(state.schedule, edit);
+    try {
+      state.schedule = applyEdit(state.schedule, edit);
+    } catch (e) {
+      // An edit the plan can't take (contract 11): the reason, in words the
+      // Plan shows ("Can't move it past Team meeting."). Anything else is a fault.
+      const refusal = editRefusal(e);
+      if (refusal) return err(c, 'EDIT_REFUSED', refusal, 400);
+      throw e;
+    }
 
     // Re-flow around the new edit.
     const loaded = await loadQuestsForUser(user, tz);
     const now = Date.now();
     const cfg = await configForUser(user, tz);
-    const tasks = questsToTasks(loaded.regular, state.overrides, now, cfg.tzOffsetMin, loaded.calibration, cfg.workingHours);
+    const tasks = planTasks(loaded, state, cfg, now);
     // Swap stale calendar blocks for fresh ones; reflow keeps fixed blocks in place.
     const calendar = await fixedTimesFor(user, cfg);
     const result = replan([...state.schedule.filter((b) => !isCalendarBlock(b)), ...calendar], tasks, cfg, now);
@@ -769,6 +872,17 @@ schedule.post('/:clerkId/edit', async (c) => {
     return ok(c, await planPayload(state, user, cfg));
   });
 });
+
+/**
+ * The plain reason in an error the planner throws when an edit cannot change
+ * the plan (lib/scheduler/edits.ts), or null for any other error. Recognised
+ * by `code: 'EDIT_REFUSED'`, `refused: true`, or a name with "Refus" in it.
+ */
+export function editRefusal(e: unknown): string | null {
+  if (!(e instanceof Error) || !e.message.trim()) return null;
+  const tagged = e as Error & { code?: unknown; refused?: unknown };
+  return tagged.code === 'EDIT_REFUSED' || tagged.refused === true || /refus/i.test(e.name) ? e.message.trim() : null;
+}
 
 schedule.post('/:clerkId/fillers', async (c) => {
   const user = c.get('user');
@@ -823,11 +937,16 @@ schedule.post('/:clerkId/insert/:questId', async (c) => {
     const cfg = await configForUser(user, tzOffsetMin);
     // Only the requested quest is "new" — pass everything to replan, which
     // re-flows unlocked future blocks. Locked + past are preserved.
-    const tasks = questsToTasks(loaded.regular, state.overrides, now, cfg.tzOffsetMin, loaded.calibration, cfg.workingHours);
+    const tasks = planTasks(loaded, state, cfg, now);
     // Swap stale calendar blocks for fresh ones; reflow keeps fixed blocks in place.
     const calendar = await fixedTimesFor(user, cfg);
     // The user asked for this quest: it may land today even when it isn't due soon.
     const result = replan([...state.schedule.filter((b) => !isCalendarBlock(b)), ...calendar], tasks, cfg, now, { addTaskIds: [questId] });
+    // An insert only slots the new quest into the gaps, so it can leave a
+    // shortfall a full re-plan would fix: a reading due tomorrow at 9:00
+    // reported as not fitting while work due next week sat on today (S3.7).
+    // Then plan the member again in full, pins kept, and answer with that.
+    if (result.feasibilityReport.issues.length > 0) return ok(c, await replanNow(user, tzOffsetMin));
     state.schedule = result.schedule;
     state.feasibilityReport = finishReport(result.feasibilityReport, tasks, cfg, now);
     state.lastGeneratedAt = now;
@@ -850,7 +969,7 @@ schedule.get('/:clerkId/energy', async (c) => {
   const cfg = plannerConfig(user, tzOffsetMin);
   const loaded = await loadQuestsForUser(user, tzOffsetMin);
   const now = Date.now();
-  const tasks = questsToTasks(loaded.regular, state.overrides, now, cfg.tzOffsetMin, loaded.calibration, cfg.workingHours);
+  const tasks = planTasks(loaded, state, cfg, now);
   const tz = cfg.tzOffsetMin ?? 0;
   // The working window of the user's current day (it may end tomorrow: with
   // hours 22–06 the old `end < start` range drew an empty sparkline).
@@ -861,19 +980,32 @@ schedule.get('/:clerkId/energy', async (c) => {
 
 /**
  * POST /checkin's half of "one value for the time I have today": the fuel
- * check's free hours set the slider's end, capped at the end of the member's
- * day. Returns the settings to save. Exported for routes/checkin.ts.
+ * check's free hours set the slider's end, from the window's start (today's
+ * work start while it is ahead, else now) and capped at the end of the
+ * member's day. `null` (the slider left alone) leaves the time as it was:
+ * the working hours, or the slider's earlier end. Returns the settings to
+ * save. Exported for routes/checkin.ts.
  */
 export function settingsWithCheckIn(
   user: { schedulerSettings?: unknown },
-  availableMinutes: number,
+  availableMinutes: number | null,
   tzOffsetMin: number,
   now: number = Date.now(),
 ): Record<string, unknown> {
   const settings = settingsOf(user);
+  if (availableMinutes === null) return settings;
   const until = availableUntilFromCheckIn(now, availableMinutes, tzOffsetMin, getUserConfig(user).workingHours);
   settings.availableUntil = new Date(until).toISOString();
   return settings;
+}
+
+/**
+ * The minutes a check-in that leaves the time alone files: the time
+ * available today as the plan reads it now (the working hours from the
+ * window's start, or the slider's end). For routes/checkin.ts.
+ */
+export function availableMinutesNow(user: { schedulerSettings?: unknown }, tzOffsetMin: number, now: number = Date.now()): number {
+  return availableNow(plannerConfig(user, tzOffsetMin), now).minutes;
 }
 
 // Test-only reset hook — never invoked in production.

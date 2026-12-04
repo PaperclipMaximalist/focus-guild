@@ -2,7 +2,10 @@
  * Command palette: Ctrl+K (Cmd+K on a Mac).
  *
  * Finds a quest by its title (open, routines and finished, from the quest
- * store) and Enter opens its sheet; lists every page by its one name
+ * store) and Enter opens its sheet; finds open steps ("Step of <parent>",
+ * Enter opens the parent's sheet, where the step is) and hour logs ("Hour
+ * log", Enter opens its sheet on the Quests page), read when it opens
+ * (paletteIndex.ts); lists every page by its one name
  * (lib/names.ts); and runs a few actions. Matching is strict
  * (paletteSearch.ts), so what was typed has to be in the result.
  *
@@ -23,12 +26,14 @@ import { useQuestStore } from '../store/useQuestStore';
 import { openNewQuest } from '../lib/questEditor';
 import { PAGES, WORDS } from '../lib/names';
 import { isLate } from '../lib/questState';
-import type { Quest } from '../lib/api';
+import { api, type HourLog, type Quest } from '../lib/api';
 import { search } from './paletteSearch';
 import { openQuestSheet } from './questSheet';
+import { HOUR_LOG_DETAIL, hourLogEntries, openSteps, parentsWithOpenSteps, stepDetail, type StepEntry } from './paletteIndex';
+import { requestHourLog } from './hourLogOpen';
 import { PAGE_ICONS } from './pageIcons';
 import type { PageKey } from './navModel';
-import { ArrowDownUp, Bird, CircleCheck, Dices, Palette, Plus, Repeat, Search, SlidersHorizontal, Sparkles, Swords, Volume2 } from 'lucide-react';
+import { ArrowDownUp, Bot, CircleCheck, ListTree, NotebookPen, Dices, Palette, Plus, Repeat, Search, SlidersHorizontal, Sparkles, Swords, Volume2 } from 'lucide-react';
 
 interface Command {
   id: string;
@@ -68,6 +73,9 @@ const PAGE_KEYWORDS: Partial<Record<PageKey, string>> = {
   importQuests: 'paste bulk many text',
 };
 
+// The Today button's name (contract 10).
+const PICK_ONE = WORDS.pickOne;
+
 /** How many quests to list at most, so pages and actions stay in reach. */
 const MAX_QUESTS = 8;
 
@@ -90,6 +98,9 @@ export function CommandPalette() {
   const recurring = useQuestStore((s) => s.recurring);
   const completed = useQuestStore((s) => s.completed);
 
+  const [hourLogs, setHourLogs] = useState<HourLog[]>([]);
+  const [steps, setSteps] = useState<StepEntry[]>([]);
+
   // The lists may not be loaded on this page yet (Progress, Journal...): load what is missing on open.
   useEffect(() => {
     if (!open) return;
@@ -98,6 +109,33 @@ export function CommandPalette() {
     if (!s.recurringLoaded) void s.loadRecurring();
     if (!s.completedLoaded) void s.loadCompleted();
   }, [open]);
+
+  // Hour logs are not in the quest store: read them on each open. A failed read leaves the last list.
+  useEffect(() => {
+    if (!open) return;
+    let live = true;
+    api.quests.hourLogs().then((logs) => { if (live) setHourLogs(logs); }, () => {});
+    return () => { live = false; };
+  }, [open]);
+
+  // Steps are not in GET /quests: read the trees of quests that still have open steps, on open and
+  // when those quests or their step counts change while it is open (not on every new list object, which
+  // a reload makes even when nothing changed). A parent whose tree fails to load is skipped.
+  const stepParents = useMemo(() => parentsWithOpenSteps(quests), [quests]);
+  const stepParentsKey = stepParents.map((p) => `${p.id}:${p.subQuestTotal ?? 0}:${p.subQuestDone ?? 0}`).join(',');
+  const stepParentsRef = useRef(stepParents);
+  useEffect(() => {
+    stepParentsRef.current = stepParents;
+  }, [stepParents]);
+  useEffect(() => {
+    if (!open) return;
+    let live = true;
+    const parents = stepParentsRef.current;
+    void Promise.all(
+      parents.map((p) => api.quests.subquests(p.id).then((t) => openSteps(p, t.subQuests), () => [] as StepEntry[])),
+    ).then((lists) => { if (live) setSteps(lists.flat()); });
+    return () => { live = false; };
+  }, [open, stepParentsKey]);
 
   const commands = useMemo<Command[]>(() => {
     const go = (path: string) => () => { navigate(path); };
@@ -114,7 +152,7 @@ export function CommandPalette() {
       { id: 'new-quest', label: 'New quest', hint: 'N', icon: Plus, keywords: 'add create task todo', run: () => openNewQuest(navigate) },
       // The pick-for-me wheel lives on Today, so it is offered only there.
       ...(onToday
-        ? [{ id: 'spin', label: 'Dealer’s choice', detail: 'Pick a quest for me', hint: 'S', icon: Dices, keywords: 'random pick roll spin wheel', run: () => window.dispatchEvent(new CustomEvent('spin-wheel:open')) }]
+        ? [{ id: 'spin', label: PICK_ONE, detail: 'A random quest', hint: 'S', icon: Dices, keywords: 'random pick roll spin wheel', run: () => window.dispatchEvent(new CustomEvent('spin-wheel:open')) }]
         : []),
       ...pages,
       { id: 'tracker-presets', label: `${PAGES.expeditions.label}: presets`, icon: SlidersHorizontal, keywords: 'domains status labels review', run: go('/tracker/presets') },
@@ -122,7 +160,7 @@ export function CommandPalette() {
       { id: 'ai-bundle', label: 'Copy the AI bundle', detail: PAGES.records.label, icon: Sparkles, keywords: 'claude context export permafile', run: go(`${PAGES.records.path}?tab=bundle`) },
       { id: 'toggle-sound', label: `${isSfxEnabled() ? 'Mute' : 'Turn on'} sound effects`, icon: Volume2, keywords: 'audio mute volume',
         run: () => setSfxEnabled(!isSfxEnabled()) },
-      { id: 'toggle-mascot', label: `${useMascotStore.getState().enabled ? 'Hide' : 'Show'} the mascot`, icon: Bird, keywords: 'duck robot pep talk',
+      { id: 'toggle-mascot', label: `${useMascotStore.getState().enabled ? 'Hide' : 'Show'} Tock`, icon: Bot, keywords: 'mascot tock robot courier pep talk',
         run: () => useMascotStore.getState().setEnabled(!useMascotStore.getState().enabled) },
       { id: 'toggle-theme', label: `${isRankThemeEnabled() ? 'Turn off' : 'Turn on'} rank colours`, icon: Palette, keywords: 'color theme accent skin',
         run: () => setRankThemeEnabled(!isRankThemeEnabled()) },
@@ -137,14 +175,37 @@ export function CommandPalette() {
       seen.add(q.id);
       all.push(q);
     }
-    return all.map((q) => ({
+    // An hour log may also come back as a quest: list it once, as an hour log, whose Enter opens its sheet.
+    const logIds = new Set(hourLogs.map((l) => l.id));
+    const questRows: Command[] = all.filter((q) => !logIds.has(q.id)).map((q) => ({
       id: `quest-${q.id}`,
       label: q.title,
       detail: questDetail(q),
       icon: q.status === 'COMPLETE' ? CircleCheck : q.isRecurring ? Repeat : Swords,
       run: () => openQuestSheet(q),
     }));
-  }, [quests, recurring, completed]);
+    const stepRows: Command[] = steps
+      .filter((e) => !seen.has(e.step.id))
+      .map(({ step, parent }) => ({
+        id: `step-${step.id}`,
+        label: step.title,
+        detail: stepDetail(parent),
+        icon: ListTree,
+        // The parent's sheet lists its steps; the live parent from the store if it is still there.
+        run: () => openQuestSheet(useQuestStore.getState().quests.find((q) => q.id === parent.id) ?? parent),
+      }));
+    const logRows: Command[] = hourLogEntries(hourLogs, new Set(steps.map((e) => e.step.id))).map((log) => ({
+      id: `log-${log.id}`,
+      label: log.title,
+      detail: HOUR_LOG_DETAIL,
+      icon: NotebookPen,
+      run: () => {
+        navigate(PAGES.quests.path);
+        requestHourLog(log.id);
+      },
+    }));
+    return [...questRows, ...stepRows, ...logRows];
+  }, [quests, recurring, completed, steps, hourLogs, navigate]);
 
   const results = useMemo(() => {
     // Nothing typed: the actions and pages. Typed: quests by title first, then the rest, best match first.

@@ -15,7 +15,7 @@ const line: Line = {
   id: 'orbital',
   name: 'Ring Line',
   journey: 'A worn, cosy compartment on a slow train through space, with a crystal for company.',
-  windowHint: 'A shuttle draws alongside while a block is boarding and peels away when you finish a quest.',
+  windowHint: 'A shuttle draws alongside while a block is on and peels away when you finish a quest.',
   swatch: ['#120B24', '#20163D', '#FF6FB1'],
   order: 1,
   scene,

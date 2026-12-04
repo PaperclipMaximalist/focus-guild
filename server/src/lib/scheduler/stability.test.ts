@@ -61,7 +61,13 @@ describe('the same inputs give the same plan (WD7)', () => {
   it('with nothing logged, the stops keep their order: the minutes not logged go after them', () => {
     const t0 = at(9, 6);
     const cfg = getUserConfig({ schedulerSettings: {} }, tz);
-    const tasks = questsToTasks(quests(t0), {}, t0, tz, null, cfg.workingHours);
+    // Since round 3 (W3.2) the High quest "prep slides" opens the day. Due at
+    // 14:00 after a morning with no time to spare, the minutes not logged of
+    // its sitting under way would be a deadline to rescue (reflow's deadline
+    // safety, which outranks stability). Due tomorrow it is the case this test
+    // is about: minutes not logged with room to go after the other stops.
+    const list = quests(t0).map((q) => (q.id === 'prep slides' ? { ...q, deadline: new Date(at(24 + 14)) } : q));
+    const tasks = questsToTasks(list, {}, t0, tz, null, cfg.workingHours);
     const first = generateSchedule(tasks, [], cfg, t0).schedule;
     const third = replan(replan(first, tasks, cfg, at(9, 12)).schedule, tasks, cfg, at(9, 44)).schedule;
     // A sitting with 12 minutes left is kept, not dropped and placed again elsewhere.

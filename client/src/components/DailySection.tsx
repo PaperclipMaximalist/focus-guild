@@ -1,7 +1,9 @@
 /**
  * DailySection — list of recurring quests with today's check-off state.
  * Routines that are not due today (weekly, every few days) are listed
- * after them, quietly, with the day they next do.
+ * after them, quietly, with the day they next do. A routine put off today
+ * ("Not today") is listed last, with Bring back, and left out of the count.
+ * The sorting and the words are in pages/questGroups.ts (tested).
  *
  * Each row:
  *  - Title + preferredHour badge
@@ -9,13 +11,16 @@
  *  - tick button when not done; subtle "Done today" state once completed
  */
 
+import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useQuestStore } from '../store/useQuestStore';
 import { useCompleteQuest } from '../lib/useCompleteQuest';
+import { useToastStore } from './toastStore';
 import { formatHour } from '../lib/formatters';
-import { type Quest } from '../lib/api';
-import { describeRepeat, nextLabel, repeatsOn, todayKey } from '../lib/repeat';
-import { CalendarClock, Check, Pencil, Repeat, Trash2 } from 'lucide-react';
+import { errorText, type Quest } from '../lib/api';
+import { describeRepeat, todayKey } from '../lib/repeat';
+import { routineCountLabel, routineDay, routineNextText } from '../pages/questGroups';
+import { CalendarClock, Check, Pencil, Repeat, Trash2, TriangleAlert, Undo2 } from 'lucide-react';
 import { WORDS } from '../lib/names';
 
 interface Props {
@@ -23,17 +28,29 @@ interface Props {
 }
 
 export function DailySection({ onEdit }: Props) {
-  const { recurring, removeWithUndo } = useQuestStore();
+  const { recurring, removeWithUndo, bringBack } = useQuestStore();
   const complete = useCompleteQuest();
+  const pushToast = useToastStore((s) => s.push);
+  const [bringing, setBringing] = useState<string | null>(null);
 
   if (recurring.length === 0) return null;
 
-  // Today's routines: the ones due today, and any already ticked today.
+  // Today's routines: the ones due today, and any already ticked today; then the rest.
   const today = todayKey();
-  const due = recurring.filter((q) => q.doneToday || repeatsOn(q.repeat, today));
-  const later = recurring.filter((q) => !due.includes(q));
-  const undone = due.filter((q) => !q.doneToday);
-  const done = due.filter((q) => q.doneToday);
+  const day = routineDay(recurring, today);
+  const { undone, done, later, putOff } = day;
+
+  const handleBringBack = async (q: Quest) => {
+    setBringing(q.id);
+    try {
+      await bringBack(q.id);
+      pushToast({ icon: Undo2, title: 'Back for today', sub: `${q.title} is on today's list again`, variant: 'xp' });
+    } catch (err) {
+      pushToast({ icon: TriangleAlert, title: "Couldn't bring it back", sub: errorText(err), variant: 'error' });
+    } finally {
+      setBringing(null);
+    }
+  };
 
   const handleComplete = async (id: string) => {
     try {
@@ -49,9 +66,7 @@ export function DailySection({ onEdit }: Props) {
         <h2 className="section-label flex flex-1 items-center gap-1.5">
           <Repeat size={13} strokeWidth={2.25} aria-hidden /> {WORDS.routines}
         </h2>
-        <span className="tnum text-xs text-(--color-muted)">
-          {done.length} of {due.length} done
-        </span>
+        <span className="tnum text-xs text-(--color-muted)">{routineCountLabel(day)}</span>
       </div>
 
       <div className="panel rows overflow-hidden">
@@ -122,8 +137,6 @@ export function DailySection({ onEdit }: Props) {
           ))}
           {/* Not today's: when each is due next. */}
           {later.map((q) => {
-            const next = nextLabel(q.repeat, today) ?? '—';
-            const rule = describeRepeat(q.repeat);
             return (
             <motion.div
               key={q.id}
@@ -141,7 +154,7 @@ export function DailySection({ onEdit }: Props) {
                   {q.title}
                 </p>
                 <p className="tnum text-xs" style={{ color: 'var(--color-muted)' }}>
-                  {rule === next ? `Next: ${next}` : `Next: ${next} · ${rule}`}
+                  {routineNextText(q.repeat, today)}
                 </p>
               </div>
               <div className="flex items-center transition-opacity lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100">
@@ -155,6 +168,38 @@ export function DailySection({ onEdit }: Props) {
             </motion.div>
             );
           })}
+          {/* Put off today: back tomorrow, or now with Bring back. */}
+          {putOff.map((q) => (
+            <motion.div
+              key={q.id}
+              layout
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="group flex items-center gap-3 px-3.5 py-2.5"
+            >
+              <span className="grid h-[22px] w-[22px] shrink-0 place-items-center text-(--color-muted)" title="Put off">
+                <CalendarClock size={15} aria-hidden />
+              </span>
+              <div className="min-w-0 flex-1 opacity-60">
+                <p className="truncate text-sm font-semibold" style={{ color: 'var(--color-text)' }}>
+                  {q.title}
+                </p>
+                <p className="tnum text-xs" style={{ color: 'var(--color-muted)' }}>
+                  Put off · back tomorrow
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleBringBack(q)}
+                disabled={bringing === q.id}
+                aria-label={`Bring back ${q.title} for today`}
+                className="btn-quiet h-8 min-h-0 shrink-0 px-2.5 text-xs disabled:opacity-50"
+              >
+                <Undo2 size={13} aria-hidden /> Bring back
+              </button>
+            </motion.div>
+          ))}
         </AnimatePresence>
       </div>
     </section>

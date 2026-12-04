@@ -9,8 +9,10 @@
  *
  *   - today: a routine block already started or behind us stays as it is
  *     (it is the record of the day), and so does today's block of a routine
- *     that still comes round today, where it was. Today's block of a routine
- *     that was ticked, deleted or no longer comes round today goes. A new
+ *     that still comes round today, where it was, unless a busy time or
+ *     another fixed block now covers it: then it is fitted in again. Today's
+ *     block of a routine that was ticked, deleted or no longer comes round
+ *     today goes. A new
  *     routine is fitted into today around what today already holds.
  *   - every later day: the routine blocks are placed afresh, around fixed
  *     and pinned blocks only (unpinned work moves around routines, as in a
@@ -79,8 +81,13 @@ export function refreshRoutines(
     isWorkDay(today, cfg.workDays) ? enabled.filter((f) => !doneToday.has(f.id) && repeatsOn(f.repeat, today)).map(noteOf) : [],
   );
 
+  // Busy times, calendar events and other fixed blocks: a routine block of
+  // today that now sits on one has lost its place (S3.1: Gym stayed on top of
+  // a lecture added after it was planned) and is placed again around them.
+  const fixedOthers = schedule.filter((b) => b.type === 'fixed' && !isRoutineBlock(b) && b.end > now);
+  const onFixed = (b: Block) => fixedOthers.some((o) => o.start < b.end && b.start < o.end);
   const kept = schedule.filter(
-    (b) => !isRoutineBlock(b) || b.start <= now || (dayOf(b) === today && comesToday.has(b.note!)),
+    (b) => !isRoutineBlock(b) || b.start <= now || (dayOf(b) === today && comesToday.has(b.note!) && !onFixed(b)),
   );
   const have = new Set(kept.filter(isRoutineBlock).map((b) => `${b.note}|${dayOf(b)}`));
 

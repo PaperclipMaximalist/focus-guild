@@ -17,6 +17,14 @@
  *   - Today unless you say otherwise; yesterday is one tap, any earlier day
  *     is a date field.
  *   - An entry can be taken back, and that is all the editing there is.
+ *
+ * Nothing is called empty until a load has succeeded: a failed first load
+ * says so with Try again (and tries again when the app comes back), never the
+ * intro for a member with no logs. The same for a log's entries.
+ *
+ * A saved entry tells the rest of the app (`fg:focus-logged`, so Tock's ring
+ * moves), and carries one idempotency key, kept for a retry of the same entry,
+ * so a retry after a dropped answer never writes it twice.
  */
 
 import { useDialog } from '../lib/useDialog';
@@ -29,7 +37,31 @@ import { useArmed } from '../lib/useArmed';
 import { formatMinutes } from '../lib/formatters';
 import { dayLabel, localDayKey, parseDuration } from '../lib/hours';
 import { duckReact } from '../store/useMascotStore';
-import { NotebookPen, Pencil, Plus, Star, Trash2, TriangleAlert, X } from 'lucide-react';
+import { RESUME_EVENT } from '../native/resume';
+import { OPEN_HOUR_LOG_EVENT, takeHourLogRequest } from './hourLogOpen';
+import { NotebookPen, Pencil, Plus, RotateCcw, Star, Trash2, TriangleAlert, X } from 'lucide-react';
+
+/** One key per entry: the same entry tried again sends the same key (round3 contract 9). */
+function newEntryKey(): string {
+  try {
+    return crypto.randomUUID();
+  } catch {
+    return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  }
+}
+
+/** A load that failed, in one line, with Try again. */
+function LoadProblem({ text, onRetry, busy }: { text: string; onRetry: () => void; busy?: boolean }) {
+  return (
+    <div role="alert" className="flex items-center gap-3 px-3.5 py-3 text-[13px]">
+      <TriangleAlert size={16} className="shrink-0" style={{ color: 'var(--color-fire)' }} aria-hidden />
+      <span className="min-w-0 flex-1 font-semibold">{text}</span>
+      <button type="button" onClick={onRetry} disabled={busy} className="btn-quiet shrink-0 disabled:opacity-50">
+        <RotateCcw size={14} aria-hidden /> {busy ? 'Trying…' : 'Try again'}
+      </button>
+    </div>
+  );
+}
 
 /** A mouse or trackpad: safe to focus a field without summoning an on-screen keyboard. */
 const FINE_POINTER = typeof window !== 'undefined' && window.matchMedia('(pointer: fine)').matches;
@@ -40,25 +72,54 @@ const QUICK = [15, 30, 45, 60, 90, 120];
 export function HourLogs({ onEdit }: { onEdit: (quest: Quest) => void }) {
   const pushToast = useToastStore((s) => s.push);
   const [logs, setLogs] = useState<HourLog[] | null>(null);
+  /** The last load failed. With nothing loaded yet, that is all the section says. */
+  const [failed, setFailed] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
+  // The command palette can ask for a log's sheet (hourLogOpen.ts): take a request now and whenever one comes.
+  useEffect(() => {
+    const take = () => {
+      const id = takeHourLogRequest();
+      if (id) setOpenId(id);
+    };
+    take();
+    window.addEventListener(OPEN_HOUR_LOG_EVENT, take);
+    return () => window.removeEventListener(OPEN_HOUR_LOG_EVENT, take);
+  }, []);
   const [naming, setNaming] = useState(false);
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(
     () =>
-      api.quests.hourLogs().then(setLogs, () => {
-        // Leave what is showing; the next change or visit reads it again.
-        setLogs((prev) => prev ?? []);
-      }),
+      api.quests.hourLogs().then(
+        (l) => {
+          setLogs(l);
+          setFailed(false);
+        },
+        () => {
+          // Keep what is showing (if anything); never turn a failure into "no logs".
+          setFailed(true);
+        },
+      ),
     [],
   );
 
+  const retry = useCallback(() => {
+    setRetrying(true);
+    void load().finally(() => setRetrying(false));
+  }, [load]);
+
   useEffect(() => {
     void load();
-    // The quest editor can make or rename a log too.
+    // The quest editor can make or rename a log too; back in the app, a failed load gets another go.
+    const onResume = () => void load();
     window.addEventListener('fg:hour-logs-changed', load);
-    return () => window.removeEventListener('fg:hour-logs-changed', load);
+    window.addEventListener(RESUME_EVENT, onResume);
+    return () => {
+      window.removeEventListener('fg:hour-logs-changed', load);
+      window.removeEventListener(RESUME_EVENT, onResume);
+    };
   }, [load]);
 
   const create = async () => {
@@ -120,7 +181,11 @@ export function HourLogs({ onEdit }: { onEdit: (quest: Quest) => void }) {
           </form>
         )}
 
-        {!logs && <div className="skeleton m-3.5 h-10" aria-busy="true" />}
+        {!logs && failed && <LoadProblem text="Couldn’t load your hour logs" onRetry={retry} busy={retrying} />}
+        {!logs && !failed && <div className="skeleton m-3.5 h-10" aria-busy="true" />}
+        {logs && failed && (
+          <LoadProblem text="Couldn’t refresh your hour logs" onRetry={retry} busy={retrying} />
+        )}
 
         {logs?.map((log) => (
           <div key={log.id} className="flex items-center gap-3 px-3.5 py-3 transition-colors hover:bg-white/[0.025]">
@@ -192,6 +257,9 @@ function HourLogSheet({
   const [earlier, setEarlier] = useState('');
   const [saving, setSaving] = useState(false);
   const [entries, setEntries] = useState<TimeEntry[] | null>(null);
+  const [entriesFailed, setEntriesFailed] = useState(false);
+  /** The key for the entry being written: kept through a retry, new after a save. */
+  const [entryKey, setEntryKey] = useState(newEntryKey);
 
   const id = log?.id ?? null;
   const boxRef = useDialog(!!log, onClose);
@@ -207,16 +275,33 @@ function HourLogSheet({
       setWhen('today');
       setEarlier('');
       setEntries(null);
+      setEntriesFailed(false);
+      setEntryKey(newEntryKey());
     }
   }
 
-  useEffect(() => {
+  const loadEntries = useCallback(() => {
     if (!id) return;
     api.quests
       .hours(id)
-      .then((d) => setEntries(d.entries))
-      .catch(() => setEntries([]));
+      .then((d) => {
+        setEntries(d.entries);
+        setEntriesFailed(false);
+      })
+      // Not "the first entry will show here": that would say there are none.
+      .catch(() => setEntriesFailed(true));
   }, [id]);
+  const retryEntries = () => {
+    setEntriesFailed(false);
+    loadEntries();
+  };
+
+  useEffect(() => {
+    if (!id) return;
+    loadEntries();
+    window.addEventListener(RESUME_EVENT, loadEntries);
+    return () => window.removeEventListener(RESUME_EVENT, loadEntries);
+  }, [id, loadEntries]);
 
   const minutes = parseDuration(length);
   const today = localDayKey(new Date());
@@ -235,10 +320,20 @@ function HourLogSheet({
     if (!log || minutes === null || date === null || saving) return;
     setSaving(true);
     try {
-      const result = await api.quests.logHours(log.id, { minutes, note: note.trim() || undefined, date });
-      setEntries((prev) => [result.entry, ...(prev ?? [])].sort((a, b) => b.at.localeCompare(a.at)));
+      // One key per entry, the same on a retry (round3 contract 9).
+      const input: Parameters<typeof api.quests.logHours>[1] & { idempotencyKey?: string } = {
+        minutes,
+        note: note.trim() || undefined,
+        date,
+        idempotencyKey: entryKey,
+      };
+      const result = await api.quests.logHours(log.id, input);
+      setEntries((prev) => (prev ? [result.entry, ...prev.filter((e) => e.id !== result.entry.id)].sort((a, b) => b.at.localeCompare(a.at)) : prev));
       setLength('');
       setNote('');
+      setEntryKey(newEntryKey());
+      // Tock's focus ring counts it until the next plan read (round3 contract 6).
+      window.dispatchEvent(new CustomEvent('fg:focus-logged', { detail: { minutes } }));
       applyXPGain(result.totalXP, result.newStreak, result.newMultiplier);
       duckReact('questDone');
       pushToast({
@@ -441,7 +536,12 @@ function HourLogSheet({
 
             <div className="mt-6">
               <h3 className="section-label mb-2">Entries</h3>
-              {!entries && <div className="skeleton h-9" aria-busy="true" />}
+              {!entries && entriesFailed && (
+                <div className="-mx-3.5">
+                  <LoadProblem text="Couldn’t load the entries" onRetry={retryEntries} />
+                </div>
+              )}
+              {!entries && !entriesFailed && <div className="skeleton h-9" aria-busy="true" />}
               {entries && entries.length === 0 && (
                 <p className="text-[13px] text-(--color-muted)">The first entry will show here.</p>
               )}

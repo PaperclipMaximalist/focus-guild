@@ -5,6 +5,7 @@ import { useQuestStore } from '../store/useQuestStore';
 import { useUserStore } from '../store/useUserStore';
 import { useCheckInStore } from '../store/useCheckInStore';
 import { useScheduleStore } from '../store/useScheduleStore';
+import { useTimerStore } from '../store/useTimerStore';
 import { StatsRow } from '../components/StatsRow';
 import { QuestCard } from '../components/QuestCard';
 import { CompletedSection } from '../components/CompletedSection';
@@ -33,7 +34,8 @@ import { api, type Quest } from '../lib/api';
 import type { LucideIcon } from 'lucide-react';
 import { BatteryMedium, CalendarClock, ChevronDown, ChevronRight, Dices, LifeBuoy, Plus, RotateCcw, TriangleAlert } from 'lucide-react';
 import { QUEST_MODAL_OPEN, takePendingNewQuest } from '../lib/questEditor';
-import { missedStops, spellMinutes, todayLists } from './todayPlan';
+import { missedStops, spellMinutes, todayCountLine, todayLists } from './todayPlan';
+import { backDay } from '../components/questWords';
 
 /** How many quests Today lists before "show more": the Bible's hard rule is five. */
 const TOP_N = 5;
@@ -116,8 +118,11 @@ export default function Today() {
     useQuestStore();
   const schedule = useScheduleStore((s) => s.schedule);
   const blockQuests = useScheduleStore((s) => s.blockQuests);
-  const generatedAt = useScheduleStore((s) => s.generatedAt);
+  const activeBlockId = useScheduleStore((s) => s.activeBlockId);
   const replan = useScheduleStore((s) => s.replan);
+  const timingQuestId = useTimerStore((s) => s.active?.questId ?? null);
+  // The plan's days and which are off (round3 contract 2): "put off until Monday".
+  const planDays = useScheduleStore((s) => s.days);
   const complete = useCompleteQuest();
   const { user } = useUserStore();
   const { today: checkIn, load: loadCheckIn } = useCheckInStore();
@@ -212,11 +217,12 @@ export default function Today() {
     if (loaded) reportOverdue(late.length);
   }, [loaded, late.length]);
 
-  // Stops from earlier today that were neither done nor re-planned since.
+  // Blocks from earlier today that were missed and have no new time yet: the Plan page's rule (W3.7).
   const missed = useMemo(() => {
     const done = new Set([...completed.map((q) => q.id), ...recurring.filter((q) => q.doneToday).map((q) => q.id)]);
-    return missedStops(schedule, blockQuests, done, generatedAt, now);
-  }, [schedule, blockQuests, completed, recurring, generatedAt, now]);
+    const minute = Math.floor(now / 60_000) * 60_000;
+    return missedStops(schedule, blockQuests, done, minute, { startedBlockId: activeBlockId, timingQuestId, openQuests: quests });
+  }, [schedule, blockQuests, completed, recurring, quests, activeBlockId, timingQuestId, now]);
 
   const refit = async () => {
     setRefitting(true);
@@ -250,9 +256,9 @@ export default function Today() {
   const hasQuests = loaded && (quests.length > 0 || recurring.length > 0);
   // The guide is for a member with nothing yet: once there is a quest, the page itself is the guide.
   const showGuide = loaded && !hasQuests && fresh && !guideHidden;
-  // On a phone the big scene steps aside, below the day's quests, once there are quests: the first screen is for what to do.
+  // The scene stays in one place, at the top. On a phone it goes once there is work, rather than
+  // moving down the page between the lists: the first screen is for what to do (N3.11 / S3.14).
   const sceneOnTop = scene && (wide || (loaded && !hasQuests));
-  const sceneBelow = scene && !wide && hasQuests;
 
   // The first jot hides the guide and the box inside it; keep the member typing in the box that takes its place.
   const guideWasUp = useRef(showGuide);
@@ -275,12 +281,8 @@ export default function Today() {
           ? failedFirstLoad
             ? 'Couldn’t load your quests'
             : 'Loading your quests…'
-          : current === 0
-            ? putOff.length > 0
-              ? 'Nothing left for today'
-              : 'Nothing on the list yet'
-            : `${current} active ${current === 1 ? 'quest' : 'quests'}${late.length > 0 ? ` · ${late.length} late` : ''}`}
-        {completionsToday > 0 && ` · ${completionsToday} done today`}
+          : todayCountLine({ today: today.length, late: late.length, putOff: putOff.length, doneToday: completionsToday })}
+        {!loaded && completionsToday > 0 && ` · ${completionsToday} done today`}
       </p>
     </>
   );
@@ -298,12 +300,18 @@ export default function Today() {
 
   return (
     <>
-      <div className="page page-wide">
+      {/* max-lg:pb-[9.5rem]: the last row clears the floating + on a phone. */}
+      <div className="page page-wide max-lg:pb-[9.5rem]">
         {sceneOnTop ? (
           <SceneWindow>{masthead}</SceneWindow>
         ) : (
           <header>{masthead}</header>
         )}
+
+        {/* Tock where a phone looks: a compact row right after the heading, so the seal is seen (R3.1). */}
+        <div className="mt-4 lg:hidden">
+          <TockPanel variant="compact" />
+        </div>
 
         <div className="mt-5 grid gap-8 lg:grid-cols-[minmax(0,1fr)_288px]">
           <div className="min-w-0">
@@ -402,7 +410,7 @@ export default function Today() {
                 <h2 className="section-label flex-1">Top quests</h2>
                 {current > 1 && (
                   <button type="button" onClick={() => setSpinOpen(true)} className="btn-quiet h-8 min-h-0 px-2.5 text-xs">
-                    <Dices size={14} aria-hidden /> Dealer’s choice
+                    <Dices size={14} aria-hidden /> {WORDS.pickOne}
                   </button>
                 )}
                 <Link to={PAGES.quests.path} className="btn-quiet h-8 min-h-0 px-2.5 text-xs">
@@ -469,18 +477,12 @@ export default function Today() {
                   )}
                   {putOff.length > 0 && (
                     <Link to={PAGES.quests.path} className="btn-quiet mt-2 h-9 min-h-0 px-3 text-xs">
-                      {putOff.length} put off until tomorrow <ChevronRight size={14} aria-hidden />
+                      {putOff.length} put off until {backDay(planDays)} <ChevronRight size={14} aria-hidden />
                     </Link>
                   )}
                 </>
               )}
             </section>
-
-            {sceneBelow && (
-              <div className="mt-7">
-                <SceneWindow />
-              </div>
-            )}
 
             <DailySection onEdit={openEdit} />
 
@@ -488,8 +490,10 @@ export default function Today() {
           </div>
 
           <aside aria-label={PAGES.progress.label} className="flex min-w-0 flex-col gap-4">
-            {/* Tock, the guild's courier, with the day's three rings (round2-plan.md). */}
-            <TockPanel />
+            {/* Tock, the guild's courier, with the day's three rings; on a phone the compact row near the top stands in. */}
+            <div className="hidden lg:block">
+              <TockPanel />
+            </div>
             {!fresh && <StatsRow />}
             {!fresh && <WeekChart />}
             <BadgesPanel />

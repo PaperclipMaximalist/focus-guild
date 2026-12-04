@@ -22,7 +22,7 @@ vi.mock('../native/notify', () => ({
 
 vi.mock('../lib/planEvents', () => ({ planInputsChanged: vi.fn() }));
 
-import { focusedMs, unloggedMinutes, useTimerStore, type ActiveSession } from './useTimerStore';
+import { FOCUS_LOGGED_EVENT, focusedMs, sessionSendKey, unloggedMinutes, useTimerStore, type ActiveSession } from './useTimerStore';
 import { cancelTimerEnd, scheduleTimerEnd } from '../native/notify';
 import { planInputsChanged } from '../lib/planEvents';
 
@@ -199,7 +199,7 @@ describe('logFocus: a session’s minutes are logged exactly once', () => {
     vi.advanceTimersByTime(5_000);
     expect(await s().logFocus(send)).toBe(0);
     expect(send).toHaveBeenCalledTimes(1);
-    expect(send).toHaveBeenCalledWith('q', 31);
+    expect(send).toHaveBeenCalledWith('q', 31, expect.any(String));
     expect(s().active?.loggedMinutes).toBe(31);
     expect(JSON.parse(localStorage.getItem('focusGuild.activeSession')!).loggedMinutes).toBe(31);
   });
@@ -226,7 +226,7 @@ describe('logFocus: a session’s minutes are logged exactly once', () => {
     expect(s().active?.loggedMinutes).toBe(0);
     expect(planInputsChanged).not.toHaveBeenCalled();
     expect(await s().logFocus(send)).toBe(20);
-    expect(send).toHaveBeenLastCalledWith('q', 20);
+    expect(send).toHaveBeenLastCalledWith('q', 20, expect.any(String));
   });
 
   it('tells the plan that time was logged, only when something was', async () => {
@@ -239,6 +239,79 @@ describe('logFocus: a session’s minutes are logged exactly once', () => {
     vi.advanceTimersByTime(10 * MIN);
     await s().logFocus(send);
     expect(planInputsChanged).toHaveBeenCalledWith('time-logged');
+  });
+});
+
+describe('logFocus: idempotency keys (contract 9)', () => {
+  it('one random key per session, the same on every retry of a send', async () => {
+    const send = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({});
+    s().start({ questId: 'q', questTitle: 'Groceries', durationMin: 30 });
+    const base = s().active!.sendKey!;
+    expect(base).toMatch(/[0-9a-f-]{36}/);
+    vi.advanceTimersByTime(20 * MIN);
+    await expect(s().logFocus(send)).rejects.toThrow('offline');
+    await s().logFocus(send);
+    const keys = send.mock.calls.map((c) => c[2]);
+    expect(keys[0]).toBe(keys[1]);
+    expect(keys[0]).toBe(`${base}:0`);
+  });
+
+  it('a later, separate log of the same session gets its own key, so it is not dropped as a repeat', async () => {
+    const send = vi.fn(() => Promise.resolve({}));
+    s().start({ questId: 'q', questTitle: 'Groceries', durationMin: 30 });
+    vi.advanceTimersByTime(10 * MIN);
+    await s().logFocus(send);
+    vi.advanceTimersByTime(5 * MIN);
+    await s().logFocus(send);
+    const [first, second] = send.mock.calls.map((c) => (c as unknown[])[2]);
+    expect(first).not.toBe(second);
+    expect(second).toBe(`${s().active!.sendKey}:10`);
+  });
+
+  it('a new session has a new key', () => {
+    s().start({ questId: 'q', questTitle: 'A', durationMin: 30 });
+    const a = s().active!.sendKey;
+    s().stop();
+    s().start({ questId: 'q', questTitle: 'A', durationMin: 30 });
+    expect(s().active!.sendKey).not.toBe(a);
+  });
+
+  it('a session saved before keys existed gets one on its first log, and keeps it', async () => {
+    const send = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({});
+    s().start({ questId: 'q', questTitle: 'Old', durationMin: 30 });
+    const old = { ...s().active! };
+    delete old.sendKey;
+    s().stop();
+    s().restore(old);
+    vi.advanceTimersByTime(8 * MIN);
+    await expect(s().logFocus(send)).rejects.toThrow('offline');
+    await s().logFocus(send);
+    expect(send.mock.calls[0]![2]).toBe(send.mock.calls[1]![2]);
+    expect(sessionSendKey(s().active!)).toBe(`${s().active!.sendKey}:8`);
+  });
+});
+
+describe('logFocus: tells the page minutes were saved (contract 6)', () => {
+  it('dispatches fg:focus-logged with the minutes, only after a save', async () => {
+    const target = new EventTarget();
+    const g = globalThis as { window?: unknown };
+    const had = 'window' in g;
+    const before = g.window;
+    g.window = target;
+    const heard: number[] = [];
+    target.addEventListener(FOCUS_LOGGED_EVENT, (e) => heard.push((e as CustomEvent<{ minutes: number }>).detail.minutes));
+    try {
+      const send = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({});
+      s().start({ questId: 'q', questTitle: 'Groceries', durationMin: 30 });
+      vi.advanceTimersByTime(14 * MIN);
+      await expect(s().logFocus(send)).rejects.toThrow('offline');
+      expect(heard).toEqual([]);
+      await s().logFocus(send);
+      expect(heard).toEqual([14]);
+    } finally {
+      if (had) g.window = before;
+      else delete g.window;
+    }
   });
 });
 

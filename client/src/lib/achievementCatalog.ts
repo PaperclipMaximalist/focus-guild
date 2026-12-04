@@ -1,6 +1,6 @@
 /**
  * Client-side catalog of all achievements — mirrors server/src/lib/achievements.ts.
- * Used by the Trophy Room + Badges panel to render locked/unlocked state for
+ * Used by the Trophies page and Today's trophies panel to render locked/unlocked state for
  * every achievement, whether or not the user has it yet.
  *
  * `hint` is shown for still-locked trophies so the user knows how to earn them.
@@ -15,7 +15,7 @@ export interface AchievementMeta {
   name: string;
   desc: string;
   xp: number;
-  /** Loose grouping for the Trophy Room layout. */
+  /** Loose grouping for the Trophies page layout. */
   group: 'Milestones' | 'Streaks' | 'Mastery' | 'Wildcards';
 }
 
@@ -29,7 +29,7 @@ export const ACHIEVEMENT_CATALOG: AchievementMeta[] = [
   // ── Streaks ──
   { slug: 'week-warrior', icon: CalendarCheck, name: 'Week Warrior', desc: 'Hold a 7-day streak.', xp: 175, group: 'Streaks' },
   { slug: 'unbreakable', icon: Dumbbell, name: 'Unbreakable', desc: 'Hold a 30-day streak.', xp: 750, group: 'Streaks' },
-  { slug: 'zero-overdue-week', icon: Sparkles, name: 'Zero Overdue', desc: 'End a full week with no overdue quests.', xp: 200, group: 'Streaks' },
+  { slug: 'zero-overdue-week', icon: Sparkles, name: 'Zero Overdue', desc: 'End a full week with no late quests.', xp: 200, group: 'Streaks' },
 
   // ── Mastery ──
   { slug: 'early-bird', icon: Sunrise, name: 'Early Bird', desc: 'Finish your top quest before 10am, 3 days running.', xp: 100, group: 'Mastery' },
@@ -38,8 +38,8 @@ export const ACHIEVEMENT_CATALOG: AchievementMeta[] = [
   { slug: 'marathon', icon: Footprints, name: 'Marathon', desc: 'Complete a single quest estimated at 2+ hours.', xp: 120, group: 'Mastery' },
 
   // ── Wildcards ──
-  { slug: 'rescue-ranger', icon: LifeBuoy, name: 'Rescue Ranger', desc: 'Round up every straggler in one session.', xp: 125, group: 'Wildcards' },
-  { slug: 'chaos-agent', icon: Dices, name: 'Chaos Agent', desc: 'Take dealer’s choice 10 times.', xp: 50, group: 'Wildcards' },
+  { slug: 'rescue-ranger', icon: LifeBuoy, name: 'Rescue Ranger', desc: 'Clear every late quest in one session.', xp: 125, group: 'Wildcards' },
+  { slug: 'chaos-agent', icon: Dices, name: 'Chaos Agent', desc: 'Use Pick one for me 10 times.', xp: 50, group: 'Wildcards' },
   { slug: 'night-owl', icon: Moon, name: 'Night Owl', desc: 'Finish a quest late at night.', xp: 60, group: 'Wildcards' },
 ];
 

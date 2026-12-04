@@ -36,6 +36,11 @@ type Tab = 'items' | 'lot' | 'log' | 'coverage' | 'balance' | 'interviews';
 
 const COLLAPSED_KEY = 'fg.tracker.collapsed';
 
+
+/** What the CAS switch is, for members who do not know the IB's word for it (N3.9). */
+const CAS_HINT =
+  'CAS is the IB diploma’s Creativity, Activity, Service. Switch it on to see the items you tagged with a strand, grouped by strand.';
+
 export default function Tracker() {
   const {
     config,
@@ -76,7 +81,7 @@ export default function Tracker() {
   }, [casMode, loadCas]);
 
   // Tabs differ per lens; snap back to items when the current one disappears.
-  const tabs: Array<{ id: Tab; label: string }> = casMode
+  const tabs: Array<{ id: Tab; label: string; hint?: string }> = casMode
     ? [
         { id: 'items', label: 'Items' },
         { id: 'coverage', label: 'Coverage' },
@@ -84,9 +89,9 @@ export default function Tracker() {
         { id: 'interviews', label: 'Interviews' },
       ]
     : [
-        { id: 'items', label: 'Items' },
-        { id: 'lot', label: 'Stash' },
-        { id: 'log', label: 'Decisions' },
+        { id: 'items', label: 'Items', hint: 'Your long projects' },
+        { id: 'lot', label: 'Stash', hint: 'Ideas you are not ready to start' },
+        { id: 'log', label: 'Decisions', hint: 'What you decided about each project, and when' },
       ];
 
   const [prevCasMode, setPrevCasMode] = useState(casMode);
@@ -242,7 +247,7 @@ export default function Tracker() {
             {/* One name whatever the lens: the CAS switch beside it says which lens is on. */}
             <h1 className="text-2xl font-extrabold leading-tight">{PAGES.expeditions.label}</h1>
             <p className="mt-0.5 text-xs" style={{ color: 'var(--color-muted)' }}>
-              {casMode ? 'CAS: grouped by strand' : PAGES.expeditions.sub}
+              {casMode ? 'CAS (Creativity, Activity, Service): grouped by strand' : PAGES.expeditions.sub}
             </p>
             {!casMode && (
               // Cap usage — hidden under the CAS lens, which is cap-exempt anyway.
@@ -251,7 +256,7 @@ export default function Tracker() {
                 style={{ color: used >= config.activeCap ? 'var(--color-fire)' : 'var(--color-muted)' }}
               >
                 {used >= config.activeCap ? 'Cap reached · ' : ''}
-                {used} of {config.activeCap} active
+                {used} of {config.activeCap} slots in use
               </p>
             )}
           </div>
@@ -261,7 +266,8 @@ export default function Tracker() {
             type="button"
             role="switch"
             aria-checked={casMode}
-            aria-label="CAS mode"
+            aria-label="CAS view: Creativity, Activity, Service"
+            title={CAS_HINT}
             onClick={() => setCasMode(!casMode)}
             className="flex h-10 shrink-0 items-center gap-2 rounded-md border pl-3 pr-1.5 text-xs font-bold"
             style={{
@@ -356,6 +362,7 @@ export default function Tracker() {
             type="button"
             onClick={() => setTab(t.id)}
             aria-pressed={tab === t.id}
+            title={t.hint}
             className="min-w-0 flex-1 truncate rounded-md px-2 py-2 text-[13px] font-semibold transition-colors"
             style={{
               background: tab === t.id ? 'var(--color-surface2)' : 'transparent',
@@ -382,7 +389,7 @@ export default function Tracker() {
                 <p className="mt-1 text-sm leading-snug" style={{ color: 'var(--color-muted)' }}>
                   {casMode
                     ? 'Tag any item with a strand and it appears here, grouped by strand.'
-                    : 'Projects and commitments that outlive a single day. Each one gets a code and a physical next step.'}
+                    : 'Add a project that takes weeks, and give it a next step.'}
                 </p>
               </div>
               <button
@@ -391,7 +398,7 @@ export default function Tracker() {
                 className="mt-1 rounded-md px-5 py-2.5 text-sm font-bold"
                 style={{ background: 'var(--color-primary)', color: 'var(--color-on-primary)' }}
               >
-                + {casMode ? 'Add a CAS item' : 'Add your first item'}
+                + {casMode ? 'Add a CAS item' : 'Add a project'}
               </button>
               {!casMode && (
                 <button
@@ -400,7 +407,7 @@ export default function Tracker() {
                   className="text-xs underline"
                   style={{ color: 'var(--color-muted)' }}
                 >
-                  Not sure yet? Park a thought instead
+                  Not sure yet? Write the idea in the Stash
                 </button>
               )}
             </div>

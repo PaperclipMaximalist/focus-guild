@@ -83,9 +83,26 @@ describe('computeInsights', () => {
       quests: [{ id: 'a', title: 'Lab report', deadline: new Date(now - 2 * DAY) }],
     });
     expect(r.overdue).toEqual([{ id: 'a', title: 'Lab report', daysOverdue: 2 }]);
-    // In the app's own words: the page is Stragglers, and nothing on screen says "overdue".
-    expect(r.notes[0]).toMatch(/Lab report.*past its deadline.*Stragglers/);
-    expect(r.notes[0]).not.toMatch(/overdue|Rescue/i);
+    // In the app's own words: the page is Late quests, and nothing on screen says "overdue".
+    expect(r.notes[0]).toBe('"Lab report" is past its deadline and has no time in the plan. Give it a new date in Late quests.');
+    expect(r.notes[0]).not.toMatch(/overdue|Rescue|Stragglers/i);
+  });
+
+  it('says nothing of a late quest that has time in the plan, its own or a step’s (N3.3)', () => {
+    const late = new Date(now - DAY);
+    const r = computeInsights({
+      schedule: [block(now + HOUR, 60, 'work', 'a'), block(now + 2 * HOUR, 30, 'work', 's1')],
+      tasks: [task('a', 60), { ...task('s1', 30), parentId: 'b' }],
+      routineBlocks: [], calendarBlocks: [], config: cfg, now, calibration: null,
+      quests: [
+        { id: 'a', title: 'Hand in lab report', deadline: late },
+        { id: 'b', title: 'Essay', deadline: late },
+        { id: 'c', title: 'Form', deadline: late },
+        { id: 'd', title: 'Poster', deadline: late },
+      ],
+    });
+    expect(r.overdue.map((q) => q.id).sort()).toEqual(['c', 'd']);
+    expect(r.notes[0]).toBe('2 quests are past their deadlines and have no time in the plan. Give them new dates in Late quests.');
   });
 
   it('says when routines crowd out quest time', () => {
@@ -135,7 +152,7 @@ describe('suggestWorkingHours', () => {
 });
 
 describe('insights carry a kind (NV8)', () => {
-  it('the "past their deadline" note comes with kind overdue and the count, so the client can link Stragglers', () => {
+  it('the "past their deadline" note comes with kind overdue and the count, so the client can link Late quests', () => {
     const quests = [
       { id: 'a', title: 'Essay', deadline: new Date(now - 2 * DAY) },
       { id: 'b', title: 'Lab', deadline: new Date(now - DAY) },

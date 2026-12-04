@@ -16,7 +16,7 @@ const line: Line = {
   id: 'night',
   name: 'Night Line',
   journey: 'A waiting room on a maglev platform in the rain, at the blue hour, somewhere that isn\'t here.',
-  windowHint: 'A train waits while a block is boarding and leaves when you finish a quest.',
+  windowHint: 'A train waits while a block is on and leaves when you finish a quest.',
   swatch: ['#06081A', '#131A3D', '#FFD23A'],
   order: 0,
   scene,

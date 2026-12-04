@@ -19,7 +19,7 @@
  * priorityScore.
  */
 
-import { idealSessionRange, priorityScore } from './planner.js';
+import { idealSessionRange, priorityScore, tierRank } from './planner.js';
 import { crossesMidnight, dayKey, isWorkDay, userHourUtc, userMidnightUtc, workDayMidnightUtc, workWindowUtc } from './tz.js';
 import type { Block, Task, UserConfig } from './types.js';
 
@@ -501,6 +501,9 @@ export function allocateBudgets(
     // Only small tasks used to wait, so every day carried a slice of every
     // big quest.
     const canWait = (task: Task): boolean => {
+      // High priority never waits for a lighter day (W3.2): "fix the invoice
+      // asap" went to Saturday while a report due in a week took today.
+      if (tierRank(task) === 2) return false;
       const left = remaining.get(task.id) ?? 0;
       const daysAvailable = daysFor(task);
       const dose = dayDose(task, left);

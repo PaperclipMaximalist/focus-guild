@@ -3,7 +3,6 @@ import { useDialog } from '../lib/useDialog';
 import { AnimatePresence, motion } from 'framer-motion';
 import type { LucideIcon } from 'lucide-react';
 import { useQuestStore } from '../store/useQuestStore';
-import { useScheduleStore } from '../store/useScheduleStore';
 import { useToastStore } from './toastStore';
 import { api, isHourLog, type ParentChoice, type Quest, type PriorityTier } from '../lib/api';
 import { MiniCalendar } from './MiniCalendar';
@@ -11,17 +10,23 @@ import { formatHour } from '../lib/formatters';
 import { rangeFill } from '../lib/rangeFill';
 import { InfoTip } from './InfoTip';
 import { WEEK } from '../lib/repeat';
+import { WORDS } from '../lib/names';
+import { isLate } from '../lib/questState';
+import { placedNotice, whereItLanded } from '../lib/addedWhere';
 import {
+  DRAFT_KEY,
   FIELD_ORDER,
   addedNotice,
   blankForm,
   changedFields,
   checkForm,
   createFields,
+  draftText,
   formFromQuest,
+  isBlankForm,
   kindOf,
-  plannedStart,
   questBody,
+  readDraft,
   saveProblem,
   savedNotice,
   timeOfDeadline,
@@ -180,6 +185,29 @@ const TEMPLATES: Template[] = [
   },
 ];
 
+/** The stored new-quest draft (N3.13); storage that is full or blocked is no draft, never an error. */
+function loadDraft(): QuestForm | null {
+  try {
+    return readDraft(window.sessionStorage.getItem(DRAFT_KEY));
+  } catch {
+    return null;
+  }
+}
+function saveDraft(text: string) {
+  try {
+    window.sessionStorage.setItem(DRAFT_KEY, text);
+  } catch {
+    /* no room: the form still works */
+  }
+}
+function clearDraft() {
+  try {
+    window.sessionStorage.removeItem(DRAFT_KEY);
+  } catch {
+    /* nothing to clear */
+  }
+}
+
 export function QuestModal({ open, onClose, editing }: Props) {
   const add = useQuestStore((s) => s.add);
   const update = useQuestStore((s) => s.update);
@@ -225,8 +253,16 @@ export function QuestModal({ open, onClose, editing }: Props) {
   const [tried, setTried] = useState(false);
   /** Why the last save failed, in plain words. The form keeps what was typed. */
   const [saveError, setSaveError] = useState<string | null>(null);
+  /** A draft left from before (a reload, a tap outside), offered until the member chooses or starts typing. */
+  const [offer, setOffer] = useState<QuestForm | null>(null);
   const titleRef = useRef<HTMLInputElement>(null);
-  const boxRef = useDialog(open, onClose);
+  /** Cancel, the close button and Esc: a new quest's draft goes with it. A tap outside keeps it for next time. */
+  const cancel = () => {
+    if (!editing) clearDraft();
+    setOffer(null);
+    onClose();
+  };
+  const boxRef = useDialog(open, cancel);
   const repeatWeeksId = useId();
   const repeatEveryId = useId();
   const hoursId = useId();
@@ -336,12 +372,21 @@ export function QuestModal({ open, onClose, editing }: Props) {
       setShowAdvanced(false);
       setShowMore(false);
     }
+    setOffer(editing ? null : loadDraft());
   };
   const [formFor, setFormFor] = useState<{ open: boolean; editing: typeof editing }>({ open: false, editing: null });
   if (formFor.open !== open || formFor.editing !== editing) {
     setFormFor({ open, editing });
     resetForm();
   }
+
+  // Keep a new quest's form as it is typed, so a reload does not lose it (N3.13).
+  const draft = !editing && !isBlankForm(form) ? draftText(form) : null;
+  useEffect(() => {
+    if (open && draft) saveDraft(draft);
+  }, [open, draft]);
+  /** Offered only while the form is still untouched: typing is starting fresh. */
+  const showOffer = !editing && offer !== null && draft === null;
 
   // What the "Part of" menu offers. For a quest being edited, the server
   // leaves out the quest itself and anywhere its own steps would not fit.
@@ -401,13 +446,21 @@ export function QuestModal({ open, onClose, editing }: Props) {
         }
       } else {
         const created = await add({ ...createFields(f), parentQuestId: under || undefined });
-        const planned = f.kind === 'todo' && !under ? plannedStart(useScheduleStore.getState().schedule, created.id) : null;
-        pushToast({
-          icon: Swords,
-          title: addedNotice({ kind: f.kind, parentTitle: under ? parents.find((p) => p.id === under)?.title : null, planned }),
-          sub: f.title.trim(),
-          variant: 'xp',
-        });
+        clearDraft();
+        const name = f.title.trim();
+        if (f.kind === 'todo' && !under && !isLate(created)) {
+          // Where it went, once the plan has it (W3.3); the sheet closes now.
+          void whereItLanded(created.id).then((planned) => {
+            pushToast({ icon: Swords, ...placedNotice({ planned, title: name, priorityTier: f.priorityTier }), variant: 'xp' });
+          });
+        } else {
+          pushToast({
+            icon: Swords,
+            title: f.kind === 'todo' && !under ? `Already past its deadline: it is under ${WORDS.late}` : addedNotice({ kind: f.kind, parentTitle: under ? parents.find((p) => p.id === under)?.title : null }),
+            sub: name,
+            variant: 'xp',
+          });
+        }
       }
       // The hour-log list is not part of the quest store; tell it to read again.
       if (f.kind === 'log' || (editing && isHourLog(editing))) window.dispatchEvent(new CustomEvent('fg:hour-logs-changed'));
@@ -453,10 +506,46 @@ export function QuestModal({ open, onClose, editing }: Props) {
           >
             <div className="mb-4 flex items-center gap-2">
               <h2 className="flex-1 text-lg font-bold">{editing ? 'Edit quest' : 'New quest'}</h2>
-              <button type="button" onClick={onClose} className="icon-btn -mr-2" aria-label="Close">
+              <button type="button" onClick={cancel} className="icon-btn -mr-2" aria-label="Close">
                 <X size={18} aria-hidden />
               </button>
             </div>
+
+            {showOffer && offer && (
+              <div
+                role="group"
+                aria-label="Unsaved draft"
+                className="mb-4 rounded-lg border border-(--color-border-strong) bg-(--color-surface2) px-3 py-2.5"
+              >
+                <p className="text-sm font-semibold">Continue your draft?</p>
+                <p className="mt-0.5 truncate text-xs" style={{ color: 'var(--color-muted)' }}>
+                  {offer.title.trim() || 'Untitled quest'}
+                </p>
+                <div className="mt-2 flex gap-2">
+                  <button
+                    type="button"
+                    className="btn-primary min-h-11 px-3 text-sm"
+                    onClick={() => {
+                      applyForm(offer);
+                      setOffer(null);
+                      titleRef.current?.focus();
+                    }}
+                  >
+                    Continue
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-quiet min-h-11 px-3 text-sm"
+                    onClick={() => {
+                      clearDraft();
+                      setOffer(null);
+                    }}
+                  >
+                    Start fresh
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* What kind of quest: first, so the fields below are only the ones that apply. */}
             <div className="mb-4">
@@ -630,7 +719,7 @@ export function QuestModal({ open, onClose, editing }: Props) {
                       </option>
                     ))}
                   </select>
-                  <span>It shows under Rounds on Today.</span>
+                  <span>It shows under {WORDS.routines} on Today.</span>
                 </div>
               </div>
             )}
@@ -1231,7 +1320,7 @@ export function QuestModal({ open, onClose, editing }: Props) {
                 </p>
               )}
               <div className="flex justify-end gap-2">
-                <button type="button" onClick={onClose} className="btn-quiet min-h-10">
+                <button type="button" onClick={cancel} className="btn-quiet min-h-10">
                   Cancel
                 </button>
                 <button type="button" onClick={save} disabled={saving} className="btn-primary">

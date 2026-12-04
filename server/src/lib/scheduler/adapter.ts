@@ -49,6 +49,8 @@ export interface QuestLike {
   priorityTier?: PriorityTier | null;
   /** Done in one sitting, never split (Task.oneGo). */
   oneSitting?: boolean | null;
+  /** A step's quest (Task.parentId). */
+  parentQuestId?: string | null;
 }
 
 /** Per-quest scheduler overrides — stored alongside the Quest (future column or sidecar). */
@@ -144,6 +146,7 @@ export function questToTask(
     ...(q.status === 'NOT_TODAY' ? { notBefore: workDayEndUtc(now, tzOffsetMin, workingHours) } : {}),
     ...(q.deadline ? {} : { undated: true }),
     ...(q.oneSitting ? { oneGo: true } : {}),
+    ...(q.parentQuestId ? { parentId: q.parentQuestId } : {}),
     remainingMin: remaining,
     totalMin: total,
     deadline,

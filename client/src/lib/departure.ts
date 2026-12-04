@@ -1,12 +1,15 @@
 /**
  * The status column of the board.
  *
- * A station board says one thing about each train: on time, boarding, late.
- * These turn a quest or a planned block into that one word. Rules:
+ * One word about each quest or planned block: Done, Now, On time, late.
+ * The block words are the plain ones in lib/names.ts (WORDS), never the old
+ * journey words (Departed, Boarding, Round). Rules:
  *   - the word is always true of the data it was given (no "on time" for
  *     something already overdue);
  *   - the tone only repeats the word, so nothing depends on colour alone.
  */
+
+import { WORDS } from './names';
 
 export type Tone = 'ok' | 'now' | 'warn' | 'late' | 'dim';
 
@@ -57,9 +60,9 @@ export function blockStatus(
 ): Status {
   const start = new Date(block.start).getTime();
   const end = new Date(block.end).getTime();
-  if (end <= now) return { label: 'Departed', tone: 'dim' };
-  if (start <= now) return { label: 'Boarding', tone: 'now' };
-  if (block.type === 'fixed') return { label: 'Round', tone: 'dim' };
+  if (end <= now) return { label: block.type === 'fixed' ? WORDS.routine : WORDS.done, tone: 'dim' };
+  if (start <= now) return { label: WORDS.now, tone: 'now' };
+  if (block.type === 'fixed') return { label: WORDS.routine, tone: 'dim' };
   // The quest is already past its deadline, or this block finishes after it.
   if (questDeadline) {
     const due = new Date(questDeadline).getTime();

@@ -43,6 +43,8 @@ const QuestImport = lazy(() => import('./pages/QuestImport'));
 const Advanced = lazy(() => import('./pages/Advanced'));
 const Quickstart = lazy(() => import('./pages/Quickstart'));
 const AiConnections = lazy(() => import('./pages/AiConnections'));
+// Any address the app does not know (R3.15).
+const NotFound = lazy(() => import('./pages/NotFound'));
 import { ToastContainer } from './components/Toasts';
 import { AiConsentHost } from './components/AiConsentHost';
 import { BottomNav } from './components/BottomNav';
@@ -329,6 +331,7 @@ function AuthenticatedApp() {
           <Route path="/advanced" element={<TrackerRoute><Advanced /></TrackerRoute>} />
           <Route path="/advanced/quickstart" element={<TrackerRoute><Quickstart /></TrackerRoute>} />
           <Route path="/advanced/ai" element={<TrackerRoute><AiConnections /></TrackerRoute>} />
+          <Route path="*" element={<TrackerRoute><NotFound /></TrackerRoute>} />
         </Routes>
         </RouteBoundary>
         </main>

@@ -15,6 +15,7 @@ import { quests } from './routes/quests.js';
 import { checkin } from './routes/checkin.js';
 import { schedule } from './routes/schedule.js';
 import { settings } from './routes/settings.js';
+import { busy } from './routes/busy.js';
 import { tracker } from './routes/tracker.js';
 import { chronicle } from './routes/chronicle.js';
 import { integrations } from './routes/integrations.js';
@@ -89,6 +90,8 @@ app.route('/quests', quests);
 app.route('/checkin', checkin);
 app.route('/schedule', schedule);
 app.route('/settings', settings);
+// Busy times (round 2): meetings, classes, shifts, in the planner settings.
+app.route('/busy', busy);
 app.route('/tracker', tracker);
 app.route('/chronicle', chronicle);
 app.route('/integrations', integrations);

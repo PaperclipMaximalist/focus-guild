@@ -29,6 +29,7 @@ import {
   placementScore,
   resolveScoreWeights,
   taskMode,
+  tierRank,
   totalFromBreakdown,
   type PlacedRef,
 } from './planner.js';
@@ -93,6 +94,43 @@ const COVERAGE_MAX = 2;
 const STARTER_SHARE_MIN = 60;
 /** Score pull, on the weights' scale, for a quest that is due today. */
 const DUE_TODAY_PULL = 1;
+/**
+ * Score cost, on the weights' scale, of placing other work while a High
+ * quest still has time owed today (W3.2). Like DUE_TODAY_PULL it is a cost
+ * on the work that jumps the queue, not a bonus on the High quest: a bonus
+ * is the same wherever the block lands, so the beam never saw the order.
+ * The urgency term could not do this: it multiplies the tier into the
+ * deadline pressure, which is about zero for a quest with no deadline.
+ * Larger than the energy weight, so "urgent" beats "this hour suits it".
+ * Work due today never pays it (a nearer deadline goes first), and the
+ * deadline checks still run after it.
+ */
+const HIGH_PULL = 2;
+/** The same, smaller, for a Low quest placed while normal work is still owed today. */
+const LOW_PULL = 0.5;
+
+/**
+ * What placing `task` now costs for jumping ahead of higher-priority work
+ * still owed today. Exported for the tests.
+ */
+export function tierCost(task: Task, at: number, budget: DayBudget, remaining: ReadonlyMap<string, number>): number {
+  const dueToday = (t: Task) => t.deadline <= budget.day.midnightUtc + 24 * 60 * MS_PER_MIN;
+  if (dueToday(task)) return 0;
+  const rank = tierRank(task);
+  if (rank === 2) return 0;
+  let above = -1;
+  for (const o of budget.quotas) {
+    if (o.task.id === task.id) continue;
+    if ((remaining.get(o.task.id) ?? 0) <= EPSILON_MIN) continue;
+    // Only work that could go here instead.
+    if (o.task.deadline <= at || (o.task.notBefore ?? 0) > at) continue;
+    above = Math.max(above, tierRank(o.task));
+  }
+  if (above === 2) return HIGH_PULL;
+  if (rank === 0 && above === 1) return LOW_PULL;
+  return 0;
+}
+
 /** Free time to keep before a deadline inside the working day, beyond the work itself. */
 const DEADLINE_MARGIN_MIN = 30;
 
@@ -301,6 +339,7 @@ function enumerateCandidates(
       placementScore(q.task, chunkMin, iv.start, refs, weights, config) +
       peakGuard(q.task, iv.start, state, budget, config) -
       (jumpsQueue ? DUE_TODAY_PULL : 0) -
+      tierCost(q.task, iv.start, budget, state.remaining) -
       (config.rotate ? Math.min(COVERAGE_MAX, (minutesToday(q.task.id, refs, iv.start) / 60) * COVERAGE_PER_HOUR) : 0);
     out.push({ task: q.task, chunkMin, start: iv.start, score });
   }
@@ -330,7 +369,11 @@ function enumerateCandidates(
   // candidate: every score term judged one slot at a time, so the essay's
   // second sitting lost to whatever fit this hour a little better, and came
   // back later as a third and fourth pickup.
-  if (variety !== 'off' && inHand) {
+  // A High quest still owed today outranks staying with normal work in hand
+  // (the session would otherwise hold the slot, and the High quest wait).
+  const highWaiting = !!inHand && tierRank(inHand) < 2 && !dueToday(inHand) &&
+    out.some((c) => tierRank(c.task) === 2 && safe.includes(c));
+  if (variety !== 'off' && inHand && !highWaiting) {
     const stay = out.find((c) => c.task.id === inHand.id);
     if (stay && safe.includes(stay)) return [stay];
     // A deadline inside the day needs this slot instead. That splits the
@@ -393,6 +436,8 @@ function keepsDeadlines(c: Candidate, state: BeamState, budget: DayBudget, confi
  * take it instead.
  */
 function peakGuard(task: Task, start: number, state: BeamState, budget: DayBudget, config: UserConfig): number {
+  // High priority goes when it can, whatever the hour suits.
+  if (tierRank(task) === 2) return 0;
   const energy = config.energyCurve(userHourOf(start, config.tzOffsetMin ?? 0));
   let heavyLeft = 0;
   let lightLeft = 0;

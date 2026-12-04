@@ -53,10 +53,15 @@ const generate = vi.mocked(api.schedule.generate);
 const setAvailable = vi.mocked(api.schedule.setAvailable);
 
 const reset = () =>
-  useScheduleStore.setState({ schedule: [], blockQuests: {}, generatedAt: null, loaded: false, loading: false, error: null, notice: null });
+  useScheduleStore.setState({ schedule: [], blockQuests: {}, generatedAt: null, loaded: false, loading: false, error: null, notice: null, summary: null, days: [] });
+
+// The store keeps when it last asked for a plan across tests: keep the clock moving forward.
+let clock = Date.now();
 
 beforeEach(() => {
   vi.useFakeTimers();
+  clock += 3_600_000;
+  vi.setSystemTime(clock);
   vi.clearAllMocks();
   reset();
 });
@@ -94,10 +99,13 @@ describe('re-plan on plan-input changes', () => {
     expect(useScheduleStore.getState().notice?.text).toMatch(/^Plan updated/);
   });
 
-  it('does nothing when there is no plan yet', async () => {
+  it('with no plan in this tab, reads the plan instead of re-planning (the server re-plans a stale one, S3.3)', async () => {
+    get.mockResolvedValueOnce(plan(1));
     planInputsChanged('quest-added');
     await vi.advanceTimersByTimeAsync(PLAN_DEBOUNCE_MS * 2);
     expect(replan).not.toHaveBeenCalled();
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(useScheduleStore.getState().schedule).toHaveLength(1);
   });
 
   it('does not re-plan again when a plan was made after the change (the energy check sets the time)', async () => {
@@ -117,6 +125,71 @@ describe('re-plan on plan-input changes', () => {
     expect(await useScheduleStore.getState().replan()).toBe(false);
     expect(useScheduleStore.getState().error).toBe('Something went wrong. Try again.');
     expect(useScheduleStore.getState().schedule).toHaveLength(2);
+  });
+});
+
+describe('summary and days (contract 2)', () => {
+  it('keeps the server’s summary and days from a response, and keeps them when an answer has none', async () => {
+    expect(useScheduleStore.getState().summary).toBeNull();
+    const today = { dayOff: false, availableMin: 540, plannedMin: 300, openMin: 240, usedShare: 0.56, waitingMin: 60, canFill: true, loggedMin: 25 };
+    get.mockResolvedValueOnce({ ...plan(1), summary: { today }, days: [{ date: '2026-12-06', dayOff: true }] });
+    await useScheduleStore.getState().fetch();
+    expect(useScheduleStore.getState().summary?.today).toEqual(today);
+    expect(useScheduleStore.getState().days).toEqual([{ date: '2026-12-06', dayOff: true }]);
+    vi.mocked(api.schedule.edit).mockResolvedValueOnce(plan(1));
+    await useScheduleStore.getState().applyEdit({ type: 'pin' } as never);
+    expect(useScheduleStore.getState().summary?.today.openMin).toBe(240);
+    expect(useScheduleStore.getState().days).toHaveLength(1);
+  });
+});
+
+describe('replan(fillToday)', () => {
+  it('asks the server to fill today only when told to', async () => {
+    replan.mockResolvedValue(plan(1));
+    await useScheduleStore.getState().replan();
+    expect(replan).toHaveBeenLastCalledWith({});
+    await useScheduleStore.getState().replan({ fillToday: true });
+    expect(replan).toHaveBeenLastCalledWith({ fillToday: true });
+  });
+});
+
+describe('whenPlanned (contract 4)', () => {
+  it('resolves at once when nothing waits', async () => {
+    let done = false;
+    void useScheduleStore.getState().whenPlanned().then(() => { done = true; });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(done).toBe(true);
+  });
+
+  it('waits for the debounced re-plan and its answer', async () => {
+    useScheduleStore.setState({ ...plan(2), loaded: true } as never);
+    let answer: (r: ScheduleResponse) => void = () => undefined;
+    replan.mockImplementationOnce(() => new Promise((r) => { answer = r; }));
+    planInputsChanged('quest-added');
+    let done = false;
+    void useScheduleStore.getState().whenPlanned().then(() => { done = true; });
+    await vi.advanceTimersByTimeAsync(PLAN_DEBOUNCE_MS + 200);
+    expect(replan).toHaveBeenCalledTimes(1);
+    expect(done).toBe(false);
+    answer(plan(3));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(done).toBe(true);
+    expect(useScheduleStore.getState().schedule).toHaveLength(3);
+  });
+
+  it('gives up after about five seconds', async () => {
+    useScheduleStore.setState({ ...plan(2), loaded: true } as never);
+    let answer: (r: ScheduleResponse) => void = () => undefined;
+    replan.mockImplementationOnce(() => new Promise((r) => { answer = r; }));
+    planInputsChanged('quest-added');
+    let done = false;
+    void useScheduleStore.getState().whenPlanned().then(() => { done = true; });
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(done).toBe(false);
+    await vi.advanceTimersByTimeAsync(1200);
+    expect(done).toBe(true);
+    answer(plan(1));
+    await vi.advanceTimersByTimeAsync(100);
   });
 });
 

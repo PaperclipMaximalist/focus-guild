@@ -23,6 +23,7 @@ import { refreshLateCount, useLateCount } from './lateCount';
 import { PHONE_TABS, SIDEBAR_MAIN, SIDEBAR_MORE, isHere, lateWords, type PageKey } from './navModel';
 import { PAGE_ICONS } from './pageIcons';
 import { Flame, ListChecks, Plus } from 'lucide-react';
+import { rankWords } from './rankWords';
 
 // Routes that should hide the bar (focused full-screen flows).
 const HIDDEN_ROUTES = new Set<string>([PAGES.energy.path]);
@@ -169,11 +170,11 @@ function Sidebar({ pathname, late }: { pathname: string; late: number }) {
         <Link
           to={PAGES.progress.path}
           className="mb-[76px] mt-2 block rounded-md px-2.5 py-2 transition-colors hover:bg-(--color-surface2)"
-          title={`Level ${level.level}: ${level.title}`}
+          title={rankWords(user!.totalXP).hint}
         >
           <div className="flex items-center gap-2 text-[13px] font-semibold">
             <level.icon size={15} aria-hidden style={{ color: 'var(--color-rank)' }} />
-            <span className="min-w-0 flex-1 truncate">{level.title}</span>
+            <span className="min-w-0 flex-1 truncate">{rankWords(user!.totalXP).line}</span>
             <span className="flex items-center gap-1 text-[12px] font-medium text-(--color-muted)">
               <Flame size={12} aria-hidden /> <span className="tnum">{user!.currentStreak}</span>
             </span>
@@ -182,7 +183,7 @@ function Sidebar({ pathname, late }: { pathname: string; late: number }) {
             <div className="h-full rounded-full" style={{ width: `${progress.pct}%`, background: 'var(--color-rank)' }} />
           </div>
           <div className="tnum mt-1.5 text-[11px] text-(--color-muted)">
-            Level {level.level} · {next ? `${progress.earned} / ${progress.needed} XP` : 'top rank'}
+            {next ? `${progress.earned} / ${progress.needed} XP` : 'top rank'}
           </div>
         </Link>
       )}

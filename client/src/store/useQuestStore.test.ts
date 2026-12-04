@@ -348,3 +348,64 @@ describe('quest changes and the plan', () => {
     expect(planned).toHaveBeenLastCalledWith('quest-reopened');
   });
 });
+
+/** Round 3 contract 5: the seal starts at the tap; a refusal takes it back. */
+describe('complete and the seal event', () => {
+  it('sends fg:departed with the id before the server answers', async () => {
+    const target = new EventTarget();
+    vi.stubGlobal('window', target);
+    const seen: string[] = [];
+    target.addEventListener('fg:departed', (e) => seen.push(`departed:${(e as CustomEvent).detail.id}`));
+    let answer!: (v: never) => void;
+    vi.mocked(api.quests.complete).mockReturnValue(new Promise((r) => (answer = r)));
+    const done = useQuestStore.getState().complete('a');
+    expect(seen).toEqual(['departed:a']);
+    answer({ quest: quest('a') } as never);
+    await done;
+    expect(ids()).toEqual(['b', 'c']);
+  });
+
+  it('sends fg:departed-failed and rethrows when the server refuses', async () => {
+    const target = new EventTarget();
+    vi.stubGlobal('window', target);
+    const seen: string[] = [];
+    target.addEventListener('fg:departed', () => seen.push('departed'));
+    target.addEventListener('fg:departed-failed', (e) => seen.push(`failed:${(e as CustomEvent).detail.id}`));
+    vi.mocked(api.quests.complete).mockRejectedValue(new ApiRequestError('SERVER', 'No'));
+    await expect(useQuestStore.getState().complete('b')).rejects.toBeInstanceOf(ApiRequestError);
+    expect(seen).toEqual(['departed', 'failed:b']);
+    expect(ids()).toEqual(['a', 'b', 'c']);
+  });
+
+  it('a finished step reloads the list, so its quest reads Steps 1/4 (S3.9)', async () => {
+    vi.stubGlobal('window', new EventTarget());
+    vi.mocked(api.quests.complete).mockResolvedValue({ quest: { ...quest('s1'), parentQuestId: 'a' } } as never);
+    list.mockResolvedValue([{ ...quest('a'), subQuestTotal: 4, subQuestDone: 1 }, quest('b'), quest('c')]);
+    await useQuestStore.getState().complete('s1');
+    expect(list).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(useQuestStore.getState().quests[0]?.subQuestDone).toBe(1));
+  });
+
+  it('a finished quest that is not a step does not reload', async () => {
+    vi.stubGlobal('window', new EventTarget());
+    vi.mocked(api.quests.complete).mockResolvedValue({ quest: quest('a') } as never);
+    await useQuestStore.getState().complete('a');
+    expect(list).not.toHaveBeenCalled();
+  });
+});
+
+/** Round 2 leftover: a routine put off or brought back moves on the routines list too. */
+describe('notToday and bringBack on a routine', () => {
+  it('marks the routine in place, then brings it back', async () => {
+    useQuestStore.setState({ quests: [], recurring: [{ ...quest('gym'), isRecurring: true, status: 'ACTIVE' }] });
+    vi.mocked(api.quests.notToday).mockResolvedValue({ ...quest('gym'), status: 'NOT_TODAY' });
+    await useQuestStore.getState().notToday('gym');
+    expect(useQuestStore.getState().recurring[0]?.status).toBe('NOT_TODAY');
+
+    vi.mocked(api.quests.bringBack).mockResolvedValue({ ...quest('gym'), status: 'ACTIVE' });
+    await useQuestStore.getState().bringBack('gym');
+    expect(useQuestStore.getState().recurring[0]?.status).toBe('ACTIVE');
+    expect(list).not.toHaveBeenCalled();
+    expect(planned).toHaveBeenLastCalledWith('brought-back');
+  });
+});

@@ -10,12 +10,22 @@
  *     sent at once (useQuestStore.flushPendingDeletes), so closing the tab
  *     never brings a deleted quest back
  *
- * App.tsx calls startPageLifecycle() once the member is loaded. The refetch
- * half is for the website only (`refresh: false` in the app, whose shell has
- * its own); the delete flush runs in both.
+ * App.tsx calls startPageLifecycle() once the member is loaded, with
+ * `refresh: false` in the app. There:
+ *
+ *   - the shell refetches on its own after time in the background
+ *     (native/shell.ts, App `resume`), so the return and reconnect refetches
+ *     here are off;
+ *   - the midnight check still runs (X3.11): an app left open in the front
+ *     across midnight turns the day over like the website, through the same
+ *     refreshAfterResume;
+ *   - a hidden page does not send the deletes: in the app the page is "hidden"
+ *     whenever Control Center or the app switcher is pulled down, and that
+ *     glance must keep Undo. The shell sends them on the App `pause` event
+ *     (the app really going to the background), and pagehide still sends them.
  */
 
-import { refreshAfterResume } from '../native/resume';
+import { RESUME_EVENT, refreshAfterResume } from '../native/resume';
 import { flushPendingDeletes } from '../store/useQuestStore';
 
 /** Away from the tab for less than this, and nothing is refetched. */
@@ -36,7 +46,11 @@ export function shouldRefresh(hiddenAt: number | null, now: number, dayThen: str
 }
 
 interface LifecycleOptions {
-  /** Refetch on return, on reconnect and at midnight. False in the app. */
+  /**
+   * The website (true): refetch on return and on reconnect, and send pending
+   * deletes whenever the page is hidden. The app (false): neither; its shell
+   * does both on its own App events. The midnight check runs in both.
+   */
   refresh: boolean;
   /** For tests. */
   now?: () => number;
@@ -56,8 +70,8 @@ export function startPageLifecycle({ refresh, now = Date.now, onRefresh = refres
   const onVisibility = () => {
     if (document.visibilityState === 'hidden') {
       hiddenAt = now();
-      // A phone may never fire pagehide after this: send the deletes now.
-      flushPendingDeletes();
+      // A phone browser may never fire pagehide after this: send the deletes now. Not in the app (see above).
+      if (refresh) flushPendingDeletes();
       return;
     }
     const at = now();
@@ -71,22 +85,26 @@ export function startPageLifecycle({ refresh, now = Date.now, onRefresh = refres
   const onOnline = () => {
     if (refresh) doRefresh(0);
   };
+  // Someone else refreshed everything (the app's shell on resume): today is read, so midnight need not refresh again.
+  const onResumed = () => {
+    day = localDayKey();
+  };
 
   document.addEventListener('visibilitychange', onVisibility);
   window.addEventListener('pagehide', onPageHide);
   window.addEventListener('online', onOnline);
+  window.addEventListener(RESUME_EVENT, onResumed);
 
-  // Midnight: the plan, the routines' ticks and "today" all turn over.
-  const dayTimer = refresh
-    ? setInterval(() => {
-        if (localDayKey() !== day && document.visibilityState !== 'hidden') doRefresh(0);
-      }, DAY_CHECK_MS)
-    : null;
+  // Midnight: the plan, the routines' ticks and "today" all turn over. In the app too.
+  const dayTimer = setInterval(() => {
+    if (localDayKey() !== day && document.visibilityState !== 'hidden') doRefresh(0);
+  }, DAY_CHECK_MS);
 
   return () => {
     document.removeEventListener('visibilitychange', onVisibility);
     window.removeEventListener('pagehide', onPageHide);
     window.removeEventListener('online', onOnline);
-    if (dayTimer) clearInterval(dayTimer);
+    window.removeEventListener(RESUME_EVENT, onResumed);
+    clearInterval(dayTimer);
   };
 }

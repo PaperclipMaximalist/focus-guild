@@ -17,7 +17,7 @@ const line: Line = {
   id: 'dispatch',
   name: 'Salvage Line',
   journey: 'A copper dispatch cockpit over a scrapyard in the dust, with a green screen ticking off the day\'s parcels.',
-  windowHint: 'A courier skiff docks while a block is boarding and lifts off when you finish a quest.',
+  windowHint: 'A courier skiff docks while a block is on and lifts off when you finish a quest.',
   swatch: ['#12100A', '#2A2614', '#7CB7FF'],
   order: 4,
   scene,

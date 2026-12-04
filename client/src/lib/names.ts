@@ -70,4 +70,6 @@ export const WORDS = {
   late: 'Late',
   /** Put off until tomorrow. */
   later: 'Later',
+  /** Let the app choose a quest at random. Was "Dealer's choice". */
+  pickOne: 'Pick one for me',
 } as const;

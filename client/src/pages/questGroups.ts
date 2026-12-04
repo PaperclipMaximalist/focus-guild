@@ -4,7 +4,8 @@
  *   Late      open quests past their deadline, most late first
  *   Active    the rest of the open quests, in the chosen order
  *   Routines  the quests that come round (the store's recurring list)
- *   Later     quests put off with "Not today", back tomorrow
+ *   Later     quests put off with "Not today", back tomorrow (a routine put
+ *             off today is here too, marked `isRecurring`, with Bring back)
  *   Done      finished quests, by the day they were finished
  *
  * Every open quest is in exactly one of the first four, so the counts add up.
@@ -13,7 +14,10 @@
  */
 
 import type { Quest } from '../lib/api';
+import { formatMinutes } from '../lib/formatters';
 import { isLate, isPutOff } from '../lib/questState';
+import { describeRepeat, nextLabel, repeatsOn, todayKey, type RepeatRule } from '../lib/repeat';
+import { byTierThenDeadline } from './todayPlan';
 
 export type Sort = 'priority' | 'deadline' | 'created' | 'title';
 
@@ -70,7 +74,8 @@ export function sortQuests(list: Quest[], sort: Sort): Quest[] {
         return a.title.localeCompare(b.title);
       case 'priority':
       default:
-        return (b.priorityScore ?? 0) - (a.priorityScore ?? 0);
+        // High first, then the nearest deadline, then the planner's score (W3.2).
+        return byTierThenDeadline(a, b) || (b.priorityScore ?? 0) - (a.priorityScore ?? 0);
     }
   });
 }
@@ -132,7 +137,9 @@ export function groupQuests(
     const g = openGroup(q);
     (g === 'later' ? later : g === 'late' ? late : active).push(q);
   }
-  const routines = source.recurring;
+  // A routine put off today waits under Later, with Bring back, like any put-off quest.
+  const routines = source.recurring.filter((q) => !isPutOff(q));
+  later.push(...source.recurring.filter(isPutOff));
   // A step is part of its quest: the quest is what a member looks for.
   const done = source.completed.filter((q) => !q.parentQuestId);
 
@@ -169,4 +176,72 @@ export function tagCounts(lists: Quest[][]): Array<[string, number]> {
   const m = new Map<string, number>();
   for (const list of lists) for (const q of list) for (const t of q.tags ?? []) m.set(t, (m.get(t) ?? 0) + 1);
   return [...m.entries()].sort((a, b) => b[1] - a[1]);
+}
+
+/**
+ * The Quests heading, naming its parts rather than folding them into one
+ * number: "9 on today's list · 2 late · 2 later · 1 routine · 1 done".
+ * "On today's list" leaves out late and put-off quests, as on Today.
+ */
+export function questsCountLine(total: QuestGroups['total']): string {
+  const parts = [`${total.active} on today's list`];
+  if (total.late) parts.push(`${total.late} late`);
+  if (total.later) parts.push(`${total.later} later`);
+  if (total.routines) parts.push(`${total.routines} ${total.routines === 1 ? 'routine' : 'routines'}`);
+  if (total.done) parts.push(`${total.done} done`);
+  return parts.join(' · ');
+}
+
+/** A finished quest's time: what was focused when known ("40m focused"), else the estimate, said as such. */
+export function doneMinutesLabel(q: Pick<Quest, 'actualMinutes' | 'estimatedMinutes' | 'rolledUpMinutes'>): string | null {
+  if (q.actualMinutes != null && q.actualMinutes > 0) return `${formatMinutes(q.actualMinutes)} focused`;
+  const est = q.rolledUpMinutes ?? q.estimatedMinutes;
+  return est > 0 ? `${formatMinutes(est)} estimated` : null;
+}
+
+/** Today's routines, split: due today (to tick), done today, not due today, and put off today. */
+export interface RoutineDay {
+  undone: Quest[];
+  done: Quest[];
+  /** Not due today: each with when it next comes round. */
+  later: Quest[];
+  /** Put off today with Not today: left out of the counts, with Bring back. */
+  putOff: Quest[];
+  /** Due today, put-off ones left out: the "x of y done" counts. */
+  dueCount: number;
+  doneCount: number;
+}
+
+export function routineDay(recurring: Quest[], today: string = todayKey()): RoutineDay {
+  const putOff = recurring.filter((q) => isPutOff(q) && !q.doneToday);
+  const rest = recurring.filter((q) => !putOff.includes(q));
+  const due = rest.filter((q) => q.doneToday || repeatsOn(q.repeat, today));
+  const undone = due.filter((q) => !q.doneToday);
+  const done = due.filter((q) => q.doneToday);
+  return {
+    undone,
+    done,
+    later: rest.filter((q) => !due.includes(q)),
+    putOff,
+    dueCount: due.length,
+    doneCount: done.length,
+  };
+}
+
+/** Routines' heading count: "1 of 2 done", or "None due today" when nothing is due. */
+export function routineCountLabel(day: Pick<RoutineDay, 'dueCount' | 'doneCount'>): string {
+  return day.dueCount === 0 ? 'None due today' : `${day.doneCount} of ${day.dueCount} done`;
+}
+
+/**
+ * When a routine not due today comes next: "Next: Mon" when its rule already
+ * names that day ("Mon, Thu"), else "Next: Tomorrow (Mon, Thu)". Never the
+ * same day twice.
+ */
+export function routineNextText(rule: RepeatRule | null | undefined, today: string = todayKey()): string {
+  const next = nextLabel(rule, today);
+  if (!next) return describeRepeat(rule);
+  const words = describeRepeat(rule);
+  const named = words === next || words.split(/[\s,:]+/).includes(next);
+  return named ? `Next: ${next}` : `Next: ${next} (${words})`;
 }

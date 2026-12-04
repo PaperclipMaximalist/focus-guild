@@ -9,7 +9,7 @@
  *   - Delete
  *
  * Bulk action:
- *   - Push all of them a week from today
+ *   - Move all of them a week from today (one quest: "Move to <date>"; rescueWords.ts)
  */
 
 import { useEffect, useRef, useState } from 'react';
@@ -26,6 +26,7 @@ import { planInputsChanged } from '../lib/planEvents';
 import { QuestDetail } from '../components/QuestDetail';
 import { QuestModal } from '../components/QuestModal';
 import { pushedDeadline, pushLabel } from './pushDate';
+import { bulkMoveArmed, bulkMoveLabel, bulkMovedNotice } from './rescueWords';
 import { PageHeading } from '../components/PageHeading';
 import { PAGES } from '../lib/names';
 import { Check, ChevronsUp, Hourglass, Sparkles, Trash2, TriangleAlert } from 'lucide-react';
@@ -130,7 +131,7 @@ export default function Rescue() {
       void loadQuests();
       if (moved.size > 0) planInputsChanged('quest-edited');
       if (moved.size === all.length) {
-        pushToast({ icon: Sparkles, title: 'Rounded up', sub: `All ${all.length} moved to ${pushLabel(pushedDeadline(null, 7))}`, variant: 'xp' });
+        pushToast({ icon: Sparkles, ...bulkMovedNotice(all.length, pushLabel(pushedDeadline(null, 7))), variant: 'xp' });
       } else {
         pushToast({
           icon: TriangleAlert,
@@ -162,7 +163,7 @@ export default function Rescue() {
               disabled={busyId === 'bulk'}
               className="btn-quiet disabled:opacity-50"
             >
-              {busyId === 'bulk' ? '…' : <span className="inline-flex items-center gap-1.5"><ChevronsUp size={14} aria-hidden /> {armed === 'bulk' ? 'Tap again to push them all' : `Push all ${rescue.length} to ${pushLabel(pushedDeadline(null, 7))}`}</span>}
+              {busyId === 'bulk' ? '…' : <span className="inline-flex items-center gap-1.5"><ChevronsUp size={14} aria-hidden /> {armed === 'bulk' ? bulkMoveArmed(rescue.length) : bulkMoveLabel(rescue.length, pushLabel(pushedDeadline(null, 7)))}</span>}
             </button>
           </div>
         )}
@@ -231,9 +232,6 @@ export default function Rescue() {
                         {' · '}{formatMinutes(q.estimatedMinutes)}
                       </p>
                     </div>
-                    <button onClick={() => handleDelete(q.id)} className="icon-btn -mr-1.5 -mt-1 h-8 w-8" title={`Delete ${q.title}`} aria-label={`Delete ${q.title}`}>
-                      <Trash2 size={15} aria-hidden />
-                    </button>
                   </div>
 
                   <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
@@ -255,6 +253,14 @@ export default function Rescue() {
                         </button>
                       );
                     })}
+                    {/* Named, not a bare bin: "Delete" is one of the three choices this page offers (N3.5). */}
+                    <button
+                      onClick={() => handleDelete(q.id)}
+                      className="btn-quiet ml-auto h-8 min-h-0 px-2.5 text-xs"
+                      aria-label={`Delete ${q.title}`}
+                    >
+                      <Trash2 size={13} aria-hidden /> Delete
+                    </button>
                   </div>
                 </motion.div>
               ))}

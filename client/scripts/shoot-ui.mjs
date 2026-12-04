@@ -9,6 +9,7 @@
  *     "base": "http://127.0.0.1:5188",        // the dev server
  *     "out": "C:/somewhere/shots",            // folder for the PNGs (created)
  *     "css": ["https://..."],                 // optional: stylesheets added to every page, for a face not in the bundle yet (a shot may have its own)
+ *     "tz": "Europe/London",                  // optional: the timezone the page lives in (a shot may have its own). Use it to be at another time of day: the page and the plan both follow it
  *     "shots": [
  *       { "name": "hall-phone", "path": "/", "w": 390, "h": 844,
  *         "scale": 2,                          // device pixels per CSS pixel (default 2 on a phone width, 1 otherwise)
@@ -115,6 +116,8 @@ try {
     await send('Emulation.setEmulatedMedia', {
       features: [{ name: 'prefers-reduced-motion', value: shot.reduce ? 'reduce' : 'no-preference' }],
     });
+    // The page's clock zone: the app sends its offset with every request, so the server plans for that local day too.
+    await send('Emulation.setTimezoneOverride', { timezoneId: shot.tz ?? spec.tz ?? '' });
     if (seedId) await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: seedId });
     const storage = JSON.stringify(shot.storage ?? {});
     const source = `try { ${shot.keep ? '' : 'localStorage.clear();'} const s = ${storage}; for (const k in s) localStorage.setItem(k, s[k]); } catch {}`;

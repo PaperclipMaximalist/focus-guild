@@ -603,6 +603,9 @@ export function courier(opts: CourierOptions = {}): string {
   const wash = `<g mask="url(#${washMask})" style="mix-blend-mode:screen"><rect x="60" y="300" width="400" height="130" fill="${url('wash')}" opacity="${LT ? 0.2 : 0.72}"/></g>`;
 
   const extras = P.extras ? P.extras(C, url, { slip, R, spark }) : { back: '', front: '' };
+  // The pose's effects (the stamp's flash and rays, the cheer's burst) in their
+  // own groups, so tock.css can fire them on the impact frame.
+  const fx = (part: 'back' | 'front') => (extras[part] ? `<g class="nosil" id="${id('fx-' + part)}">${extras[part]}</g>` : '');
 
   const headGlowShapes = (w: number) => `<g transform="${HT}">` +
     `<g stroke="${C.mag}" fill="none" stroke-width="${w}" stroke-linejoin="round"><path d="${EAR_L}"/><path d="${EAR_R}"/></g><path d="${EAR_RF}" stroke="${C.mag}" fill="none" stroke-width="${R(w * 0.35)}"/>` +
@@ -657,7 +660,7 @@ export function courier(opts: CourierOptions = {}): string {
     `<g class="tock-bob"><g transform="translate(0,${lift})">` +
       `<g class="nosil" id="${id('glow-back')}" ${glowFilterL} opacity="${LT ? 0 : 0.85}">${halo(true)}</g>` + halo(false) +
     `</g></g>` +
-    extras.back +
+    fx('back') +
     `<g class="nosil" id="${id('rings')}"><g id="${id('glow-rings')}" ${glowFilterL} opacity="${LT ? 0 : 0.95}">${ringsGlow()}</g>` +
     `<g filter="${url('gM')}" opacity="${LT ? 0.6 : 0.9}">${ringsGlow(LT ? 6 : 10)}</g>${ringsCore()}</g>` +
     `<g class="tock-bob"><g id="${id('body')}" transform="translate(0,${lift})" filter="${url('ol')}">` +
@@ -679,7 +682,7 @@ export function courier(opts: CourierOptions = {}): string {
       cheeks +
     `</g></g>` +
     `<g class="tock-bob"><g transform="translate(0,${lift})">${faceTop}</g></g>` +
-    extras.front +
+    fx('front') +
     `</svg>`;
   return svg;
 }
@@ -790,6 +793,12 @@ const POSES: Record<TockPose, PoseSpec> = {
         rays += `<path d="M${h.R(cx + Math.cos(a) * 46)},${h.R(cy + Math.sin(a) * 20)} L${h.R(cx + Math.cos(a) * (i % 2 ? 66 : 82))},${h.R(cy + Math.sin(a) * (i % 2 ? 34 : 44))}"/>`;
       }
       const flash = `<ellipse cx="${cx}" cy="${cy + 2}" rx="50" ry="11" fill="${C.mag}"/>`;
+      // a round magenta bloom at the point of impact (tock.css flashes it once)
+      const bloomRef = url('fx-bloom-g');
+      const bloomId = bloomRef.slice(5, -1);
+      const bloom = `<defs><radialGradient id="${bloomId}"><stop offset="0" stop-color="${C.magC}" stop-opacity="0.95"/>` +
+        `<stop offset="0.35" stop-color="${C.mag}" stop-opacity="0.7"/><stop offset="1" stop-color="${C.mag}" stop-opacity="0"/></radialGradient></defs>` +
+        `<ellipse id="${bloomId.replace(/-g$/, '')}" cx="${cx}" cy="${cy - 6}" rx="92" ry="64" fill="${bloomRef}"/>`;
       const slipFlat = `<g transform="translate(${cx},${cy + 4})"><path d="M-46,-6 L40,-8 L50,6 L-38,9 Z" fill="${C.gl}" stroke="${C.ink}" stroke-width="2.4" stroke-linejoin="round"/>` +
         `<path d="M-34,0 L-10,-1 M-36,4 L-14,3" stroke="${C.glD}" stroke-width="2" stroke-linecap="round"/></g>`;
       return {
@@ -797,7 +806,7 @@ const POSES: Record<TockPose, PoseSpec> = {
         front: `<g class="nosil"><g filter="${url('gM')}"><g stroke="${C.mag}" stroke-width="5" stroke-linecap="round">${rays}</g></g>` +
           `<g stroke="${C.magC}" stroke-width="2.6" stroke-linecap="round">${rays}</g>` +
           h.spark(cx - 76, cy - 52, 9, C.magC) + h.spark(cx + 58, cy - 62, 7, C.magC) +
-          `<g filter="${url('gM')}" opacity="0.9">${flash}</g></g>`,
+          `<g filter="${url('gM')}" opacity="0.9">${flash}</g>${bloom}</g>`,
       };
     },
   },

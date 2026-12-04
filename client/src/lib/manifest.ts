@@ -37,6 +37,7 @@
 
 import { Clock, History, Hourglass, Repeat } from 'lucide-react';
 import { PARAMETERS, parseQuickAdd, questFields, type QuickAddParse } from './quickAdd';
+import type { RepeatRule } from './repeat';
 
 export const MANIFEST_VERSION = 1;
 export const MANIFEST_HEADER = `focus-guild manifest ${MANIFEST_VERSION}`;
@@ -51,6 +52,12 @@ export type ManifestQuest = Omit<ReturnType<typeof questFields>, 'repeat' | 'one
   trackHours?: boolean;
   /** Minutes already put in. */
   loggedMinutes?: number;
+  /** For a routine: the days it comes round (lib/repeat.ts). Absent = every day. */
+  repeat?: RepeatRule;
+  /** Done in one sitting, never split into pieces. */
+  oneSitting?: boolean;
+  /** The 1-based line of the pasted text it came from, so the server can name it in a problem. Not stored. */
+  line?: number;
   steps?: ManifestQuest[];
 };
 
@@ -178,22 +185,11 @@ function parseLine(body: string, now: Date): LineParse {
   // The line grammar's hour log ("log piano") is the manifest's track:hours.
   if (parsed.openEnded) trackHours = true;
   let chips = parsed.chips.filter((c) => c.key !== 'log');
-  // What the import takes (server lib/questImport.ts) has no repeat rule, one-sitting flag or
-  // openEnded: those are said in other words, or left for the editor.
+  // The import (server lib/questImport.ts) takes a routine's days and "in one go" as they are;
+  // openEnded is said as trackHours.
   const all = questFields(parsed);
-  const { repeat, oneSitting } = all;
-  delete all.repeat;
-  delete all.oneSitting;
   delete all.openEnded;
   const quest: ManifestQuest = all;
-  if (repeat) {
-    warnings.push('An import makes routines that come round every day; set the days in the editor afterwards');
-    chips = chips.map((c) => (c.key === 'repeat' ? { ...c, label: 'daily' } : c));
-  }
-  if (oneSitting) {
-    warnings.push('"In one go" can\'t be imported yet; tick it in the editor afterwards');
-    chips = chips.filter((c) => c.key !== 'oneGo');
-  }
   if (quoted) {
     if (parsed.title) warnings.push(`"${parsed.title}" after the quoted title was not understood and was left out`);
     quest.title = quoted.title;
@@ -296,7 +292,7 @@ export function parseManifest(text: string, now: Date = new Date()): ManifestPar
       return;
     }
     if (parent?.trackHours || parent?.isRecurring) {
-      row.skipped = `${parent.trackHours ? 'An hour log' : 'A daily round'} can't have steps, so this line was left out. Move it out to the margin to make it a quest of its own`;
+      row.skipped = `${parent.trackHours ? 'An hour log' : 'A routine'} can't have steps, so this line was left out. Move it out to the margin to make it a quest of its own`;
       return;
     }
     if (tooDeep) warnings.push(`Steps go ${MAX_TIERS} tiers deep, so this one was kept at the third`);
@@ -305,12 +301,14 @@ export function parseManifest(text: string, now: Date = new Date()): ManifestPar
       delete quest.trackHours;
     }
     if (parent && quest.isRecurring) {
-      warnings.push('Only a main quest can repeat daily, so this is an ordinary step');
+      warnings.push('Only a main quest can be a routine, so this is an ordinary step');
       delete quest.isRecurring;
+      delete quest.repeat;
     }
     if (quest.trackHours && quest.isRecurring) {
-      warnings.push("An hour log can't also repeat daily, so the repeat was left out");
+      warnings.push("An hour log can't also be a routine, so the repeat was left out");
       delete quest.isRecurring;
+      delete quest.repeat;
     }
     row.quest = quest;
     // A chip says what will be made, so one for a setting that was just taken back goes too.
@@ -334,6 +332,24 @@ export function parseManifest(text: string, now: Date = new Date()): ManifestPar
     notes.push(`That is ${counts.total} quests and steps. One import takes at most ${MAX_IMPORT}: split the list and run it twice.`);
   }
   return { version, rows, quests, counts, notes };
+}
+
+/**
+ * The body of `POST /manifest/import`: the parsed tree with each quest's
+ * `line` (row.line), so a problem the server finds names the line it came
+ * from ("Line 4 (Read ch. 3): ..."). Kept apart from `quests`, which is the
+ * tree as written and reads back equal to `toManifest`'s input.
+ */
+export function importQuests(parse: Pick<ManifestParse, 'rows' | 'quests'>): ManifestQuest[] {
+  const lineOf = new Map<ManifestQuest, number>();
+  for (const row of parse.rows) if (row.quest) lineOf.set(row.quest, row.line);
+  const withLine = (q: ManifestQuest): ManifestQuest => {
+    const line = lineOf.get(q);
+    const out: ManifestQuest = { ...q, ...(line ? { line } : {}) };
+    if (q.steps) out.steps = q.steps.map(withLine);
+    return out;
+  };
+  return parse.quests.map(withLine);
 }
 
 /** The longest session the line grammar assumes when a line gives none (`lib/quickAdd.ts`). */
@@ -373,8 +389,24 @@ function writeSettings(q: ManifestQuest): string[] {
   if (q.tediousness !== undefined) out.push(`tedious:${num(q.tediousness * 100)}`);
   if (q.setupCost !== undefined) out.push(`setup:${num(q.setupCost * 100)}`);
   if (q.urgencyMult !== undefined) out.push(`urgency:${num(q.urgencyMult)}`);
-  if (q.isRecurring) out.push('repeat:daily');
+  if (q.isRecurring) out.push(`repeat:${writeRepeat(q.repeat)}`);
+  if (q.oneSitting) out.push('in one go');
   return out;
+}
+
+const DAY_TOKEN = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+
+/** A routine's days as a `repeat:` value the grammar reads back: daily, weekdays, mon,thu, 3d, 2w:thu. */
+function writeRepeat(rule: RepeatRule | null | undefined): string {
+  if (!rule) return 'daily';
+  if (rule.kind === 'interval') return `${rule.every}d`;
+  const days = [...rule.days].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7));
+  const every = Math.max(1, Math.floor(rule.every ?? 1));
+  const isWeekdays = days.length === 5 && [1, 2, 3, 4, 5].every((d) => days.includes(d));
+  const isWeekends = days.length === 2 && days.includes(0) && days.includes(6);
+  const list = days.map((d) => DAY_TOKEN[d]).join(',');
+  if (every > 1) return `${every}w:${list}`;
+  return isWeekdays ? 'weekdays' : isWeekends ? 'weekends' : list;
 }
 
 /** The title as it must be written to come back unchanged: bare when it can be, quoted when it can't. */
@@ -417,7 +449,7 @@ Finish chem IA 6h by 2026-10-15 !high
 Email the coordinator 10m by tomorrow
 // No finish line: an hour log
 Piano practice track:hours #music
-// Every day
+// A routine: every day, or on the days you name
 Stretch 10m repeat:daily hour:7`;
 
 /**
@@ -440,7 +472,8 @@ export function manifestGuide(now: Date = new Date()): string {
     `- Write deadlines as "by 2026-10-15" or "by 2026-10-15 21:00" (24-hour clock, my local time). Today is ${today}.`,
     '- A quest with steps needs no duration of its own: its time is the sum of its steps.',
     '- Something with no finish line (practice, reading, hours on a long project) is an hour log: write track:hours and no duration. An hour log has no steps.',
-    '- Something done every day is a round: write repeat:daily. A round has no steps.',
+    '- Something that comes round again is a routine: write repeat:daily, or its days (repeat:mon,thu, repeat:weekdays, repeat:3d for every 3 days, repeat:2w:thu for every other Thursday). A routine has no steps.',
+    '- Something that must be done in one sitting, never split: write in one go.',
     '- If a title contains something that reads as a setting (a duration such as 2h, a # or ! word, "by" and a day, or word:value), put the title in double quotes.',
     '- A line that starts with // is a comment.',
     `- At most ${MAX_IMPORT} quests and steps.`,

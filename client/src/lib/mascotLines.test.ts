@@ -52,4 +52,45 @@ describe('mascot lines', () => {
   it('tells a member with no quests what to do first', () => {
     for (const line of PANEL_LINES.empty) expect(line).toMatch(/quest/);
   });
+
+  it('reads cleanly at night and never reuses "late" for the hour (R3.9, X3.7)', () => {
+    expect(linesFor('greetNight', undefined)).toEqual([
+      'up past midnight? i’ll keep the clock quiet.',
+      'it’s late. future you says thanks for sleeping.',
+    ]);
+  });
+
+  it('offers what the Late page offers: move it, finish it or delete it', () => {
+    expect(linesFor('overdue', 3)).toContain('3 late ones. move one, finish one, or delete one. all fine.');
+    expect(linesFor('overdue', 1)).toContain('one late one. move it, finish it or delete it. all fine.');
+    for (const n of [1, 3]) for (const l of linesFor('overdue', n)) expect(l).not.toMatch(/drop|new date/);
+  });
+
+  it('counts trophies, and reads as one without a count', () => {
+    expect(linesFor('achievement', 1)).toContain('a trophy! stamping it.');
+    expect(linesFor('achievement', 2)).toContain('2 trophies. stamping them all.');
+    expect(linesFor('achievement', undefined)).toContain('a trophy! stamping it.');
+    for (const l of linesFor('achievement', 2)) expect(l).not.toMatch(/twice/);
+  });
+
+  it('keeps the lower-case voice', () => {
+    for (const l of linesFor('levelUp', undefined)) expect(l).toBe(l.toLowerCase());
+  });
+
+  it('introduces Tock to a newcomer', () => {
+    expect(linesFor('welcome', undefined)).toEqual(['i’m tock, the guild courier. hand me your first quest.']);
+    expect(PANEL_LINES.welcome[0]).toMatch(/tock/);
+  });
+
+  it('says when the plan starts on an early line, or "in the morning"', () => {
+    expect(panelLine('early', 0, '9')).toBe('still up? today’s plan starts at 9.');
+    expect(panelLine('early', 0, null)).toBe('still up? today’s plan starts in the morning.');
+  });
+
+  it('never says it can wait when something is due (nightDue)', () => {
+    for (const l of PANEL_LINES.nightDue) expect(l).not.toMatch(/wait/);
+    expect(PANEL_LINES.dayoff).toEqual(['day off. i’m charging. you should too.']);
+    expect(PANEL_LINES.nothingPlanned).toEqual(['nothing planned today. add one, or enjoy it.']);
+    expect(PANEL_LINES.questsDone).toEqual(['every quest delivered. routines left.']);
+  });
 });

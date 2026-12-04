@@ -42,7 +42,8 @@ import { buildDayInfo, dueWithinPlan, todayCap, todayEndInForce, triage } from '
 import { restPolicy } from './config.js';
 import { explainPlan } from './explain.js';
 import { packDays } from './pack.js';
-import { plan, suggestForShortfall } from './planner.js';
+import { orderSteps } from './steps.js';
+import { plan, suggestForShortfall, tierRank } from './planner.js';
 import { workDayEndUtc, workDayStartUtc } from './tz.js';
 import type { Block, ReplanOptions, Schedule, SchedulerResult, Task, UserConfig } from './types.js';
 
@@ -78,6 +79,15 @@ const OVERCOMMIT_SLACK_MIN = 5;
  * stacked on top of today's.
  */
 const URGENT_WITHIN_DAYS = 2;
+
+/** Less than this left of a quest beside its kept blocks is not planned again. */
+const SLIVER_LEFT_MIN = 5;
+
+/** The part of a sitting behind now is kept as a block of its own from this many minutes. */
+const ELAPSED_MIN_MIN = 5;
+
+/** A High quest with at least this many minutes unplanned is put first today. */
+const HIGH_FIRST_MIN = 5;
 
 /** Refilling today with less than this isn't worth a block. */
 const REFILL_MIN = 10;
@@ -207,6 +217,37 @@ export function reflow(
     stableFuture.push(b);
   }
 
+  // ── High priority comes first today (W3.2) ──
+  // A High quest with time still to plan and nothing of it ahead today (just
+  // added, or its block passed undone) would only get the gaps the kept
+  // blocks leave: "urgent: send CFO the numbers", typed at 9:40, went after
+  // a report due next week. Today's kept blocks of work that is neither High
+  // nor due today give their places back, so the planner puts the High quest
+  // first and lays the rest out again after it. Today does not grow for it
+  // (see below): what no longer fits goes to the next days.
+  const highFirst = tasks.filter(
+    (t) =>
+      tierRank(t) === 2 &&
+      t.status !== 'done' &&
+      depsMet(t, taskMap) &&
+      t.deadline > now &&
+      (t.notBefore ?? 0) < dayEnd &&
+      (need.get(t.id) ?? 0) >= HIGH_FIRST_MIN &&
+      ![...stableFuture, ...userLockedFuture].some((b) => b.taskId === t.id && isToday(b)),
+  );
+  /** Minutes today may grow by for them: the High quests' own, no more. */
+  const highNeed = highFirst.reduce((m, t) => m + (need.get(t.id) ?? 0), 0);
+  if (highFirst.length) {
+    stableFuture.splice(
+      0,
+      stableFuture.length,
+      ...stableFuture.filter((b) => {
+        const t = taskMap.get(b.taskId!)!;
+        return !isToday(b) || b.start <= now || tierRank(t) === 2 || t.deadline <= dayEnd;
+      }),
+    );
+  }
+
   // ── The check-in's minutes, across the whole of today ──
   // The cap used to bound only the work a replan added, on every replan: do
   // two hours of a two-hour day, finish a session, and two more appeared.
@@ -254,7 +295,8 @@ export function reflow(
   const added = new Set(options.addTaskIds ?? []);
   const urgentBy = now + URGENT_WITHIN_DAYS * MS_PER_DAY;
   /** May wait for another day: not due soon, and not the quest just added. */
-  const canWait = (t: Task) => !options.fillToday && t.deadline > urgentBy && !added.has(t.id);
+  // High priority never waits for another day (W3.2).
+  const canWait = (t: Task) => !options.fillToday && t.deadline > urgentBy && !added.has(t.id) && tierRank(t) < 2;
 
   const run = (stable: Block[], necessary: ReadonlySet<string>, breaks: Block[]) => {
     // Subtract minutes already committed by stable + user-locked work blocks
@@ -280,8 +322,14 @@ export function reflow(
     let limited = false;
     if (plannedToday) {
       const keptToday = [...stable, ...userLockedFuture].filter((b) => isWork(b) && isToday(b));
-      const refill = keptToday.length ? heldToday - keptToday.reduce((m, b) => m + ahead(b), 0) : 0;
-      if (refill >= REFILL_MIN && necessary.size === 0) {
+      const keptAhead = keptToday.reduce((m, b) => m + ahead(b), 0);
+      const refill = keptToday.length ? heldToday - keptAhead : 0;
+      if (highNeed > 0 && necessary.size === 0) {
+        // A High quest goes first (above): today holds what it held, plus the High quest's minutes.
+        const room = Math.max(0, heldToday - keptAhead) + highNeed;
+        limited = capLeft === undefined || room < capLeft;
+        capLeft = Math.min(capLeft ?? Infinity, Math.floor(room));
+      } else if (refill >= REFILL_MIN && necessary.size === 0) {
         limited = capLeft === undefined || refill < capLeft;
         capLeft = Math.min(capLeft ?? Infinity, Math.floor(refill));
       } else hold = true;
@@ -325,9 +373,14 @@ export function reflow(
       const used = consumed.get(t.id) ?? 0;
       const waits = hold && canWait(t) && !necessary.has(t.id);
       if (used <= 0 && !waits) return t;
+      // A few minutes beside a sitting already in the plan are rounding, not a
+      // block (W3.7): re-planned three minutes into a sitting, the three
+      // minutes behind now came back as a 3-minute block of their own.
+      let left = Math.max(0, t.remainingMin - used);
+      if (used > 0 && left < SLIVER_LEFT_MIN) left = 0;
       return {
         ...t,
-        ...(used > 0 ? { remainingMin: Math.max(0, t.remainingMin - used), committedMin: used } : {}),
+        ...(used > 0 ? { remainingMin: left, committedMin: used } : {}),
         ...(waits ? { notBefore: Math.max(t.notBefore ?? 0, from.get(t.id) ?? dayEnd) } : {}),
       };
     });
@@ -601,7 +654,10 @@ export function reflow(
     for (const b of currentSchedule) {
       // (One ending within this minute is in `past` already, whole: cut again
       // here it was there twice, and once more on every replan after.)
-      if (!isWork(b) || b.locked || !(b.start < clock && b.end > now) || clock - b.start < MS_PER_MIN) continue;
+      // Less than ELAPSED_MIN_MIN behind now is no sitting (W3.7): re-planned at
+      // 1:09 a block begun at 1:07 left a 2-minute block behind, which the
+      // Plan then showed as a missed block of its own beside the real one.
+      if (!isWork(b) || b.locked || !(b.start < clock && b.end > now) || clock - b.start < ELAPSED_MIN_MIN * MS_PER_MIN) continue;
       elapsed.push({ ...b, id: `${b.id}@${Math.round(b.start / MS_PER_MIN)}`, end: clock });
     }
   }
@@ -611,8 +667,10 @@ export function reflow(
   // slid up into Thursday evening and still said "due today" there, a day
   // early for a quest due Friday 17:00 (SD12, seen west of UTC late in the
   // day, when the evening's free time takes the next day's first blocks).
+  // A quest's steps in list order, kept blocks and new ones together (steps.ts).
+  const laid = orderSteps(best.laid, tasks, now, (piece) => ({ ...piece, id: freshId() }));
   const explained = explainPlan(
-    best.laid.slice().sort((a, b) => a.start - b.start),
+    laid.slice().sort((a, b) => a.start - b.start),
     tasks,
     buildDayInfo(config, now, [...fixedFuture, ...userLockedFuture]),
     result.feasibilityReport.issues,

@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const flush = vi.hoisted(() => vi.fn());
 vi.mock('../store/useQuestStore', () => ({ flushPendingDeletes: flush }));
-vi.mock('../native/resume', () => ({ refreshAfterResume: vi.fn() }));
+vi.mock('../native/resume', () => ({ refreshAfterResume: vi.fn(), RESUME_EVENT: 'fg:resume' }));
 
 import { localDayKey, shouldRefresh, startPageLifecycle, WEB_STALE_MS } from './webResume';
 
@@ -92,7 +92,7 @@ describe('startPageLifecycle', () => {
     stop();
   });
 
-  it('in the app it only sends deletes; the shell refetches', () => {
+  it('in the app a return or reconnect refetches nothing (the shell does), and a glance away keeps Undo', () => {
     const onRefresh = vi.fn();
     const stop = startPageLifecycle({ refresh: false, onRefresh });
     setVisibility('hidden');
@@ -100,7 +100,49 @@ describe('startPageLifecycle', () => {
     setVisibility('visible');
     win.dispatchEvent(new Event('online'));
     expect(onRefresh).not.toHaveBeenCalled();
+    // Control Center or the app switcher hides the page; the deletes wait for the shell's App pause.
+    expect(flush).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it('in the app a closing page still sends the deletes', () => {
+    const stop = startPageLifecycle({ refresh: false, onRefresh: vi.fn() });
+    win.dispatchEvent(new Event('pagehide'));
     expect(flush).toHaveBeenCalledTimes(1);
+    stop();
+  });
+
+  it('in the app the day still turns over at midnight with the app open', () => {
+    const onRefresh = vi.fn();
+    vi.setSystemTime(new Date(2026, 11, 3, 23, 59, 30));
+    const stop = startPageLifecycle({ refresh: false, onRefresh });
+    vi.advanceTimersByTime(60_000);
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(5 * 60_000);
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+    stop();
+  });
+
+  it('a refresh by the shell (resume) counts as today read: midnight does not refresh again', () => {
+    const onRefresh = vi.fn();
+    vi.setSystemTime(new Date(2026, 11, 3, 23, 58, 0));
+    const stop = startPageLifecycle({ refresh: false, onRefresh });
+    setVisibility('hidden');
+    vi.setSystemTime(new Date(2026, 11, 4, 7, 0, 0));
+    setVisibility('visible');
+    win.dispatchEvent(new Event('fg:resume'));
+    vi.advanceTimersByTime(60_000);
+    expect(onRefresh).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it('the midnight check waits while the page is hidden', () => {
+    const onRefresh = vi.fn();
+    vi.setSystemTime(new Date(2026, 11, 3, 23, 59, 30));
+    const stop = startPageLifecycle({ refresh: false, onRefresh });
+    setVisibility('hidden');
+    vi.advanceTimersByTime(120_000);
+    expect(onRefresh).not.toHaveBeenCalled();
     stop();
   });
 
