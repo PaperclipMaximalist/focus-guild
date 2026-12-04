@@ -11,6 +11,7 @@ import { forgetSessionOnFirstLaunch, startNativeAuth } from './native/auth'
 import { startShell } from './native/shell'
 import { applyDevInsets } from './native/insets'
 import { startDemoAuth, startDemoDriver } from './demo'
+import { setCurrentClerkId } from './lib/api'
 
 const PUBLISHABLE_KEY = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY as string | undefined
 
@@ -43,6 +44,21 @@ const Root = PUBLISHABLE_KEY && !isNativeApp ? (
 
 // Development only: ?inset=47,34 draws the page as a notched iPhone would.
 if (import.meta.env.DEV) applyDevInsets()
+
+// Development only, and only without Clerk: ?member=<id> runs the app as another
+// dev member, a brand-new one if the server has not met that id. Kept for the
+// tab, so the pages that follow are the same member. For trying the first-run
+// experience against a throwaway server (ci/throwaway).
+if (import.meta.env.DEV && !PUBLISHABLE_KEY) {
+  try {
+    const asked = new URLSearchParams(window.location.search).get('member')
+    if (asked) sessionStorage.setItem('fg:dev-member', asked)
+    const member = sessionStorage.getItem('fg:dev-member')
+    if (member && /^[\w-]{1,64}$/.test(member)) setCurrentClerkId(member)
+  } catch {
+    // No session storage: the usual dev member.
+  }
+}
 
 if (isNativeApp) {
   // The app's shell first (html.native, status bar, launch screen, keyboard,
