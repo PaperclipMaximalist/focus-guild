@@ -265,3 +265,43 @@ It was seeded by `../seed.mjs`. v3-new1 and v3-new2 are brand-new members.
 
 Specs: spec1.json, spec2.json (mk2.js), spec3.json (mk3.js) in the folder
 above.
+
+## Director's notes for round 4 (2026-12-04 03:00)
+
+Checked by the director after the verifier: server tsc clean, 882 tests;
+client tsc and eslint clean, 842 tests; production build passes. Committed as
+`34ca15f` (and `fe736c1` for the manifest doc).
+
+Decisions on the open asks above, for round 4's triage:
+
+1. Tock's bubble over the header rank on phones: accepted as it is. The bubble
+   may cover the rank for its few seconds; it must never cover a page title or
+   a control. A tap on the bubble closes it.
+2. Toasts over the floating + on phones: fix. While a toast shows, the + moves
+   up above it (or the toast sits above the +); neither covers the other, and
+   neither covers the tab bar.
+3. The + over the Plan's month calendar on phones: fix with bottom room for
+   the +, as Today got.
+4. "Why this?" should lead with the server's reason: fix
+   (`client/src/lib/blockDetail.ts` goes into a package).
+5. Unused code (`takePendingNewQuest()` in Today, `DoneRow` in
+   QuestListRows.tsx): remove.
+8. One place for the energy words: move them to `lib/names.ts`.
+
+Seen by the director in pictures:
+
+- The two "8"s on Today: the heading must count the same thing as Tock's ring
+  or use different words. Decision: the heading says how many are planned for
+  today ("6 planned today · 1 late · 2 done"), and Quests keeps its own count
+  of every open quest with words that say so ("8 open").
+- The Plan labels every quest row "Deep work", also a ten-minute phone call.
+  Either the label is true (comes from the quest's load) or it goes.
+- A member who changes timezone (opened with the picture tool's new `tz`
+  option: a plan made in Los Angeles, read in London at 10:44): the plan keeps
+  its old instants, so the day's work shows from 5:00 PM and "Next" is six
+  hours away while the card says 5h 45m of today is free. The plan should be
+  re-made when the zone it was planned in is not the zone it is read in.
+- Every round 3 walk happened between midnight and 3 AM local time, so the
+  daytime paths (a block that is on now, a missed block, late in the
+  afternoon, the evening) have not been walked. Round 4's testers use the
+  `tz` option to live at other times of day.
