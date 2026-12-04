@@ -70,11 +70,13 @@ Whatever is not a setting is the title.
 | `tedious:70` | Tediousness | 0–100 (%) | 40 |
 | `setup:30` | Setup cost | 0–100 (%) | 30 |
 | `urgency:1.5` | Urgency multiplier | 0.5–3 | 1 |
-| `repeat:daily` | Daily round | `daily` | one-off |
+| `repeat:daily` | Routine, and the days it comes round | `daily` · `weekdays` · `weekends` · `mon,thu` · `3d` (every 3 days) · `2w:thu` (every 2 weeks, on Thursday) · `weekly` (this weekday) | one-off |
+| `in one go` | One sitting: never split into pieces | `in one go` · `in one sitting` · `nosplit` | may be split |
 | `track:hours` | Hour log | `hours` | an ordinary quest |
 | `logged:1h30m` | Time already spent | `45m` · `2h` · `1h30m` | none |
 
-The first fourteen are the Jot bar's grammar and work there too. `track:hours`
+The first fifteen are the Jot bar's grammar and work there too (it also reads
+`every mon, thu`, `every day` and `every 3 days` for a routine). `track:hours`
 and `logged:` belong to the manifest only.
 
 Details that matter when writing one by machine:
@@ -90,8 +92,13 @@ Details that matter when writing one by machine:
   export quotes a title only when it would not survive bare.
 - **Hour logs.** `track:hours` makes a quest with no estimate, for things with no
   finish line; time is written down as it is spent. It takes no duration (one is
-  dropped, with a note), has no steps, cannot be a step, and cannot repeat daily.
-- **Rounds.** `repeat:daily` has no steps and cannot be a step.
+  dropped, with a note), has no steps, cannot be a step, and cannot be a routine.
+- **Routines.** `repeat:` makes a routine: a quest that comes round again,
+  every day (`repeat:daily`) or on the days given. The days are imported as
+  written. A routine has no steps and cannot be a step (on a step the repeat is
+  dropped, with a note).
+- **In one go.** `in one go` marks a quest that must be done in one sitting; the
+  planner never splits it.
 - **A quest with steps** needs no duration: its time is the sum of its steps.
 - **Nothing is inherited.** A step does not take its quest's tags, category or
   deadline. Say them on the step if they apply.
@@ -119,7 +126,10 @@ Details that matter when writing one by machine:
       ]
     },
     { "title": "Piano practice", "trackHours": true, "loggedMinutes": 750, "tags": ["music"] },
-    { "title": "Stretch", "estimatedMinutes": 10, "isRecurring": true, "preferredHour": 7 }
+    { "title": "Stretch", "estimatedMinutes": 10, "isRecurring": true, "preferredHour": 7 },
+    { "title": "Gym", "estimatedMinutes": 45, "isRecurring": true,
+      "repeat": { "kind": "weekly", "days": [1, 4] }, "line": 12 },
+    { "title": "Mock exam", "estimatedMinutes": 90, "oneSitting": true }
   ]
 }
 ```
@@ -140,12 +150,15 @@ Details that matter when writing one by machine:
 | `minChunkMin`, `maxChunkMin` | 5–480 | `min:`, `max:` |
 | `tediousness`, `setupCost` | 0–1 (the text form's percentage ÷ 100) | `tedious:`, `setup:` |
 | `urgencyMult` | 0–5 | `urgency:` |
-| `isRecurring` | boolean | `repeat:daily` |
+| `isRecurring` | boolean | `repeat:` |
+| `repeat` | a routine's days: `{ "kind": "weekly", "days": [1, 4] }` (0 = Sunday … 6 = Saturday; optional `"every": 2` and `"from": "YYYY-MM-DD"` for every other week) or `{ "kind": "interval", "every": 3, "from": "YYYY-MM-DD" }`; `null` or left out = every day. Only with `isRecurring` (or alone, which makes a routine). | `repeat:mon,thu`, `repeat:3d` |
+| `oneSitting` | boolean | `in one go` |
+| `line` | integer ≥ 1: the line of the pasted text the quest came from. Not stored; a problem names it ("Line 7 (Write the report): …") instead of its place in the list. The app's importer sends it for every quest and step. | (where the line is) |
 | `steps` | array of the same, two levels deep at most | indented lines |
 
 Unknown keys are refused, not ignored, so a misspelt field or a fourth tier is an
 error with its path (`quests[0].steps[1]: …`) and not a quiet loss. The rules for
-hour logs and rounds are the same as in the text form, and here they are errors.
+hour logs and routines are the same as in the text form, and here they are errors.
 
 `"dryRun": true` checks the manifest and answers with what it would make
 (`wouldCreate` and the counts) without making anything. A program should send
@@ -181,6 +194,9 @@ quests), with these known limits:
 - A stored shortest session above 50m with no longest is written with a longest
   equal to it.
 - Deadlines are written in local time to the minute.
+- A routine every 2 to 4 weeks, or every N days, is written without the day it
+  started from (`repeat:2w:thu`, `repeat:3d`); read back, it counts from the day
+  of the import.
 
 ## Changing the format
 
