@@ -29,7 +29,8 @@ So: deploying the fixed version is asked for, after five walk-and-fix rounds.
 - [x] 1. Quests not showing: diagnosed (round 1, 88 findings: `round1-findings.json`, decisions: `round1-decisions.md`).
 - [x] 2. Deploy process: healthy (GitHub shows Vercel and Railway deployed 4c265c7; live `/health` reports it). The redesign never showed because it was never pushed.
 - [x] Round 1 fixes (wave 1, twelve fixers): done and committed as `eaa7e9a` (server 733 tests, client 557, typecheck, lint, production build all pass; looked at Today, Quests, the Route, the editor in pictures).
-- [ ] Round 2: BUILD RUNNING since 2026-12-03 22:10 (run `wf_02753237-9d1`, script `.../workflows/scripts/live-fix-round-2-build-wf_02753237-9d1.js`; contracts in `round2-plan.md`): plain navigation and names (`client/src/lib/names.ts`), busy entries, days off, the loose ends from round 1, Tock built into the app. THEN: read reports, run all checks, look in pictures, mount anything left, commit; then the round 2 WALK (worker on a phone, student on a laptop, a newcomer, navigation) on the fixed build, decide, fix, commit.
+- [x] Round 2 build: done and committed as `7ae6b17` (plain names and navigation, busy times, days off, Tock in the app; server 815 tests, client 689, typecheck, lint, build pass). Known gaps: `round2-leftovers.md`.
+- [ ] Round 2 walk + round 3 fixes: ONE chained workflow per round from here (walk by five testers, triage, fixers, verifier): script `live-fix-iteration`, run with args {round: 3}. After it: read `round3-decisions.md` and the verifier's report, run the checks myself, look in pictures, commit.
 - [ ] Round 3: walk, fix, commit.
 - [ ] Round 4: walk, fix, commit.
 - [ ] Round 5: walk, fix, commit.
