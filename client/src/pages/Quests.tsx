@@ -1,27 +1,81 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+/**
+ * Quests: one place that lists everything a member owns.
+ *
+ * The one-line box at the top (the same as Today's), then one search, the
+ * order and the tags, then the groups (questGroups.ts):
+ *
+ *   Late      open quests past their deadline, marked with how late
+ *   Active    the rest of the open quests
+ *   Routines  the quests that come round, with their repeat rule in words
+ *   Later     put off with "Not today", with Bring back
+ *   Done      finished quests by day, with Not done
+ *
+ * Every open quest is in exactly one group, so the counts add up. Nothing
+ * says "no quests" until the list has loaded (the store's `loaded`); a load
+ * that fails says so and offers Try again, and a failed refresh keeps the
+ * list that is showing.
+ */
+
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useQuestStore } from '../store/useQuestStore';
+import { useUserStore } from '../store/useUserStore';
+import { useAchievementsStore } from '../store/useAchievementsStore';
 import { useCompleteQuest } from '../lib/useCompleteQuest';
 import { useToastStore } from '../components/toastStore';
 import { QuestCard } from '../components/QuestCard';
 import { QuestModal } from '../components/QuestModal';
 import { QuestDetail } from '../components/QuestDetail';
 import { HourLogs } from '../components/HourLogs';
-import { api, type Quest } from '../lib/api';
+import { QuickAddBar } from '../components/QuickAddBar';
+import { DoneRow, LaterRow, RoutineRow } from '../components/QuestListRows';
+import { api, errorText, type Quest } from '../lib/api';
+import { planInputsChanged } from '../lib/planEvents';
 import { QUEST_MODAL_OPEN } from '../lib/questEditor';
+import { groupQuests, tagCounts as countTags, type Sort } from './questGroups';
+import { pushedDeadline, pushLabel } from './pushDate';
 import { Link } from 'react-router-dom';
-import { Check, Hourglass, ListPlus, MapIcon, Plus, Search, SquareCheck, Trash2, X } from 'lucide-react';
+import { Check, Hourglass, ListPlus, MapIcon, Plus, Search, SquareCheck, Trash2, TriangleAlert, Undo2, X } from 'lucide-react';
 
-type Sort = 'priority' | 'deadline' | 'created' | 'title';
+/** A group's heading, with how many are in it. */
+function Group({ id, title, count, children, note }: { id: string; title: string; count: number; children: ReactNode; note?: ReactNode }) {
+  return (
+    <section aria-labelledby={id}>
+      <div className="mb-2 flex items-baseline gap-2">
+        <h2 id={id} className="section-label flex-1">
+          {title} <span className="tnum opacity-80">{count}</span>
+        </h2>
+        {note}
+      </div>
+      <div className="panel rows overflow-hidden">
+        <AnimatePresence initial={false}>{children}</AnimatePresence>
+      </div>
+    </section>
+  );
+}
 
 export default function Quests() {
-  const { quests, load, removeWithUndo } = useQuestStore();
+  const {
+    quests,
+    recurring,
+    completed,
+    loaded,
+    loading,
+    error,
+    load,
+    loadRecurring,
+    loadCompleted,
+    removeWithUndo,
+    bringBack,
+    uncomplete,
+  } = useQuestStore();
   const complete = useCompleteQuest();
   const pushToast = useToastStore((s) => s.push);
 
   const [editing, setEditing] = useState<Quest | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
-  const [detail, setDetail] = useState<Quest | null>(null);
+  /** The quest whose sheet is open, and the step it opened on (from a step's row). */
+  const [detail, setDetail] = useState<{ quest: Quest; step: Quest | null } | null>(null);
 
   // Filtering / sorting / selection state
   const [search, setSearch] = useState('');
@@ -33,9 +87,12 @@ export default function Quests() {
   const [selecting, setSelecting] = useState(false);
   const searchRef = useRef<HTMLInputElement | null>(null);
 
+  // Every list the page shows: open quests, routines and finished ones.
   useEffect(() => {
-    load();
-  }, [load]);
+    void load();
+    void loadRecurring();
+    void loadCompleted();
+  }, [load, loadRecurring, loadCompleted]);
 
   const openNew = () => {
     setEditing(null);
@@ -58,7 +115,7 @@ export default function Quests() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const tag = (document.activeElement as HTMLElement | null)?.tagName;
-      if (e.key === '/' && tag !== 'INPUT' && tag !== 'TEXTAREA') {
+      if (e.key === '/' && tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') {
         e.preventDefault();
         searchRef.current?.focus();
       }
@@ -67,51 +124,24 @@ export default function Quests() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  // Distinct tags across all quests, sorted by frequency desc.
-  const tagCounts = useMemo(() => {
-    const m = new Map<string, number>();
-    quests.forEach((q) => (q.tags ?? []).forEach((t) => m.set(t, (m.get(t) ?? 0) + 1)));
-    return [...m.entries()].sort((a, b) => b[1] - a[1]);
-  }, [quests]);
+  const tagCounts = useMemo(() => countTags([quests, recurring, completed]), [quests, recurring, completed]);
 
-  // Filtered + sorted list
-  const visible = useMemo(() => {
-    const needle = search.trim().toLowerCase();
-    const list = quests.filter((q) => {
-      if (needle && !q.title.toLowerCase().includes(needle)) return false;
-      if (activeTags.size > 0) {
-        const qTags = q.tags ?? [];
-        for (const t of activeTags) if (!qTags.includes(t)) return false;
-      }
-      return true;
-    });
-    return list.sort((a, b) => {
-      switch (sort) {
-        case 'deadline': {
-          const ad = a.deadline ? new Date(a.deadline).getTime() : Infinity;
-          const bd = b.deadline ? new Date(b.deadline).getTime() : Infinity;
-          return ad - bd;
-        }
-        case 'created':
-          return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
-        case 'title':
-          return a.title.localeCompare(b.title);
-        case 'priority':
-        default:
-          return (b.priorityScore ?? 0) - (a.priorityScore ?? 0);
-      }
-    });
-  }, [quests, search, activeTags, sort]);
+  const groups = useMemo(
+    () => groupQuests({ quests, recurring, completed }, { search, tags: activeTags, sort }),
+    [quests, recurring, completed, search, activeTags, sort],
+  );
+  /** The rows a bulk action can pick: open quests that are on today's list. */
+  const pickable = useMemo(() => [...groups.late, ...groups.active], [groups]);
 
-  // Keep `selected` pruned to currently-visible ids
-  // (set while rendering, whenever the visible list changes)
-  const [prevVisible, setPrevVisible] = useState(visible);
-  if (prevVisible !== visible) {
-    setPrevVisible(visible);
-    const visibleIds = new Set(visible.map((q) => q.id));
+  // Keep `selected` pruned to currently-pickable ids
+  // (set while rendering, whenever the list changes)
+  const [prevPickable, setPrevPickable] = useState(pickable);
+  if (prevPickable !== pickable) {
+    setPrevPickable(pickable);
+    const ids = new Set(pickable.map((q) => q.id));
     setSelected((prev) => {
       const next = new Set<string>();
-      prev.forEach((id) => visibleIds.has(id) && next.add(id));
+      prev.forEach((id) => ids.has(id) && next.add(id));
       return next.size === prev.size ? prev : next;
     });
   }
@@ -135,13 +165,37 @@ export default function Quests() {
   };
 
   const selectAll = () => {
-    setSelected(new Set(visible.map((q) => q.id)));
+    setSelected(new Set(pickable.map((q) => q.id)));
   };
 
   const clearSelection = () => setSelected(new Set());
 
   const handleComplete = async (id: string) => {
     await complete(id);
+  };
+
+  const handleBringBack = async (q: Quest) => {
+    try {
+      await bringBack(q.id);
+      pushToast({ icon: Undo2, title: 'Back for today', sub: `${q.title} is on today's list again`, variant: 'xp' });
+    } catch (err) {
+      pushToast({ icon: TriangleAlert, title: "Couldn't bring it back", sub: errorText(err), variant: 'error' });
+      throw err;
+    }
+  };
+
+  /** Reopen a finished quest: the store reloads the lists; the XP it gave is taken back. */
+  const handleNotDone = async (q: Quest) => {
+    try {
+      const back = await uncomplete(q.id);
+      useUserStore.getState().applyXPGain(back.totalXP, back.currentStreak, back.multiplier);
+      useAchievementsStore.getState().removeUnlocked(back.relockedAchievements);
+      window.dispatchEvent(new CustomEvent('fg:quest-uncompleted', { detail: { questId: q.id } }));
+      pushToast({ icon: Undo2, title: 'Not done after all', sub: `${q.title} is on your list again`, variant: 'xp' });
+    } catch (err) {
+      pushToast({ icon: TriangleAlert, title: "Couldn't reopen it", sub: errorText(err), variant: 'error' });
+      throw err;
+    }
   };
 
   const bulkComplete = async () => {
@@ -167,18 +221,66 @@ export default function Quests() {
     clearSelection();
   };
 
+  // A week from now for a late quest (never another date in the past); a week on for one still ahead.
   const bulkExtend = async (days: number) => {
     if (selected.size === 0) return;
+    const ids = [...selected];
+    const byId = new Map(quests.map((q) => [q.id, q]));
     setBulkBusy(true);
     try {
-      await Promise.all([...selected].map((id) => api.quests.extendDeadline(id, days)));
+      const results = await Promise.allSettled(
+        ids.map((id) => api.quests.update(id, { deadline: pushedDeadline(byId.get(id)?.deadline ?? null, days).toISOString() })),
+      );
+      const moved = results.filter((r) => r.status === 'fulfilled').length;
       await load();
-      pushToast({ icon: Hourglass, title: `Extended ${selected.size}`, sub: `+${days}d`, variant: 'xp' });
-      clearSelection();
+      if (moved > 0) planInputsChanged('quest-edited');
+      if (moved === ids.length) {
+        pushToast({ icon: Hourglass, title: `Moved ${moved}`, sub: `Each deadline is ${days} days later`, variant: 'xp' });
+        clearSelection();
+      } else {
+        pushToast({ icon: TriangleAlert, title: `Moved ${moved} of ${ids.length}`, sub: 'The rest kept their dates. Try again.', variant: 'error' });
+      }
     } finally {
       setBulkBusy(false);
     }
   };
+
+  const openEdit = (q: Quest) => {
+    setEditing(q);
+    setModalOpen(true);
+  };
+
+  /** The sheet shows the latest copy of its quest, so counts and status move with the lists. */
+  const sheetQuest = detail
+    ? (quests.find((q) => q.id === detail.quest.id) ?? recurring.find((q) => q.id === detail.quest.id) ?? detail.quest)
+    : null;
+
+  const filtering = search.trim() !== '' || activeTags.size > 0;
+  const { shown, total } = groups;
+  const countLine = !loaded
+    ? loading
+      ? 'Loading your quests…'
+      : ''
+    : filtering
+      ? `${shown.all} of ${total.all} shown`
+      : `${total.open} open · ${total.done} done`;
+
+  const questRow = (quest: Quest) => (
+    <div key={quest.id} data-quest-id={quest.id}>
+      <QuestCard
+        quest={quest}
+        selecting={selecting}
+        selected={selected.has(quest.id)}
+        onToggleSelect={() => toggleSelect(quest.id)}
+        onComplete={() => handleComplete(quest.id)}
+        onEdit={() => openEdit(quest)}
+        onOpen={() => setDetail({ quest, step: null })}
+        onOpenStep={(step) => setDetail({ quest, step })}
+        onDelete={() => removeWithUndo(quest.id)}
+        onStepsChanged={load}
+      />
+    </div>
+  );
 
   return (
     <div className="page flex flex-col gap-4">
@@ -186,10 +288,8 @@ export default function Quests() {
       <header className="flex flex-wrap items-center gap-2">
         <div className="min-w-0 flex-1 max-sm:basis-full">
           <h1 className="page-title">Quests</h1>
-          <p className="tnum mt-1 text-[13px] text-(--color-muted)">
-            {visible.length === quests.length
-              ? `${quests.length} active`
-              : `${visible.length} of ${quests.length} shown`}
+          <p className="tnum mt-1 text-[13px] text-(--color-muted)" aria-live="polite">
+            {countLine}
           </p>
         </div>
         <button
@@ -209,6 +309,11 @@ export default function Quests() {
         </button>
       </header>
 
+      {/* The same one-line box as Today: "Write report 2h by fri #work !high". */}
+      <div className="-mt-3">
+        <QuickAddBar />
+      </div>
+
       {/* Search + sort */}
       <div className="flex items-center gap-2">
         <div className="relative min-w-0 flex-1">
@@ -218,15 +323,15 @@ export default function Quests() {
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search quests"
-            aria-label="Search quests"
+            placeholder="Search all quests"
+            aria-label="Search all quests, routines and finished ones"
             className="form-input pl-9"
           />
         </div>
         <select
           value={sort}
           onChange={(e) => setSort(e.target.value as Sort)}
-          aria-label="Sort by"
+          aria-label="Order of active quests"
           className="form-input w-auto shrink-0"
         >
           <option value="priority">By priority</option>
@@ -264,70 +369,137 @@ export default function Quests() {
         </div>
       )}
 
-      {selecting && visible.length > 0 && (
-        <p className="text-[13px] text-(--color-muted)">
-          Tap quests to pick them.{' '}
-          <button onClick={selectAll} className="font-semibold text-(--color-text) underline underline-offset-2">
-            Select all {visible.length}
-          </button>
-        </p>
+      {/* A load that failed: before the first one succeeds there is nothing to show but this. */}
+      {error && (
+        <div className="panel px-4 py-3 text-sm" role="alert">
+          <p className="font-semibold">{loaded ? "Couldn't refresh your quests." : "Couldn't load your quests."}</p>
+          <p className="mt-1 text-(--color-muted)">
+            {error}{' '}
+            <button
+              type="button"
+              onClick={() => void load()}
+              disabled={loading}
+              className="font-semibold text-(--color-text) underline underline-offset-2 disabled:opacity-50"
+            >
+              {loading ? 'Trying…' : 'Try again'}
+            </button>
+          </p>
+        </div>
       )}
 
-      <section>
-        {visible.length > 0 && (
-          <div className="panel rows overflow-hidden">
-            <AnimatePresence initial={false}>
-              {visible.map((quest) => (
-                <div key={quest.id} data-quest-id={quest.id}>
-                  <QuestCard
-                    quest={quest}
-                    selecting={selecting}
-                    selected={selected.has(quest.id)}
-                    onToggleSelect={() => toggleSelect(quest.id)}
-                    onComplete={() => handleComplete(quest.id)}
-                    onEdit={() => {
-                      setEditing(quest);
-                      setModalOpen(true);
-                    }}
-                    onOpen={() => setDetail(quest)}
-                    onDelete={() => removeWithUndo(quest.id)}
-                    onStepsChanged={load}
-                  />
+      {!loaded && !error && (
+        <div className="panel rows overflow-hidden" aria-busy="true" aria-label="Loading your quests">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="px-3.5 py-3">
+              <div className="skeleton h-4 w-3/5" />
+              <div className="skeleton mt-2 h-3 w-2/5" />
+            </div>
+          ))}
+        </div>
+      )}
+
+      {loaded && (
+        <>
+          {selecting && pickable.length > 0 && (
+            <p className="text-[13px] text-(--color-muted)">
+              Tap quests to pick them.{' '}
+              <button onClick={selectAll} className="font-semibold text-(--color-text) underline underline-offset-2">
+                Select all {pickable.length}
+              </button>
+            </p>
+          )}
+
+          {groups.late.length > 0 && (
+            <Group id="quests-late" title="Late" count={shown.late} note={<span className="text-[12px] text-(--color-muted)">Past their deadline</span>}>
+              {groups.late.map(questRow)}
+            </Group>
+          )}
+
+          {groups.active.length > 0 && (
+            <Group id="quests-active" title="Active" count={shown.active}>
+              {groups.active.map(questRow)}
+            </Group>
+          )}
+
+          {groups.routines.length > 0 && (
+            <Group id="quests-routines" title="Routines" count={shown.routines}>
+              {groups.routines.map((q) => (
+                <RoutineRow
+                  key={q.id}
+                  quest={q}
+                  onComplete={() => complete(q.id, { daily: true, sub: 'Routine done' })}
+                  onOpen={() => setDetail({ quest: q, step: null })}
+                />
+              ))}
+            </Group>
+          )}
+
+          {groups.later.length > 0 && (
+            <Group id="quests-later" title="Later" count={shown.later} note={<span className="text-[12px] text-(--color-muted)">Back tomorrow</span>}>
+              {groups.later.map((q) => (
+                <LaterRow key={q.id} quest={q} onBringBack={() => handleBringBack(q)} onOpen={() => setDetail({ quest: q, step: null })} />
+              ))}
+            </Group>
+          )}
+
+          {groups.done.length > 0 && (
+            <section aria-labelledby="quests-done" className="flex flex-col gap-2">
+              <h2 id="quests-done" className="section-label">
+                Done <span className="tnum opacity-80">{shown.done}</span>
+              </h2>
+              {groups.done.map((day) => (
+                <div key={day.key}>
+                  <h3 className="mb-1.5 text-[13px] font-semibold text-(--color-muted)">
+                    {day.label} <span className="tnum font-normal">· {day.quests.length}</span>
+                  </h3>
+                  <div className="panel rows overflow-hidden">
+                    <AnimatePresence initial={false}>
+                      {day.quests.map((q) => (
+                        <DoneRow key={q.id} quest={q} onNotDone={() => handleNotDone(q)} />
+                      ))}
+                    </AnimatePresence>
+                  </div>
                 </div>
               ))}
-            </AnimatePresence>
-          </div>
-        )}
+            </section>
+          )}
 
-        {visible.length === 0 && (
-          <div className="panel px-6 py-12 text-center">
-            {quests.length === 0
-              ? <><div className="line-spot mb-3" aria-hidden /><MapIcon size={40} strokeWidth={1.5} className="spot-fallback mx-auto mb-3 opacity-60" aria-hidden /></>
-              : <Search size={40} strokeWidth={1.5} className="mx-auto mb-3 opacity-60" aria-hidden />}
-            <p className="font-semibold" style={{ color: 'var(--color-text)' }}>
-              {quests.length === 0 ? 'No active quests yet' : 'Nothing matches'}
-            </p>
-            <p className="text-sm mt-1" style={{ color: 'var(--color-muted)' }}>
-              {quests.length === 0
-                ? 'Add one with every detail, or start from a template in the editor.'
-                : 'Try clearing filters or the search box.'}
-            </p>
-            {quests.length === 0 && (
-              <button type="button" onClick={openNew} className="btn-strong mt-4">
-                <Plus size={16} strokeWidth={2.5} aria-hidden /> New quest
-              </button>
-            )}
-          </div>
-        )}
-      </section>
+          {shown.all === 0 && (
+            <div className="panel px-6 py-12 text-center">
+              {total.all === 0
+                ? <><div className="line-spot mb-3" aria-hidden /><MapIcon size={40} strokeWidth={1.5} className="spot-fallback mx-auto mb-3 opacity-60" aria-hidden /></>
+                : <Search size={40} strokeWidth={1.5} className="mx-auto mb-3 opacity-60" aria-hidden />}
+              <p className="font-semibold" style={{ color: 'var(--color-text)' }}>
+                {total.all === 0 ? 'No quests yet' : 'Nothing matches'}
+              </p>
+              <p className="text-sm mt-1" style={{ color: 'var(--color-muted)' }}>
+                {total.all === 0
+                  ? 'Type one in the box above, or add one with every detail.'
+                  : 'Nothing open, routine or finished matches. Clear the search or the tags.'}
+              </p>
+              {total.all === 0 ? (
+                <button type="button" onClick={openNew} className="btn-strong mt-4">
+                  <Plus size={16} strokeWidth={2.5} aria-hidden /> New quest
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearch('');
+                    setActiveTags(new Set());
+                  }}
+                  className="btn-quiet mt-4"
+                >
+                  <X size={15} aria-hidden /> Clear filters
+                </button>
+              )}
+            </div>
+          )}
+        </>
+      )}
 
       {/* Under the quests: things you log time on rather than finish. */}
-      <HourLogs
-        onEdit={(q) => {
-          setEditing(q);
-          setModalOpen(true);
-        }}
-      />
+      <HourLogs onEdit={openEdit} />
 
       {/* Bulk action bar — floats above bottom nav */}
       <AnimatePresence>
@@ -357,10 +529,11 @@ export default function Quests() {
             <button
               onClick={() => bulkExtend(7)}
               disabled={bulkBusy}
+              title={`Late ones move to ${pushLabel(pushedDeadline(null, 7))}; the rest a week later`}
               className="text-xs rounded-md px-3 py-1.5 font-semibold disabled:opacity-40"
               style={{ background: 'var(--color-gold)', color: 'var(--color-on-primary)' }}
             >
-              +7d
+              +7 days
             </button>
             <button
               onClick={bulkDelete}
@@ -384,14 +557,15 @@ export default function Quests() {
       <QuestModal open={modalOpen} onClose={() => setModalOpen(false)} editing={editing} />
       <QuestDetail
         open={!!detail}
-        quest={detail}
+        quest={sheetQuest}
+        step={detail?.step ?? null}
         onClose={() => setDetail(null)}
-        onComplete={handleComplete}
+        onComplete={(id) => {
+          const q = sheetQuest;
+          return q?.isRecurring ? complete(id, { daily: true, sub: 'Routine done' }) : handleComplete(id);
+        }}
         onEdit={() => {
-          if (detail) {
-            setEditing(detail);
-            setModalOpen(true);
-          }
+          if (sheetQuest) openEdit(sheetQuest);
           setDetail(null);
         }}
       />

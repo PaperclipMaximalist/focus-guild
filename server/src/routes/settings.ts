@@ -18,6 +18,17 @@ import { getOverrides, type SchedulerOverrides } from '../lib/userConfig.js';
 
 export const settings = new Hono();
 
+/** Settings keys the Route owns: the "time available" slider and the rests in its menu. */
+export const ROUTE_OWNED_KEYS = ['availableUntil', 'gapMin', 'breakMin', 'breakEveryMin'] as const;
+
+/** The Route-owned values in a member's stored settings, to carry through a save or a reset. */
+export function routeOwned(stored: unknown): Record<string, unknown> {
+  const before = typeof stored === 'object' && stored !== null && !Array.isArray(stored) ? (stored as Record<string, unknown>) : {};
+  const kept: Record<string, unknown> = {};
+  for (const key of ROUTE_OWNED_KEYS) if (before[key] !== undefined) kept[key] = before[key];
+  return kept;
+}
+
 // Legacy 9-knob weights — still accepted so persisted overrides from the
 // pre-revamp scorer don't 400 on save, but the planner ignores them.
 const WeightsSchema = z
@@ -100,10 +111,10 @@ settings.get('/', (c) => {
 
 settings.put('/', async (c) => {
   const user = c.get('user');
-  const parsed = OverridesSchema.safeParse(await c.req.json());
+  const parsed = OverridesSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) {
     return c.json(
-      { success: false, error: { code: 'BAD_REQUEST', message: parsed.error.message } },
+      { success: false, error: { code: 'BAD_REQUEST', message: 'Some settings could not be saved: a value is out of range. Check the fields and try again.' } },
       400,
     );
   }
@@ -117,11 +128,7 @@ settings.put('/', async (c) => {
   }
   // What the Route owns (the "time available" slider, the rests in its menu)
   // keeps its value through a Settings save.
-  const before = (user.schedulerSettings ?? {}) as Record<string, unknown>;
-  const kept: Record<string, unknown> = {};
-  for (const key of ['availableUntil', 'gapMin', 'breakMin', 'breakEveryMin']) {
-    if (before[key] !== undefined) kept[key] = before[key];
-  }
+  const kept = routeOwned(user.schedulerSettings);
   await db.user.update({
     where: { id: user.id },
     data: { schedulerSettings: { ...overrides, ...kept } as object },
@@ -129,11 +136,15 @@ settings.put('/', async (c) => {
   return c.json({ success: true, data: { overrides } });
 });
 
+// DELETE /settings: "Reset all" puts the Settings page's own values back to
+// the defaults. What the Route owns (the slider, the rests) is not the
+// Settings page's to reset, as with PUT (SV10).
 settings.delete('/', async (c) => {
   const user = c.get('user');
+  const kept = routeOwned(user.schedulerSettings);
   await db.user.update({
     where: { id: user.id },
-    data: { schedulerSettings: Prisma.JsonNull },
+    data: { schedulerSettings: Object.keys(kept).length ? (kept as object) : Prisma.JsonNull },
   });
   return c.json({ success: true, data: { overrides: {} } });
 });

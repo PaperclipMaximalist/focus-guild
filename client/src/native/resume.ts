@@ -8,6 +8,9 @@
  * loaders, so the page re-renders in place: no reload, no skeleton, nothing
  * the member typed is lost. Pages or stores with anything else to refresh can
  * listen for RESUME_EVENT on window.
+ *
+ * The website calls the same function from lib/webResume.ts: back on the tab
+ * after a minute, back online, or a new day.
  */
 
 import { useUserStore } from '../store/useUserStore';
@@ -28,22 +31,28 @@ export function isStale(pausedAt: number | null, now: number): boolean {
 }
 
 export function refreshAfterResume(awayMs: number): void {
-  // Signed out, or still loading the first time: nothing on screen to refresh.
-  if (!useUserStore.getState().user) return;
-
-  void useUserStore.getState().refresh();
-
-  const quests = useQuestStore.getState();
-  if (quests.quests.length || quests.recurring.length || quests.completed.length) {
-    void quests.load();
-    void quests.loadRecurring();
-    void quests.loadCompleted();
+  const userState = useUserStore.getState();
+  if (!userState.user) {
+    // The first load failed ("Can't reach the Guild"): try it again now.
+    if (userState.error && !userState.loading) void userState.init();
+    // Signed out, or still loading the first time: nothing on screen to refresh.
+    return;
   }
+
+  void userState.refresh();
+
+  // Every list a page has asked for, loaded or failed: a failed load is the
+  // one that most needs another go.
+  const quests = useQuestStore.getState();
+  if (quests.loaded || quests.error || quests.quests.length) void quests.load();
+  if (quests.recurringLoaded || quests.recurringError || quests.recurring.length) void quests.loadRecurring();
+  if (quests.completedLoaded || quests.completedError || quests.completed.length) void quests.loadCompleted();
 
   // Cheap, and Today's "checked in" state turns over with the day.
   void useCheckInStore.getState().load();
 
-  if (useScheduleStore.getState().generatedAt) void useScheduleStore.getState().fetch();
+  const schedule = useScheduleStore.getState();
+  if (schedule.generatedAt || schedule.error) void schedule.fetch();
 
   if (useTrackerStore.getState().loaded) void useTrackerStore.getState().load();
 

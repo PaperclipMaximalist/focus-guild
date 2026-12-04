@@ -6,7 +6,7 @@ import { useQuestStore } from '../store/useQuestStore';
 import { useTimerStore } from '../store/useTimerStore';
 import { PlanInsights } from '../components/PlanInsights';
 import { MiniCalendar } from '../components/MiniCalendar';
-import { api, type ScheduleBlock, type Quest, type EnergyTracePoint, type PlanRests } from '../lib/api';
+import { api, errorText, type ScheduleBlock, type Quest, type EnergyTracePoint, type PlanRests } from '../lib/api';
 import { AvailableTime } from '../components/AvailableTime';
 import { AddTimeNow } from '../components/AddTimeNow';
 import { formatDayAndTime, formatMinutes } from '../lib/formatters';
@@ -17,7 +17,12 @@ import { shortfallLine, type ShortfallChoice } from '../lib/shortfall';
 import { blockDetail } from '../lib/blockDetail';
 import { sameDay as sameDayD, dayKey } from '../lib/date';
 import { sfxStart } from '../lib/sfx';
-import { ArrowDown, ArrowUp, BatteryMedium, CalendarClock, CalendarDays, ChevronDown, ChevronUp, Clock9, CloudSun, Coffee, Diamond, Ellipsis, Lightbulb, Minus, Pin, Play, Plus, RefreshCw, Repeat, RotateCw, Scissors, Timer, TriangleAlert, X } from 'lucide-react';
+import { QuickAddBar } from '../components/QuickAddBar';
+import { useToastStore } from '../components/toastStore';
+import { useCompleteQuest } from '../lib/useCompleteQuest';
+import { isCurrent } from '../lib/questState';
+import { missedStops, pastOutcome, replanReasonOnOpen, type PastOutcome } from '../store/routePlan';
+import { ArrowDown, ArrowUp, BatteryMedium, CalendarClock, CalendarDays, Check, ChevronDown, ChevronUp, Clock9, CloudSun, Coffee, Diamond, Ellipsis, Lightbulb, Minus, MoonStar, Pin, Play, Plus, RefreshCw, Repeat, RotateCw, Scissors, Timer, TriangleAlert, X } from 'lucide-react';
 
 // ─── Layout constants ─────────────────────────────────────────────────────────
 
@@ -32,6 +37,8 @@ const ROUTINE_MAX_PX = 50;
 const RAIL_PX = 58;
 /** Number of days in the day-chip strip (today + 2). */
 const DAY_TABS = 3;
+/** How long the quiet "Plan updated" line stays. */
+const NOTICE_MS = 8000;
 
 
 // One hue per category, validated as a set against the dark surface: the
@@ -195,6 +202,10 @@ interface BlockTileProps {
   isSelected: boolean;
   onSelect: () => void;
   onQuickDelete: () => void;
+  /** A past quest stop: finished (Done) or not (Missed). Null keeps the clock's word. */
+  outcome: PastOutcome | null;
+  /** Tick the stop's quest done; absent when the row has nothing to tick. Rejects to put the tick back. */
+  onTick?: () => Promise<unknown>;
   draggable: boolean;
   isDragOver: boolean;
   isDragging: boolean;
@@ -213,6 +224,8 @@ function BlockTile({
   isSelected,
   onSelect,
   onQuickDelete,
+  outcome,
+  onTick,
   draggable,
   isDragOver,
   isDragging,
@@ -239,7 +252,29 @@ function BlockTile({
   const showRemove = !isPast && !isActive && draggable;
   // A routine is always fixed in place; the pin is for work the user pinned.
   const showPin = !!block.locked && !isRoutine && !showRemove;
-  const board = boardStatus(block, quest?.deadline, now);
+  // A past stop says what happened to it, not only that its time went by.
+  const board =
+    outcome === 'done'
+      ? { label: 'Done', tone: 'ok' as const }
+      : outcome === 'missed'
+        ? { label: 'Missed', tone: 'warn' as const }
+        : boardStatus(block, quest?.deadline, now);
+  const questDone = quest?.status === 'COMPLETE';
+  // Ticked the moment it is tapped; the server catches up behind it (as on a quest row).
+  const [ticked, setTicked] = useState(false);
+  // The quest changed under the row (finished, or taken back with Undo): the quest's own state rules again.
+  const [prevQuestStatus, setPrevQuestStatus] = useState(quest?.status);
+  if (prevQuestStatus !== quest?.status) {
+    setPrevQuestStatus(quest?.status);
+    setTicked(false);
+  }
+  const showTick = block.type === 'work' && !!quest && (questDone || !!onTick);
+  const isTicked = questDone || ticked;
+  const tick = () => {
+    if (isTicked || !onTick) return;
+    setTicked(true);
+    onTick().catch(() => setTicked(false));
+  };
   const detail = isRoutine
     ? ''
     : isActive
@@ -311,23 +346,45 @@ function BlockTile({
           <div className="mt-1 text-[11px] leading-none text-(--color-muted)">{formatMinutes(block.durationMin)}</div>
         </div>
 
-        {/* Quest column */}
-        <div className="min-w-0" aria-hidden>
+        {/* Quest column. Only the tick is read out: the row's own name says the rest. */}
+        <div className="min-w-0">
           <div className="flex min-w-0 items-center gap-2">
+            {showTick && (
+              // The same tick as a quest row on Today and Quests, through the same completion.
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); tick(); }}
+                onKeyDown={(e) => e.stopPropagation()}
+                disabled={questDone}
+                title={questDone ? 'Done' : 'Complete'}
+                aria-label={questDone ? `${title} is done` : `Complete ${title}`}
+                aria-pressed={isTicked}
+                className={`quest-check relative z-10 grid h-[22px] w-[22px] shrink-0 cursor-pointer place-items-center rounded-full border-2 transition-colors disabled:cursor-default ${isTicked ? 'is-done' : ''}`}
+                style={
+                  isTicked
+                    ? { borderColor: 'var(--color-green)', background: 'var(--color-green)', color: 'var(--color-on-primary)' }
+                    : { borderColor: 'var(--color-border-strong)', color: 'var(--color-green)' }
+                }
+              >
+                <Check size={13} strokeWidth={3} className={isTicked ? '' : 'opacity-0 transition-opacity'} aria-hidden />
+              </button>
+            )}
             {isRoutine ? (
-              <Repeat size={12} className="shrink-0 text-(--color-muted)" aria-label="Round" />
+              <Repeat size={12} className="shrink-0 text-(--color-muted)" aria-hidden />
             ) : (
               // The line this quest runs on: one colour per kind of work, named in the row below.
               <span className="h-2.5 w-2.5 shrink-0 rounded-[2px]" style={{ background: hue }} aria-hidden />
             )}
             <span
+              aria-hidden
               className={`min-w-0 truncate font-semibold leading-snug ${isRoutine ? 'text-[14px] text-(--color-muted)' : 'text-[15px]'}`}
+              style={isTicked ? { color: 'var(--color-muted)', textDecoration: 'line-through' } : undefined}
             >
               {title}
             </span>
           </div>
           {!isRoutine && (
-            <div className="mt-0.5 flex min-w-0 items-center gap-2 text-[12px] text-(--color-muted)">
+            <div className="mt-0.5 flex min-w-0 items-center gap-2 text-[12px] text-(--color-muted)" aria-hidden>
               {isActive ? (
                 <span className="tnum inline-flex items-center gap-1 font-bold" style={{ color: 'var(--color-primary)' }}>
                   <Timer size={12} aria-hidden /> {formatCountdown(msRemaining)} left
@@ -740,7 +797,7 @@ function FeasibilityBanner({
 
 function SelectedDrawer({
   block, quest, status, explanation, loadingExplanation,
-  onClose, onStart, onPin, onMove, canMoveEarlier, canMoveLater, onDelete, onExplain,
+  onClose, onStart, onDone, onNotToday, onPin, onMove, canMoveEarlier, canMoveLater, onDelete, onExplain,
 }: {
   block: ScheduleBlock;
   quest: Quest | null;
@@ -749,6 +806,10 @@ function SelectedDrawer({
   loadingExplanation: boolean;
   onClose: () => void;
   onStart: () => void;
+  /** Tick the stop's quest done; absent when there is nothing to finish. */
+  onDone?: () => void;
+  /** Put the quest off until tomorrow; absent for steps, rounds and finished quests. */
+  onNotToday?: () => void;
   onPin: () => void;
   /** Move the block one place in the day's order; absent when it can't be moved at all. */
   onMove?: (dir: -1 | 1) => void;
@@ -815,17 +876,72 @@ function SelectedDrawer({
           </div>
         )}
 
+        {/* A missed stop can still be ticked: it may have been done after all. */}
+        {status === 'past' && block.type === 'work' && onDone && (
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={onDone}
+              className="min-h-11 text-sm px-4 py-1.5 rounded-md font-bold transition-transform active:scale-95"
+              style={{ background: 'var(--color-primary)', color: 'var(--color-on-primary)' }}
+            >
+              <span className="inline-flex items-center gap-1.5"><Check size={14} aria-hidden /> Done</span>
+            </button>
+          </div>
+        )}
+
         {status !== 'past' && block.type === 'work' && (
           <div className="flex flex-wrap items-center gap-2">
-            {status === 'upcoming' && (
+            {/* The stop that is on now: Done first, then Start. One still ahead: Start first. */}
+            {status === 'active' && onDone && (
               <button
-                onClick={onStart}
-                className="text-sm px-4 py-1.5 rounded-md font-bold transition-transform active:scale-95"
+                type="button"
+                onClick={onDone}
+                className="min-h-11 text-sm px-4 py-1.5 rounded-md font-bold transition-transform active:scale-95"
                 style={{ background: 'var(--color-primary)', color: 'var(--color-on-primary)' }}
+              >
+                <span className="inline-flex items-center gap-1.5"><Check size={14} aria-hidden /> Done</span>
+              </button>
+            )}
+            {quest && quest.status !== 'COMPLETE' && (
+              <button
+                type="button"
+                onClick={onStart}
+                className="min-h-11 text-sm px-4 py-1.5 rounded-md font-bold transition-transform active:scale-95"
+                style={
+                  status === 'upcoming'
+                    ? { background: 'var(--color-primary)', color: 'var(--color-on-primary)' }
+                    : { border: '1px solid var(--color-border)', color: 'var(--color-text)' }
+                }
               >
                 <span className="inline-flex items-center gap-1.5"><Play size={14} aria-hidden /> Start</span>
               </button>
             )}
+            {status === 'upcoming' && onDone && (
+              <button
+                type="button"
+                onClick={onDone}
+                className="min-h-11 text-sm px-4 py-1.5 rounded-md font-bold border transition-transform active:scale-95"
+                style={{ borderColor: 'var(--color-border)', color: 'var(--color-text)' }}
+              >
+                <span className="inline-flex items-center gap-1.5"><Check size={14} aria-hidden /> Done</span>
+              </button>
+            )}
+            {onNotToday && (
+              <button
+                type="button"
+                onClick={onNotToday}
+                className="min-h-11 text-sm px-3 py-1.5 rounded-md border transition-colors"
+                style={{ borderColor: 'var(--color-border)', color: 'var(--color-text)' }}
+              >
+                <span className="inline-flex items-center gap-1.5"><MoonStar size={14} aria-hidden /> Not today</span>
+              </button>
+            )}
+          </div>
+        )}
+
+        {status !== 'past' && block.type === 'work' && (
+          <div className="mt-2 flex flex-wrap items-center gap-2">
             <button
               onClick={onPin}
               className="text-xs px-3 py-1.5 rounded-md border transition-colors"
@@ -880,11 +996,14 @@ function SelectedDrawer({
 // ─── Main page ────────────────────────────────────────────────────────────────
 
 export default function GuildFeed() {
-  const { schedule, blockQuests, rests, setRests, feasibilityReport, insights, generatedAt, loading, error, generate, replan, applyEdit, setActiveBlock } =
+  const { schedule, blockQuests, rests, setRests, feasibilityReport, insights, generatedAt, loaded, loading, error, notice, clearNotice, generate, replan, applyEdit, setActiveBlock, activeBlockId, markQuestStatus } =
     useScheduleStore();
   const [energyTrace, setEnergyTrace] = useState<EnergyTracePoint[]>([]);
-  const { quests, load: loadQuests } = useQuestStore();
+  const { quests, load: loadQuests, loaded: questsLoaded, notToday, bringBack } = useQuestStore();
   const startTimer = useTimerStore((s) => s.start);
+  const timingQuestId = useTimerStore((s) => s.active?.questId ?? null);
+  const completeQuest = useCompleteQuest();
+  const pushToast = useToastStore((s) => s.push);
 
   // The app-wide timer screen completes the quest, and an Undo takes a
   // completion back: either way the route re-plans around what is now true.
@@ -912,30 +1031,45 @@ export default function GuildFeed() {
     return () => clearInterval(id);
   }, []);
 
-  // Load today's plan, building one if there is none. Also the error box's Try again.
-  const loadPlan = useCallback(() => {
-    loadQuests();
-    useScheduleStore.getState().fetch().then(() => {
-      const { schedule: blocks, blockQuests, generatedAt, generate, replan } = useScheduleStore.getState();
-      if (blocks.length === 0) {
-        generate();
+  // Load today's plan. Also the error box's Try again.
+  //  - A failed read shows the error with Try again, and changes nothing: building
+  //    a new plan then would save over the stored one and lose its pins.
+  //  - A plan is built only when the read succeeded and there is none.
+  //  - An existing plan is re-made only when it is out of date (from another
+  //    day, or a stop ahead belongs to a quest finished, deleted or put off),
+  //    not on every visit; when that moves the next stop, the notice says so.
+  const [opening, setOpening] = useState(true);
+  const loadPlan = useCallback(async () => {
+    try {
+      const [read] = await Promise.all([useScheduleStore.getState().fetch(), loadQuests()]);
+      if (!read) return;
+      const s = useScheduleStore.getState();
+      if (s.schedule.length === 0) {
+        await s.generate();
         return;
       }
-      // First look of a new day: yesterday's skipped blocks are gone and
-      // today may have nothing left in it. Replan (it keeps every block that
-      // still stands) so the day opens with work in it.
-      const midnight = new Date();
-      midnight.setHours(0, 0, 0, 0);
-      // A quest ticked elsewhere (on Today) since the plan was made would
-      // still be listed as an on-time stop. The plan carries each quest's
-      // current row, so a finished one is how to tell.
-      const finished = blocks.some((b) => b.type === 'work' && b.taskId && blockQuests[b.taskId]?.status === 'COMPLETE');
-      if (!generatedAt || new Date(generatedAt).getTime() < midnight.getTime() || finished) replan();
-    });
+      const list = useQuestStore.getState();
+      // The quest list's rows are fresher than the plan's own copies, once it has loaded.
+      const lookup: Record<string, Quest | undefined> = { ...s.blockQuests };
+      if (list.loaded) for (const q of list.quests) lookup[q.id] = { ...lookup[q.id], ...q };
+      if (replanReasonOnOpen({ schedule: s.schedule, quests: lookup, generatedAt: s.generatedAt, now: Date.now() })) {
+        await s.replan({ say: true });
+      }
+    } finally {
+      setOpening(false);
+    }
   }, [loadQuests]);
   useEffect(() => {
-    loadPlan();
+    void loadPlan();
   }, [loadPlan]);
+
+  // The quiet line about the last re-plan: shown for a few seconds, and only while fresh.
+  useEffect(() => {
+    if (!notice) return;
+    const left = Math.max(0, notice.at + NOTICE_MS - Date.now());
+    const t = window.setTimeout(clearNotice, left);
+    return () => window.clearTimeout(t);
+  }, [notice, clearNotice]);
 
   // The plan's own quests first (steps and stragglers are only there), then the
   // quest list over them, since its rows are fresher and carry more.
@@ -1009,6 +1143,32 @@ export default function GuildFeed() {
     .reduce((a, b) => a + b.durationMin, 0);
   const pctDone = totalWorkMin > 0 ? Math.round((doneWorkMin / totalWorkMin) * 100) : 0;
 
+  // Past stops: Done or Missed. A stop started with the timer is not called missed.
+  const minute = Math.floor(now / 60_000) * 60_000;
+  const outcomeOpts = useMemo(() => ({ startedBlockId: activeBlockId, timingQuestId }), [activeBlockId, timingQuestId]);
+  const missed = useMemo(() => missedStops(schedule, questById, minute, outcomeOpts), [schedule, questById, minute, outcomeOpts]);
+  const [fitting, setFitting] = useState(false);
+  const fitMissed = useCallback(async () => {
+    setFitting(true);
+    const ok = await replan({ say: true });
+    setFitting(false);
+    if (!ok) return;
+    const s = useScheduleStore.getState();
+    const lookup: Record<string, Quest | undefined> = { ...s.blockQuests };
+    for (const q of useQuestStore.getState().quests) lookup[q.id] = { ...lookup[q.id], ...q };
+    if (missedStops(s.schedule, lookup, Date.now(), outcomeOpts).count > 0) {
+      useScheduleStore.setState({
+        notice: { text: 'Not all of them fit. Add time available above, or put a stop off until tomorrow.', at: Date.now() },
+      });
+    }
+  }, [replan, outcomeOpts]);
+
+  // With no open quests there is nothing to plan: say so, not "no schedule".
+  const hasOpenQuests = quests.some(isCurrent);
+  const nothingToPlan = questsLoaded && !hasOpenQuests && !schedule.some((b) => b.type === 'work');
+  // Until a read has answered, or while the first plan is being made, nothing may say "empty".
+  const planning = !error && schedule.length === 0 && (opening || !loaded || loading);
+
   const selectedBlock = selectedBlockId ? schedule.find((b) => b.id === selectedBlockId) ?? null : null;
   const selectedQuest = selectedBlock?.taskId ? questById[selectedBlock.taskId] ?? null : null;
   const selectedStatus = selectedBlock ? blockStatus(selectedBlock, now) : 'upcoming';
@@ -1042,6 +1202,45 @@ export default function GuildFeed() {
       setSelectedBlockId(null);
     },
     [applyEdit],
+  );
+
+  // Done, from a row's tick or the stop's sheet: the same completion as a quest
+  // row (XP, sounds, Undo). The stop reads Done at once; the quest store then
+  // says the plan's inputs changed, and the plan re-plans around it.
+  const handleDone = useCallback(
+    async (q: Quest) => {
+      await completeQuest(q.id, q.isRecurring ? { daily: true } : undefined);
+      markQuestStatus(q.id, 'COMPLETE');
+    },
+    [completeQuest, markQuestStatus],
+  );
+
+  const handleNotToday = useCallback(
+    async (q: Quest) => {
+      setSelectedBlockId(null);
+      try {
+        await notToday(q.id);
+      } catch (e) {
+        pushToast({ icon: TriangleAlert, title: 'Could not put it off', sub: errorText(e), variant: 'error' });
+        return;
+      }
+      markQuestStatus(q.id, 'NOT_TODAY');
+      pushToast({
+        icon: MoonStar,
+        title: `${q.title} is off today’s route`,
+        sub: 'It is back tomorrow.',
+        variant: 'xp',
+        action: {
+          label: 'Undo',
+          run: () => {
+            bringBack(q.id)
+              .then(() => markQuestStatus(q.id, 'ACTIVE'))
+              .catch((e: unknown) => pushToast({ icon: TriangleAlert, title: 'Could not bring it back', sub: errorText(e), variant: 'error' }));
+          },
+        },
+      });
+    },
+    [notToday, bringBack, markQuestStatus, pushToast],
   );
 
   const handleDrop = useCallback(
@@ -1118,7 +1317,11 @@ export default function GuildFeed() {
           <span className="tnum shrink-0 text-[13px] text-(--color-muted)">
             {totalWorkMin > 0
               ? `${Math.round(totalWorkMin / 60 * 10) / 10}h of work today · ${pctDone}% done`
-              : 'No work planned today'}
+              : planning
+                ? 'Plotting your route…'
+                : error && schedule.length === 0
+                  ? 'Route not loaded yet'
+                  : 'No work planned today'}
           </span>
           <div className="h-1 flex-1 overflow-hidden rounded-full bg-(--color-surface2)">
             <motion.div
@@ -1131,8 +1334,31 @@ export default function GuildFeed() {
           </div>
         </div>
 
+        {/* What the last re-plan changed, said once and quietly. Always in the page, so a screen reader hears it change. */}
+        <p role="status" aria-live="polite" className="-mt-3 mb-3 min-h-0 text-[13px] text-(--color-muted) empty:hidden">
+          {notice ? notice.text : ''}
+        </p>
+
         <EnergyMeterStrip trace={energyTrace} />
         <AvailableTime className="mb-4" />
+
+        {missed.count > 0 && (
+          <div
+            className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg p-3"
+            style={{
+              background: 'color-mix(in srgb, var(--color-gold) 10%, transparent)',
+              border: '1px solid color-mix(in srgb, var(--color-gold) 35%, transparent)',
+            }}
+          >
+            <span className="flex min-w-0 flex-1 items-center gap-2 text-sm font-semibold" style={{ color: 'var(--color-gold)' }}>
+              <TriangleAlert size={16} className="shrink-0" aria-hidden />
+              You missed {missed.count === 1 ? '1 stop' : `${missed.count} stops`} ({formatMinutes(missed.minutes)}).
+            </span>
+            <button type="button" onClick={() => void fitMissed()} disabled={fitting || loading} className="btn-primary">
+              {fitting ? 'Fitting…' : 'Fit them back in'}
+            </button>
+          </div>
+        )}
 
         {!feasibilityReport.ok && (
           <FeasibilityBanner
@@ -1144,7 +1370,8 @@ export default function GuildFeed() {
           />
         )}
 
-        <PlanInsights insights={insights} onChanged={generate} />
+        {/* New working hours re-plan around what is pinned and done; they never start the plan over. */}
+        <PlanInsights insights={insights} onChanged={() => void replan({ say: true })} />
 
         {error && (
           <div
@@ -1155,7 +1382,7 @@ export default function GuildFeed() {
             {/* Any plan request lands here (load, reroute, an edit), so it says what is true for all of them. */}
             <p className="font-semibold">Today’s route isn’t up to date.</p>
             <p className="mt-1 text-(--color-muted)">{error}</p>
-            <button type="button" onClick={loadPlan} disabled={loading} className="btn-primary mt-3">
+            <button type="button" onClick={() => { setOpening(true); void loadPlan(); }} disabled={loading} className="btn-primary mt-3">
               {loading ? 'Trying…' : 'Try again'}
             </button>
           </div>
@@ -1231,11 +1458,38 @@ export default function GuildFeed() {
           </div>
         </div>
 
-        {/* Empty state — no schedule at all */}
-        {!loading && schedule.length === 0 && (
-          <div className="flex flex-col items-center gap-4 pt-12 text-center">
+        {/* One line to add a quest from here; it gets a time on the route a moment later. */}
+        <div className="-mt-1 mb-4">
+          <QuickAddBar />
+        </div>
+
+        {/* The plan is being read or made: say so, never "empty" */}
+        {planning && (
+          <div aria-busy="true" aria-label="Plotting your route">
+            <div className="flex flex-col gap-px overflow-hidden rounded-(--radius-card)">
+              {[0, 1, 2, 3].map((i) => (
+                <div key={i} className="h-14 animate-pulse" style={{ background: 'var(--color-surface)' }} />
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Nothing to plan: no open quests */}
+        {!planning && !error && schedule.length === 0 && nothingToPlan && (
+          <div className="flex flex-col items-center gap-2 pt-10 text-center">
             <CalendarDays size={48} strokeWidth={1.5} className="opacity-60" aria-hidden />
-            <p className="font-semibold" style={{ color: 'var(--color-text)' }}>No schedule yet</p>
+            <p className="font-semibold" style={{ color: 'var(--color-text)' }}>Nothing to plan yet</p>
+            <p className="text-sm" style={{ color: 'var(--color-muted)' }}>
+              Add a quest in the box above and the Route gives it a time.
+            </p>
+          </div>
+        )}
+
+        {/* Quests, but no plan for them yet */}
+        {!planning && !error && schedule.length === 0 && !nothingToPlan && (
+          <div className="flex flex-col items-center gap-4 pt-10 text-center">
+            <CalendarDays size={48} strokeWidth={1.5} className="opacity-60" aria-hidden />
+            <p className="font-semibold" style={{ color: 'var(--color-text)' }}>No route yet</p>
             <p className="text-sm" style={{ color: 'var(--color-muted)' }}>
               Plot a route and your quests get a time each.
             </p>
@@ -1248,7 +1502,7 @@ export default function GuildFeed() {
                 color: 'var(--color-on-primary)',
               }}
             >
-              <span className="inline-flex items-center gap-1.5"><RotateCw size={14} aria-hidden /> Build my schedule</span>
+              <span className="inline-flex items-center gap-1.5"><RotateCw size={14} aria-hidden /> Plot my route</span>
             </button>
           </div>
         )}
@@ -1345,6 +1599,8 @@ export default function GuildFeed() {
                         isSelected={selectedBlockId === block.id}
                         onSelect={() => setSelectedBlockId(selectedBlockId === block.id ? null : block.id)}
                         onQuickDelete={() => handleDelete(block.id)}
+                        outcome={pastOutcome(block, quest, now, outcomeOpts)}
+                        onTick={quest && block.type === 'work' && quest.status !== 'COMPLETE' ? () => handleDone(quest) : undefined}
                         draggable={block.type === 'work' && status === 'upcoming' && !block.locked}
                         isDragging={draggingId === block.id}
                         isDragOver={dragOverId === block.id && draggingId !== block.id}
@@ -1374,7 +1630,7 @@ export default function GuildFeed() {
           </div>
         )}
 
-        {generatedAt && (
+        {generatedAt && schedule.length > 0 && (
           <p className="mt-4 text-center text-xs" style={{ color: 'var(--color-muted)' }}>
             Route plotted {new Date(generatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
           </p>
@@ -1404,6 +1660,21 @@ export default function GuildFeed() {
                 setSelectedBlockId(null);
               }
             }}
+            onDone={
+              selectedQuest && selectedBlock.type === 'work' && selectedQuest.status !== 'COMPLETE'
+                ? () => {
+                    setSelectedBlockId(null);
+                    // A failure is told by the completion itself, and nothing changed.
+                    handleDone(selectedQuest).catch(() => undefined);
+                  }
+                : undefined
+            }
+            onNotToday={
+              selectedQuest && selectedBlock.type === 'work' && selectedStatus !== 'past' && isCurrent(selectedQuest) &&
+              !selectedQuest.parentTitle && !selectedQuest.isRecurring
+                ? () => void handleNotToday(selectedQuest)
+                : undefined
+            }
             onPin={() => handlePin(selectedBlock)}
             onMove={selectedAt >= 0 ? moveSelected : undefined}
             canMoveEarlier={selectedAt > 0}

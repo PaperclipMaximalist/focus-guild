@@ -45,6 +45,23 @@ import {
   type UndoPlan,
   type UndoRefusal,
 } from '../lib/undoCompletion.js';
+import { validationMessage } from '../lib/humanError.js';
+import {
+  CURRENT_STATUSES,
+  FOCUS_FIELDS,
+  HOURS_FIELDS,
+  IMPORT_FIELDS,
+  IMPORT_LINE_FIELDS,
+  OPEN_STATUSES,
+  QUEST_FIELDS,
+  isLate,
+  pushedDeadline,
+  routineProblem,
+  shownStatus,
+  statusAfterDeadlineEdit,
+} from '../lib/questRules.js';
+import { forgetQuestInPlan } from '../lib/scheduler/planState.js';
+import type { AchievementContext } from '../lib/achievements.js';
 
 export const quests = new Hono();
 
@@ -191,6 +208,24 @@ function questTreeRows(userId: string): Promise<QuestNodeRow[]> {
 const notFound = (message = 'Quest not found') =>
   ({ success: false as const, error: { code: 'NOT_FOUND', message } });
 const refused = (code: string, message: string) => ({ success: false as const, error: { code, message } });
+/** A body that failed its schema: one plain sentence per field, never zod's JSON (SV11). */
+const invalid = (error: Parameters<typeof validationMessage>[0], fields = QUEST_FIELDS) =>
+  refused('VALIDATION_ERROR', validationMessage(error, fields));
+
+/**
+ * Take quests out of the stored plan (deleted, or put off until tomorrow).
+ * The plan is a copy of the truth: a failure here must not undo the change
+ * the member made, and the client re-plans as well.
+ */
+async function forgetInPlan(userId: string, questIds: string[]): Promise<void> {
+  for (const questId of questIds) {
+    try {
+      await forgetQuestInPlan(userId, questId);
+    } catch (err) {
+      console.error('[quests] forgetQuestInPlan failed', { questId, err });
+    }
+  }
+}
 
 const MOVE_MESSAGE = {
   NOT_FOUND: 'That quest is not there any more.',
@@ -243,7 +278,12 @@ async function logTime(
   const line =
     kind === HOURS_KIND ? hoursLine(quest.title, minutes, note) : `Focused ${minutes} min on "${quest.title}"`;
 
-  const [updatedQuest, entry, updatedUser] = await db.$transaction([
+  // The running total starts at nothing (NULL), and NULL + n is NULL in SQL,
+  // so an increment alone never added anything up (SD1). Inside the one
+  // transaction: an empty total becomes 0 first, then the increment, which
+  // the database applies to the row as it is (two logs at once both count).
+  const [, updatedQuest, entry, updatedUser] = await db.$transaction([
+    db.quest.updateMany({ where: { id: quest.id, actualMinutes: null }, data: { actualMinutes: 0 } }),
     db.quest.update({ where: { id: quest.id }, data: { actualMinutes: { increment: minutes } } }),
     db.activityEntry.create({
       data: {
@@ -259,8 +299,14 @@ async function logTime(
       where: { id: user.id },
       data: { totalXP: { increment: xp }, currentStreak: streak.newStreak, multiplier: streak.newMultiplier },
     }),
+    // A backdated entry's XP belongs to the day the time was spent, so the
+    // stats and the consistency map show it there, not today (SD13).
     ...(xp > 0
-      ? [db.xPEvent.create({ data: { userId: user.id, questId: quest.id, amount: xp, reason: 'hours_logged' } })]
+      ? [
+          db.xPEvent.create({
+            data: { userId: user.id, questId: quest.id, amount: xp, reason: 'hours_logged', ...(isToday ? {} : { createdAt: at }) },
+          }),
+        ]
       : []),
   ]);
 
@@ -289,7 +335,9 @@ function timeEntry(e: { id: string; at: Date; kind: string; data: unknown }) {
 
 // ─── Routes ───────────────────────────────────────────────────────────────────
 
-// GET /quests — active quests sorted by priority score
+// GET /quests — every open main quest (ACTIVE, late, and put off until
+// tomorrow), each with the status to show: RESCUE when late, NOT_TODAY when
+// put off, ACTIVE otherwise. Sorted by priority score, put-off ones last.
 quests.get('/', async (c) => {
   const user = c.get('user');
   const tz = tzHint(c, c.req.query('tz'));
@@ -304,12 +352,15 @@ quests.get('/', async (c) => {
   // (until their session ends, for working hours that run past midnight).
   await reviveDeferred(user.id, tz, Date.now(), workingHours);
 
-  // Non-recurring active quests only — recurring are surfaced via /quests/recurring,
-  // and hour logs (no estimate, nothing to prioritise) via /quests/hours.
+  // Every open main quest: a late one and a put-off one stay on the list
+  // (they used to vanish from every screen: QT2, NV1, SD6, QT11). Recurring
+  // quests are surfaced via /quests/recurring, and hour logs (no estimate,
+  // nothing to prioritise) via /quests/hours.
+  const now = Date.now();
   const activeQuests = await db.quest.findMany({
     where: {
       userId: user.id,
-      status: 'ACTIVE',
+      status: { in: [...OPEN_STATUSES] },
       parentQuestId: null,
       isRecurring: false,
       estimatedMinutes: { gt: 0 },
@@ -319,8 +370,8 @@ quests.get('/', async (c) => {
 
   // Progress on a row is the whole subtree, not the first tier: a main quest
   // broken into steps that have sub-steps of their own counts every one of
-  // them. Minutes come from the leaves, so the number on the row is the work
-  // that is actually there rather than the estimate made before the breakdown.
+  // them. Its minutes are the larger of its own length and its steps' total
+  // (lib/questTree.ts), and both numbers come along so the row can say which.
   const rollups = rollupsByRoot(
     await questTreeRows(user.id),
     activeQuests.map((q) => q.id),
@@ -332,13 +383,18 @@ quests.get('/', async (c) => {
       const rollup = rollups.get(q.id);
       return {
         ...base,
+        status: shownStatus(q, now),
         subQuestTotal: rollup?.total ?? 0,
         subQuestDone: rollup?.done ?? 0,
+        /** The larger of the quest's own length and its steps' total: what the row shows. */
         rolledUpMinutes: rollup?.estimatedMinutes ?? q.estimatedMinutes,
+        /** Its steps' total (0 with no steps), beside `estimatedMinutes`, its own length. */
+        stepMinutes: rollup?.stepMinutes ?? 0,
       };
     }),
   );
-  enriched.sort((a, b) => b.priorityScore - a.priorityScore);
+  const putOff = (q: { status: string }) => (q.status === 'NOT_TODAY' ? 1 : 0);
+  enriched.sort((a, b) => putOff(a) - putOff(b) || b.priorityScore - a.priorityScore);
 
   return c.json({ success: true, data: enriched });
 });
@@ -458,7 +514,7 @@ quests.post('/:id/hours', async (c) => {
   const user = c.get('user');
   const id = c.req.param('id');
   const parsed = LogHoursSchema.safeParse(await c.req.json().catch(() => ({})));
-  if (!parsed.success) return c.json(refused('VALIDATION_ERROR', parsed.error.message), 400);
+  if (!parsed.success) return c.json(invalid(parsed.error, HOURS_FIELDS), 400);
   const quest = await db.quest.findUnique({ where: { id } });
   if (!quest || quest.userId !== user.id) return c.json(notFound(), 404);
 
@@ -596,37 +652,25 @@ quests.get('/:id/xp-events', async (c) => {
   return c.json({ success: true, data: events });
 });
 
-// GET /quests/rescue — active quests past their deadline (overdue triage)
+// GET /quests/rescue — open quests past their deadline (Stragglers). A read
+// changes nothing: it used to write RESCUE onto each of them, which took them
+// off every other list (QT2). Each comes with the status to show: RESCUE, or
+// NOT_TODAY for one that is late and also put off until tomorrow.
 quests.get('/rescue', async (c) => {
   const user = c.get('user');
   const now = new Date();
   const overdue = await db.quest.findMany({
     where: {
       userId: user.id,
-      status: { in: ['ACTIVE', 'RESCUE'] },
+      status: { in: [...OPEN_STATUSES] },
       deadline: { lt: now },
       isRecurring: false,
     },
     orderBy: { deadline: 'asc' },
   });
-  // Flip them to RESCUE status on read so the UI badge is stable.
-  if (overdue.some((q) => q.status === 'ACTIVE')) {
-    await db.quest.updateMany({
-      where: {
-        userId: user.id,
-        status: 'ACTIVE',
-        deadline: { lt: now },
-        isRecurring: false,
-      },
-      data: { status: 'RESCUE' },
-    });
-  }
   return c.json({
     success: true,
-    data: overdue.map((q) => ({
-      ...q,
-      status: q.deadline && q.deadline < now ? 'RESCUE' : q.status,
-    })),
+    data: overdue.map((q) => ({ ...q, status: shownStatus(q, now.getTime()) })),
   });
 });
 
@@ -641,12 +685,18 @@ quests.post('/:id/extend-deadline', async (c) => {
   if (!quest || quest.userId !== user.id) {
     return c.json({ success: false, error: { code: 'NOT_FOUND', message: 'Quest not found' } }, 404);
   }
-  const newDeadline = quest.deadline
-    ? new Date(quest.deadline.getTime() + days * 86_400_000)
-    : new Date(Date.now() + days * 86_400_000);
+  if (quest.status === 'COMPLETE') {
+    return c.json(refused('ALREADY_COMPLETE', 'That quest is finished, so its deadline cannot move.'), 409);
+  }
+  // A late quest counts from the end of the member's today, so "3 days" puts
+  // it 3 days ahead, not 3 days after a deadline already long gone (QT12).
+  const now = Date.now();
+  const today = memberDay(now, tzOf(c, body?.tz), getUserConfig(user).workingHours);
+  const newDeadline = pushedDeadline(quest.deadline, days, now, today.end);
   const updated = await db.quest.update({
     where: { id },
-    data: { deadline: newDeadline, status: 'ACTIVE' },
+    // A put-off quest stays put off; a stored straggler is just a quest again.
+    data: { deadline: newDeadline, ...(quest.status === 'RESCUE' ? { status: 'ACTIVE' as const } : {}) },
   });
   void logActivity(user.id, 'quest.extended', `Pushed the deadline of quest "${quest.title}" back ${days} day${days === 1 ? '' : 's'}`, { subjectId: id });
   return c.json({ success: true, data: updated });
@@ -681,14 +731,9 @@ quests.get('/completed', async (c) => {
 
 // POST /quests — quick-add (title only required)
 quests.post('/', async (c) => {
-  const body = await c.req.json();
+  const body = await c.req.json().catch(() => undefined);
   const parsed = CreateQuestSchema.safeParse(body);
-  if (!parsed.success) {
-    return c.json(
-      { success: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } },
-      400,
-    );
-  }
+  if (!parsed.success) return c.json(invalid(parsed.error), 400);
 
   const user = c.get('user');
   const { clerkId: _, deadline, openEnded, repeat, ...fields } = parsed.data;
@@ -705,6 +750,9 @@ quests.post('/', async (c) => {
   // Nesting is checked here, not in the UI: the REST API and the MCP
   // connector create quests too, and a chain deeper than the cap would be
   // unreachable from the screens that are meant to edit it.
+  if (fields.parentQuestId && fields.isRecurring) {
+    return c.json(refused('BAD_ROUTINE', routineProblem({ hasSteps: false, isStep: true })!), 400);
+  }
   if (fields.parentQuestId) {
     const parent = await db.quest.findUnique({ where: { id: fields.parentQuestId } });
     // Not the user's quest, or not a quest at all: the same answer either
@@ -749,7 +797,7 @@ quests.post('/import', async (c) => {
   const user = c.get('user');
   const parsed = ImportQuestsSchema.safeParse(await c.req.json().catch(() => ({})));
   if (!parsed.success) {
-    return c.json({ success: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
+    return c.json(refused('VALIDATION_ERROR', validationMessage(parsed.error, IMPORT_FIELDS, IMPORT_LINE_FIELDS)), 400);
   }
 
   const rows = parsed.data.quests.map((q) => ({
@@ -782,16 +830,20 @@ quests.patch('/:id', async (c) => {
   if (!existing || existing.userId !== user.id) {
     return c.json({ success: false, error: { code: 'NOT_FOUND', message: 'Quest not found' } }, 404);
   }
-  const body = await c.req.json();
+  const body = await c.req.json().catch(() => undefined);
   const parsed = UpdateQuestSchema.safeParse(body);
-  if (!parsed.success) {
-    return c.json(
-      { success: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } },
-      400,
-    );
-  }
+  if (!parsed.success) return c.json(invalid(parsed.error), 400);
 
   const { deadline, openEnded, repeat, ...rest } = parsed.data;
+
+  // A routine has no steps and is not a step (QT7): turning one on is refused
+  // here, before anything is written, with what to do instead.
+  if (rest.isRecurring === true && !existing.isRecurring) {
+    const rows = await questTreeRows(user.id);
+    const isStep = rest.parentQuestId !== undefined ? rest.parentQuestId !== null : existing.parentQuestId !== null;
+    const problem = routineProblem({ hasSteps: parentIds(rows).has(id), isStep });
+    if (problem) return c.json(refused('BAD_ROUTINE', problem), 400);
+  }
 
   // An hour log keeps having no estimate unless it is deliberately turned
   // back into a quest: the editor sends an estimate with every save, and one
@@ -819,13 +871,18 @@ quests.patch('/:id', async (c) => {
     if (problem) return c.json(refused(problem === 'TOO_DEEP' ? 'MAX_DEPTH' : 'BAD_PARENT', MOVE_MESSAGE[problem]), 400);
   }
 
+  // A new deadline in the future (or none) makes a stored straggler a plain
+  // quest again; left RESCUE it used to fall off every list (QT3).
+  const newDeadline = deadline === undefined ? undefined : deadline ? new Date(deadline) : null;
+  const status = statusAfterDeadlineEdit(existing.status, newDeadline, Date.now());
   const quest = await db.quest.update({
     where: { id },
     data: {
       ...rest,
       // A routine keeps its rule unless one is sent; a quest that stops being a routine loses it.
       ...(repeat !== undefined || rest.isRecurring === false ? repeatColumn(repeat, rest.isRecurring ?? existing.isRecurring) : {}),
-      ...(deadline !== undefined ? { deadline: deadline ? new Date(deadline) : null } : {}),
+      ...(newDeadline !== undefined ? { deadline: newDeadline } : {}),
+      ...(status ? { status } : {}),
     },
   });
 
@@ -867,8 +924,128 @@ async function unlockReceipt(
 const UNDO_MESSAGE: Record<UndoRefusal, string> = {
   NOT_COMPLETE: 'There is no completion to take back.',
   TOO_LATE: `A completion can be taken back for ${UNDO_WINDOW_MS / 60_000} minutes. This one stands.`,
-  SUPERSEDED: 'Something has been completed since, so this completion stands.',
+  SUPERSEDED: 'Too much has happened since to take this back safely, so this completion stands.',
 };
+
+/**
+ * Everything after a completion that its undo has to account for: the XP
+ * event before it (where the streak replay starts), its trophies' events by
+ * slug, and each later completion whose receipt still stands, with the trophy
+ * context it would have had without this one. Approximate where the trophy
+ * evaluator itself is (lib/evalAndUnlock.ts): spins, overdue and account age
+ * are read as they are now.
+ */
+async function laterHistory(
+  user: User,
+  quest: Quest,
+  kind: 'quest' | 'round',
+  receipt: CompletionReceipt,
+  receiptEvent: { id: string; createdAt: Date },
+  eventsSince: Array<{ id: string; createdAt: Date }>,
+  tz: number,
+) {
+  const own = [receipt.xpEventId, ...receipt.achievementEventIds];
+  const [before, trophyEvents] = await Promise.all([
+    db.xPEvent.findFirst({
+      where: { userId: user.id, createdAt: { lt: receiptEvent.createdAt }, id: { notIn: own } },
+      orderBy: { createdAt: 'desc' },
+      select: { createdAt: true },
+    }),
+    db.xPEvent.findMany({
+      where: { userId: user.id, id: { in: receipt.achievementEventIds } },
+      select: { id: true, reason: true },
+    }),
+  ]);
+  const achievementEventSlugs = Object.fromEntries(
+    trophyEvents.filter((e) => e.reason.startsWith('achievement:')).map((e) => [e.id, e.reason.slice('achievement:'.length)]),
+  );
+
+  const ownSet = new Set(own);
+  const liveLater = new Set(eventsSince.filter((e) => !ownSet.has(e.id)).map((e) => e.id));
+  if (liveLater.size === 0) return { lastBefore: before?.createdAt ?? null, achievementEventSlugs, later: [], laterEntries: [] };
+
+  const entries = await db.activityEntry.findMany({
+    where: {
+      userId: user.id,
+      kind: { in: ['quest.completed', 'quest.daily'] },
+      at: { gte: new Date(receiptEvent.createdAt.getTime() - 60_000) },
+    },
+    orderBy: { at: 'asc' },
+    take: 100,
+  });
+  const laterEntries = entries
+    .map((e) => ({ id: e.id, data: e.data, receipt: readReceipt(e.data) }))
+    .filter((e): e is { id: string; data: Prisma.JsonValue; receipt: CompletionReceipt } =>
+      e.receipt !== null && liveLater.has(e.receipt.xpEventId),
+    );
+  if (laterEntries.length === 0) {
+    return { lastBefore: before?.createdAt ?? null, achievementEventSlugs, later: [], laterEntries: [] };
+  }
+
+  const subjectOf = new Map(entries.map((e) => [e.id, e.subjectId]));
+  const now = Date.now();
+  const [laterQuests, completed, completeCount, lateOpen, fresh] = await Promise.all([
+    db.quest.findMany({
+      where: { userId: user.id, id: { in: laterEntries.map((e) => subjectOf.get(e.id)).filter((x): x is string => !!x) } },
+      select: { id: true, mentalLoad: true, estimatedMinutes: true, actualMinutes: true, deadline: true },
+    }),
+    db.quest.findMany({
+      where: { userId: user.id, status: 'COMPLETE', completedAt: { not: null } },
+      orderBy: { completedAt: 'desc' },
+      take: 40,
+      select: { id: true, completedAt: true, estimatedMinutes: true, actualMinutes: true },
+    }),
+    db.quest.count({ where: { userId: user.id, status: 'COMPLETE' } }),
+    db.quest.count({
+      where: { userId: user.id, status: { in: [...CURRENT_STATUSES] }, deadline: { lt: new Date(now) }, isRecurring: false },
+    }),
+    db.user.findUnique({ where: { id: user.id }, select: { spinCount: true, createdAt: true } }),
+  ]);
+  const byId = new Map(laterQuests.map((q) => [q.id, q]));
+  // Without this completion: the quest it reopens is not complete, and is late again if its deadline has passed.
+  const undone = kind === 'quest' ? quest.id : null;
+  const othersDone = completed.filter((q) => q.id !== undone);
+  const overdue = lateOpen + (kind === 'quest' && quest.deadline && quest.deadline.getTime() < now ? 1 : 0);
+  const accountDays = fresh ? Math.floor((now - fresh.createdAt.getTime()) / 86_400_000) : 0;
+  const allTrophyXP = receipt.unlocked.reduce((sum, u) => sum + u.xpReward, 0);
+
+  const later = laterEntries.map((e) => {
+    const r = e.receipt;
+    const at = new Date(r.at);
+    const q = byId.get(subjectOf.get(e.id) ?? '');
+    const doneBy = othersDone.filter((d) => d.completedAt!.getTime() <= at.getTime());
+    const doneAfter = othersDone.length - doneBy.length;
+    const context: Omit<AchievementContext, 'currentStreak'> = {
+      completedQuest: {
+        id: q?.id ?? '',
+        mentalLoad: q?.mentalLoad ?? 0,
+        estimatedMinutes: q?.estimatedMinutes ?? 0,
+        actualMinutes: r.kind === 'quest' ? q?.actualMinutes ?? null : null,
+        completedAt: at,
+        status:
+          r.kind === 'round'
+            ? 'COMPLETE'
+            : r.priorStatus === 'RESCUE' || (q?.deadline && q.deadline.getTime() < at.getTime())
+              ? 'RESCUE'
+              : r.priorStatus,
+      },
+      recentCompletions: doneBy.slice(0, 10).map((d) => ({
+        completedAt: d.completedAt!,
+        estimatedMinutes: d.estimatedMinutes,
+        actualMinutes: d.actualMinutes,
+      })),
+      remainingRescueCount: overdue,
+      spinWheelUses: fresh?.spinCount ?? 0,
+      hasOverdueQuests: overdue > 0,
+      daysWithZeroOverdue: overdue === 0 ? Math.min(7, accountDays) : 0,
+      totalXP: Math.max(0, user.totalXP - receipt.xp - allTrophyXP),
+      totalCompleted: Math.max(0, completeCount - (undone ? 1 : 0) - doneAfter),
+      tzOffsetMin: tz,
+    };
+    return { entryId: e.id, receipt: r, context };
+  });
+  return { lastBefore: before?.createdAt ?? null, achievementEventSlugs, later, laterEntries };
+}
 
 /**
  * Take back a fresh completion of `quest` (a plain quest or a round): gather
@@ -919,14 +1096,18 @@ async function undoCompletion(user: User, quest: Quest, kind: 'quest' | 'round',
         })
       : null;
 
+  const EVENTS_CAP = 200;
   const eventsSince = receiptEvent
     ? await db.xPEvent.findMany({
         where: { userId: user.id, createdAt: { gte: receiptEvent.createdAt } },
         orderBy: { createdAt: 'asc' },
-        select: { id: true, createdAt: true },
-        take: 50,
+        select: { id: true, createdAt: true, reason: true },
+        take: EVENTS_CAP,
       })
     : [];
+  // What a completion since this one needs for the undo to take back only
+  // this one (WD4): see lib/undoCompletion.ts.
+  const history = receipt && receiptEvent ? await laterHistory(user, quest, kind, receipt, receiptEvent, eventsSince, tz) : null;
 
   const decision = planUndo({
     kind,
@@ -938,9 +1119,13 @@ async function undoCompletion(user: User, quest: Quest, kind: 'quest' | 'round',
     receiptEvent,
     fallbackEvent,
     eventsSince,
+    eventsCapped: eventsSince.length >= EVENTS_CAP,
+    clock: { tzOffsetMin: tz, workingHours: getUserConfig(user).workingHours },
+    ...(history ?? {}),
   });
   if (!decision.ok) return decision;
   const plan: UndoPlan = decision.plan;
+  const laterData = new Map((history?.laterEntries ?? []).map((e) => [e.id, e.data]));
 
   const byStatus = new Map<QuestStatusName, string[]>();
   for (const s of plan.reopenSteps) byStatus.set(s.status, [...(byStatus.get(s.status) ?? []), s.id]);
@@ -975,6 +1160,18 @@ async function undoCompletion(user: User, quest: Quest, kind: 'quest' | 'round',
       db.userAchievement.deleteMany({
         where: { userId: user.id, achievementId: { in: plan.relock.map((r) => r.achievementId) } },
       }),
+      // Later receipts get the "before" (and any trophy) that is true without this completion.
+      ...plan.rewriteReceipts.map((w) =>
+        db.activityEntry.update({
+          where: { id: w.entryId },
+          data: {
+            data: {
+              ...((laterData.get(w.entryId) as Record<string, unknown> | null) ?? {}),
+              receipt: w.receipt,
+            } as unknown as Prisma.InputJsonValue,
+          },
+        }),
+      ),
       db.activityEntry.create({
         data: {
           userId: user.id,
@@ -1161,7 +1358,8 @@ quests.post('/:id/complete', async (c) => {
     estimatedMinutes: updatedQuest.estimatedMinutes,
     actualMinutes: updatedQuest.actualMinutes,
     completedAt: updatedQuest.completedAt ?? new Date(),
-    status: quest.status, // RESCUE flag survives only on the pre-update copy
+    // Rescue Ranger reads RESCUE as "it was late": worked out from the deadline now that late is not stored.
+    status: isLate(quest, Date.now()) ? 'RESCUE' : quest.status,
     tzOffsetMin: tz,
   });
   const bonusXP = newlyUnlocked.reduce((s, a) => s + a.xpReward, 0);
@@ -1228,7 +1426,14 @@ quests.post('/spin-wheel', async (c) => {
   const energyLevel = checkIn?.energyLevel ?? 3;
 
   const active = await db.quest.findMany({
-    where: { userId: user.id, status: 'ACTIVE', isRecurring: false, parentQuestId: null, estimatedMinutes: { gt: 0 } },
+    // Late quests are fair game; put-off ones are not (the member said not today).
+    where: {
+      userId: user.id,
+      status: { in: [...CURRENT_STATUSES] },
+      isRecurring: false,
+      parentQuestId: null,
+      estimatedMinutes: { gt: 0 },
+    },
   });
 
   if (active.length === 0) {
@@ -1461,9 +1666,7 @@ quests.post('/:id/focus', async (c) => {
   const parsed = z
     .object({ minutes: z.number().int().min(1).max(600) })
     .safeParse(await c.req.json().catch(() => ({})));
-  if (!parsed.success) {
-    return c.json({ success: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } }, 400);
-  }
+  if (!parsed.success) return c.json(invalid(parsed.error, FOCUS_FIELDS), 400);
   const existing = await db.quest.findUnique({ where: { id } });
   if (!existing || existing.userId !== user.id) {
     return c.json({ success: false, error: { code: 'NOT_FOUND', message: 'Quest not found' } }, 404);
@@ -1488,12 +1691,35 @@ quests.post('/:id/not-today', async (c) => {
   if (!existing || existing.userId !== user.id) {
     return c.json({ success: false, error: { code: 'NOT_FOUND', message: 'Quest not found' } }, 404);
   }
+  if (existing.status === 'COMPLETE') {
+    return c.json(refused('ALREADY_COMPLETE', 'That quest is already finished, so there is nothing to put off.'), 409);
+  }
   const quest = await db.quest.update({
     where: { id },
     data: { status: 'NOT_TODAY' },
   });
+  // Off today's route at once, not at the next full re-plan (WD2).
+  await forgetInPlan(user.id, [id]);
   void logActivity(user.id, 'quest.not_today', `Deferred quest "${quest.title}" to tomorrow`, { subjectId: id });
   return c.json({ success: true, data: quest });
+});
+
+// POST /quests/:id/bring-back — undo "Not today": the quest is back today.
+// Already open: returned as it is. Finished: refused.
+quests.post('/:id/bring-back', async (c) => {
+  const user = c.get('user');
+  const id = c.req.param('id');
+  const existing = await db.quest.findUnique({ where: { id } });
+  if (!existing || existing.userId !== user.id) return c.json(notFound(), 404);
+  if (existing.status === 'COMPLETE') {
+    return c.json(refused('ALREADY_COMPLETE', 'That quest is already finished, so there is nothing to bring back.'), 409);
+  }
+  if (existing.status !== 'NOT_TODAY') {
+    return c.json({ success: true, data: { ...existing, status: shownStatus(existing, Date.now()) } });
+  }
+  const quest = await db.quest.update({ where: { id }, data: { status: 'ACTIVE' } });
+  void logActivity(user.id, 'quest.brought_back', `Brought quest "${quest.title}" back to today`, { subjectId: id });
+  return c.json({ success: true, data: { ...quest, status: shownStatus(quest, Date.now()) } });
 });
 
 // DELETE /quests/:id
@@ -1512,6 +1738,8 @@ quests.delete('/:id', async (c) => {
     ...doomed.map((childId) => db.quest.delete({ where: { id: childId } })),
     db.quest.delete({ where: { id } }),
   ]);
+  // Its blocks (and its steps') leave the stored plan now, not at the next re-plan.
+  await forgetInPlan(user.id, [id, ...doomed]);
   void logActivity(
     user.id,
     'quest.deleted',

@@ -7,12 +7,15 @@
  * Strategy:
  *   - navigations: network first, falling back to the cached shell, so a dead
  *     connection opens the app instead of the browser's error page
- *   - hashed build assets: cache first (the hash changes when they do)
+ *   - hashed build assets: cache first (the hash changes when they do), and
+ *     only a real script, style sheet, font or picture is kept: after a deploy a missing
+ *     old file must never be stored as the page (or as an error page)
  *   - everything else, including every API call: straight to the network,
  *     because stale quests and schedules would be worse than none
  */
 
-const VERSION = 'fg-v1';
+// v2: v1 could have stored the page under a missing script's address.
+const VERSION = 'fg-v2';
 const SHELL = `${VERSION}-shell`;
 const ASSETS = `${VERSION}-assets`;
 
@@ -50,8 +53,11 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       fetch(request)
         .then((res) => {
-          const copy = res.clone();
-          caches.open(SHELL).then((c) => c.put('/', copy));
+          // Only a good page becomes the offline shell, never an error page.
+          if (res.ok && isType(res, 'text/html')) {
+            const copy = res.clone();
+            caches.open(SHELL).then((c) => c.put('/', copy));
+          }
           return res;
         })
         .catch(async () => (await caches.match('/')) ?? Response.error()),
@@ -63,13 +69,24 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       caches.match(request).then(
         (hit) =>
-          hit ??
+          (hit && isAsset(hit) ? hit : null) ??
           fetch(request).then((res) => {
-            const copy = res.clone();
-            if (res.ok) caches.open(ASSETS).then((c) => c.put(request, copy));
+            if (res.ok && isAsset(res)) {
+              const copy = res.clone();
+              caches.open(ASSETS).then((c) => c.put(request, copy));
+            }
             return res;
           }),
       ),
     );
   }
 });
+
+function isType(res, type) {
+  return (res.headers.get('content-type') || '').toLowerCase().includes(type);
+}
+
+/** A script, style sheet, font or picture: what /assets/ is for. Never the page sent in place of a missing file. */
+function isAsset(res) {
+  return ['javascript', 'text/css', 'font/', 'image/', 'application/wasm'].some((t) => isType(res, t));
+}

@@ -13,10 +13,14 @@
  * Tapping the row opens the detail sheet, which has Edit and Delete; the two
  * buttons here appear on hover, for a mouse.
  *
- * "Steps" in the line of facts is a dropdown: it opens the quest's sub-quests
- * under the row, where they can be ticked and added to (SubQuestList). The
- * count beside it is every step at every tier, and the time is what those
- * steps add up to.
+ * "Steps 1/3" in the line of facts is a dropdown, shown only when the quest
+ * has steps: it opens them under the row, where they can be ticked, timed,
+ * opened and added to (SubQuestList). The count is every step at every tier,
+ * and the time is what those steps add up to. A quest with no steps gets its
+ * first ones from its sheet.
+ *
+ * Priority shows as a word when it is high or low (normal says nothing), and
+ * the mental load is labelled "Load", so neither is taken for the other.
  */
 
 import { useState } from 'react';
@@ -25,7 +29,7 @@ import { type Quest } from '../lib/api';
 import { formatDeadline, formatMinutes } from '../lib/formatters';
 import { questStatus, TONE_COLOR } from '../lib/departure';
 import { SubQuestList } from './SubQuestList';
-import { CalendarDays, Check, ChevronDown, ChevronRight, ListChecks, Pencil, Trash2 } from 'lucide-react';
+import { CalendarDays, Check, ChevronDown, ChevronRight, Flame, Leaf, ListChecks, Pencil, Trash2 } from 'lucide-react';
 
 interface Props {
   quest: Quest;
@@ -41,6 +45,8 @@ interface Props {
   onToggleSelect?: () => void;
   /** Called when a step is added, ticked or deleted, so the list can refresh its counts. */
   onStepsChanged?: () => void;
+  /** Opens one of the quest's steps in the quest sheet. Without it a step's name is not a button. */
+  onOpenStep?: (step: Quest) => void;
 }
 
 // Map 0–10 priority score → visual tier
@@ -80,6 +86,7 @@ export function QuestCard({
   selected,
   onToggleSelect,
   onStepsChanged,
+  onOpenStep,
 }: Props) {
   // Ticked the moment it is tapped; the server catches up behind it.
   const [done, setDone] = useState(false);
@@ -185,8 +192,17 @@ export function QuestCard({
             {formatMinutes(quest.rolledUpMinutes ?? quest.estimatedMinutes)}
             {quest.oneSitting && ' in one go'}
           </span>
+          {quest.priorityTier === 'HIGH' && (
+            <span className="inline-flex items-center gap-1 font-medium text-(--color-text)">
+              <Flame size={12} aria-hidden style={{ color: 'var(--color-fire)' }} /> High priority
+            </span>
+          )}
+          {quest.priorityTier === 'LOW' && (
+            <span className="inline-flex items-center gap-1">
+              <Leaf size={12} aria-hidden /> Low priority
+            </span>
+          )}
           <span className="inline-flex items-center gap-1.5" title="Mental load: how hard it is to think through">
-            <span className="sr-only">Mental load:</span>
             <span className="inline-flex items-end gap-px" aria-hidden>
               {[1, 2, 3, 4, 5].map((n) => (
                 <span
@@ -196,9 +212,13 @@ export function QuestCard({
                 />
               ))}
             </span>
-            {LOAD_LABEL[quest.mentalLoad]}
+            <span>
+              <span aria-hidden>Load: </span>
+              <span className="sr-only">Mental load: </span>
+              {LOAD_LABEL[quest.mentalLoad]}
+            </span>
           </span>
-          {!selecting && (
+          {!selecting && stepTotal > 0 && (
             <button
               type="button"
               onClick={(e) => {
@@ -207,18 +227,15 @@ export function QuestCard({
                 setStepsOpen((v) => !v);
               }}
               aria-expanded={stepsOpen}
-              aria-label={stepTotal > 0 ? `Steps, ${stepDone} of ${stepTotal} complete` : 'Steps'}
+              aria-label={`Steps, ${stepDone} of ${stepTotal} complete`}
               className="fact-btn inline-flex items-center gap-1 font-medium"
               style={stepsOpen ? { color: 'var(--color-text)' } : undefined}
             >
               <ListChecks size={12} aria-hidden />
-              {stepTotal > 0 ? (
-                <span className="tnum" style={stepDone === stepTotal ? { color: 'var(--color-green)' } : undefined}>
-                  {stepDone}/{stepTotal}
-                </span>
-              ) : (
-                'Steps'
-              )}
+              Steps{' '}
+              <span className="tnum" style={stepDone === stepTotal ? { color: 'var(--color-green)' } : undefined}>
+                {stepDone}/{stepTotal}
+              </span>
               {stepsOpen ? <ChevronDown size={13} aria-hidden /> : <ChevronRight size={13} aria-hidden />}
             </button>
           )}
@@ -248,10 +265,10 @@ export function QuestCard({
       )}
     </div>
 
-    {stepsOpen && !selecting && (
+    {stepsOpen && !selecting && stepTotal > 0 && (
       // Lined up under the title, so the steps read as belonging to it.
       <div className="animate-pop-in pb-3 pl-[3.125rem] pr-3.5">
-        <SubQuestList quest={quest} onChanged={onStepsChanged} />
+        <SubQuestList quest={quest} onChanged={onStepsChanged} onOpenStep={onOpenStep} />
       </div>
     )}
     </motion.div>

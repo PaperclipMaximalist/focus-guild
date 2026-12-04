@@ -6,7 +6,10 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('../lib/api', () => ({
+const h = vi.hoisted(() => ({ session: new Map<string, string>() }));
+
+vi.mock('../lib/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/api')>()),
   api: {
     quests: {
       delete: vi.fn(() => Promise.resolve(null)),
@@ -15,24 +18,60 @@ vi.mock('../lib/api', () => ({
       list: vi.fn(),
       completed: vi.fn(),
       recurring: vi.fn(),
+      create: vi.fn(),
+      update: vi.fn(),
+      complete: vi.fn(),
+      notToday: vi.fn(),
+      bringBack: vi.fn(),
     },
   },
 }));
 
-import { api, type Quest } from '../lib/api';
+vi.mock('../lib/planEvents', () => ({ planInputsChanged: vi.fn() }));
+vi.mock('./useMascotStore', () => ({ duckReact: vi.fn() }));
+
+vi.stubGlobal('sessionStorage', {
+  getItem: (k: string) => h.session.get(k) ?? null,
+  setItem: (k: string, v: string) => void h.session.set(k, v),
+  removeItem: (k: string) => void h.session.delete(k),
+});
+
+import { api, ApiRequestError, ConnectionError, type Quest } from '../lib/api';
+import { planInputsChanged } from '../lib/planEvents';
 import { useToastStore } from '../components/toastStore';
-import { useQuestStore } from './useQuestStore';
+import { flushPendingDeletes, resetPendingForTests, useQuestStore } from './useQuestStore';
 
 const quest = (id: string) => ({ id, title: `Quest ${id}` }) as Quest;
 const ids = () => useQuestStore.getState().quests.map((q) => q.id);
 const del = vi.mocked(api.quests.delete);
 
+const planned = vi.mocked(planInputsChanged);
+const list = vi.mocked(api.quests.list);
+
 beforeEach(() => {
   vi.useFakeTimers();
+  resetPendingForTests();
+  h.session.clear();
+  vi.mocked(api.quests.list).mockReset();
+  vi.mocked(api.quests.recurring).mockReset();
+  vi.mocked(api.quests.completed).mockReset();
   del.mockClear();
   del.mockImplementation(() => Promise.resolve(null));
+  planned.mockClear();
   useToastStore.setState({ toasts: [] });
-  useQuestStore.setState({ quests: [quest('a'), quest('b'), quest('c')], recurring: [], completed: [] });
+  useQuestStore.setState({
+    quests: [quest('a'), quest('b'), quest('c')],
+    recurring: [],
+    completed: [],
+    loaded: false,
+    loading: false,
+    error: null,
+    recurringLoaded: false,
+    recurringError: null,
+    completedLoaded: false,
+    completedError: null,
+    pendingDeletes: [],
+  });
 });
 
 describe('removeWithUndo', () => {
@@ -115,5 +154,197 @@ describe('uncomplete', () => {
 
     await expect(useQuestStore.getState().uncomplete('d')).rejects.toThrow('TOO_LATE');
     expect(useQuestStore.getState().completed.map((q) => q.id)).toEqual(['d']);
+  });
+});
+
+/**
+ * A delete with Undo must reach the server even when the page goes away
+ * inside the Undo window, and no reload of the list may bring it back as a
+ * ghost meanwhile (PR7, QT6, SV2, SV3).
+ */
+describe('pending deletes', () => {
+  it('a reload of the list inside the Undo window does not bring the quest back', async () => {
+    useQuestStore.getState().removeWithUndo('b');
+    list.mockResolvedValue([quest('a'), quest('b'), quest('c'), quest('d')]);
+
+    await useQuestStore.getState().load();
+    expect(ids()).toEqual(['a', 'c', 'd']);
+    expect(useQuestStore.getState().pendingDeletes).toEqual(['b']);
+
+    await vi.advanceTimersByTimeAsync(9000);
+    expect(del).toHaveBeenCalledWith('b');
+    expect(useQuestStore.getState().pendingDeletes).toEqual([]);
+    expect(ids()).toEqual(['a', 'c', 'd']);
+    expect(planned).toHaveBeenCalledWith('quest-removed');
+  });
+
+  it('hiding the page sends every pending delete at once, with keepalive, and takes Undo away', async () => {
+    useQuestStore.getState().removeWithUndo('a');
+    useQuestStore.getState().removeWithUndo(['b', 'c']);
+    expect(useToastStore.getState().toasts).toHaveLength(2);
+    const undo = useToastStore.getState().toasts[0]!.action!;
+
+    flushPendingDeletes();
+    expect(del).toHaveBeenCalledTimes(3);
+    expect(del).toHaveBeenCalledWith('a', { keepalive: true });
+    expect(del).toHaveBeenCalledWith('c', { keepalive: true });
+    expect(useToastStore.getState().toasts).toHaveLength(0);
+
+    // Too late now: Undo puts nothing back and sends nothing more.
+    undo.run();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(ids()).toEqual([]);
+    expect(del).toHaveBeenCalledTimes(3);
+  });
+
+  it('keeps pending ids for the tab, and the next page sends them', async () => {
+    useQuestStore.getState().removeWithUndo('b');
+    expect(JSON.parse(h.session.get('fg:pending-deletes')!)).toEqual(['b']);
+
+    // The page closed before anything was sent: a new page starts.
+    resetPendingForTests();
+    useQuestStore.setState({ pendingDeletes: [] });
+    del.mockClear();
+    list.mockResolvedValue([quest('a'), quest('b')]);
+
+    await useQuestStore.getState().load();
+    expect(del).toHaveBeenCalledWith('b');
+    expect(ids()).toEqual(['a']);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.session.has('fg:pending-deletes')).toBe(false);
+  });
+
+  it('Undo clears the stored id and keeps a quest added since', async () => {
+    useQuestStore.getState().removeWithUndo('b');
+    useQuestStore.setState({ quests: [quest('new'), ...useQuestStore.getState().quests] });
+    useToastStore.getState().toasts.at(-1)!.action!.run();
+    expect(ids()).toEqual(['new', 'a', 'b', 'c']);
+    expect(h.session.has('fg:pending-deletes')).toBe(false);
+    expect(useQuestStore.getState().pendingDeletes).toEqual([]);
+  });
+
+  it('a delete the server cannot find counts as done', async () => {
+    del.mockImplementation(() => Promise.reject(new ApiRequestError('NOT_FOUND', 'Quest not found')));
+    useQuestStore.getState().removeWithUndo('a');
+    await vi.advanceTimersByTimeAsync(9000);
+    expect(ids()).toEqual(['b', 'c']);
+    expect(useToastStore.getState().toasts.some((t) => t.variant === 'error')).toBe(false);
+  });
+});
+
+/** A list load says when it failed, tries again first, and never empties a list it could not load (PR1, PR3, WD1, PR4). */
+describe('load', () => {
+  it('marks the list loaded on success', async () => {
+    list.mockResolvedValue([quest('x')]);
+    const p = useQuestStore.getState().load();
+    expect(useQuestStore.getState().loading).toBe(true);
+    await p;
+    expect(useQuestStore.getState()).toMatchObject({ loaded: true, loading: false, error: null });
+    expect(ids()).toEqual(['x']);
+  });
+
+  it('tries again after a dropped connection before giving up', async () => {
+    list
+      .mockRejectedValueOnce(new ConnectionError('Can’t reach the Guild right now.'))
+      .mockResolvedValueOnce([quest('x')]);
+    const p = useQuestStore.getState().load();
+    await vi.advanceTimersByTimeAsync(1000);
+    await p;
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(useQuestStore.getState()).toMatchObject({ loaded: true, error: null });
+  });
+
+  it('after the retries, says why in plain words and keeps what was on screen', async () => {
+    list.mockRejectedValue(new ConnectionError('The Guild is taking too long to answer. Check your connection, then try again.'));
+    const p = useQuestStore.getState().load();
+    await vi.advanceTimersByTimeAsync(5000);
+    await p;
+    expect(list).toHaveBeenCalledTimes(3);
+    const s = useQuestStore.getState();
+    expect(s.loaded).toBe(false);
+    expect(s.loading).toBe(false);
+    expect(s.error).toBe('The Guild is taking too long to answer. Check your connection, then try again.');
+    expect(ids()).toEqual(['a', 'b', 'c']);
+  });
+
+  it('does not retry a refusal, and never shows its code', async () => {
+    list.mockRejectedValue(new ApiRequestError('BAD_REQUEST', '[{"code":"invalid_type"}]'));
+    await useQuestStore.getState().load();
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(useQuestStore.getState().error).toBe('Something in the form isn’t right. Check it and try again.');
+  });
+
+  it('a later success clears the error', async () => {
+    useQuestStore.setState({ error: 'Can’t reach the Guild right now.' });
+    list.mockResolvedValue([]);
+    await useQuestStore.getState().load();
+    expect(useQuestStore.getState()).toMatchObject({ loaded: true, error: null, quests: [] });
+  });
+
+  it('an older answer never overwrites a newer one', async () => {
+    let first!: (q: Quest[]) => void;
+    list.mockImplementationOnce(() => new Promise((r) => (first = r))).mockResolvedValueOnce([quest('new')]);
+    const a = useQuestStore.getState().load();
+    await useQuestStore.getState().load();
+    first([quest('old')]);
+    await a;
+    expect(ids()).toEqual(['new']);
+  });
+
+  it('routines and finished quests have their own flags', async () => {
+    vi.mocked(api.quests.recurring).mockRejectedValue(new ApiRequestError('INTERNAL_ERROR', 'Internal server error'));
+    const p = useQuestStore.getState().loadRecurring();
+    await vi.advanceTimersByTimeAsync(5000);
+    await p;
+    expect(useQuestStore.getState()).toMatchObject({ recurringLoaded: false, recurringError: 'Internal server error.', error: null });
+  });
+});
+
+/** Not today and Bring back keep the quest in the list, marked; every change of a plan input says so. */
+describe('quest changes and the plan', () => {
+  it('notToday marks the quest in place', async () => {
+    vi.mocked(api.quests.notToday).mockResolvedValue({ ...quest('b'), status: 'NOT_TODAY' });
+    await useQuestStore.getState().notToday('b');
+    expect(useQuestStore.getState().quests.map((q) => [q.id, q.status])).toEqual([
+      ['a', undefined],
+      ['b', 'NOT_TODAY'],
+      ['c', undefined],
+    ]);
+    expect(planned).toHaveBeenCalledWith('not-today');
+  });
+
+  it('bringBack calls the server and makes it current again', async () => {
+    useQuestStore.setState({ quests: [{ ...quest('b'), status: 'NOT_TODAY' }] });
+    vi.mocked(api.quests.bringBack).mockResolvedValue({ ...quest('b'), status: 'ACTIVE' });
+    await useQuestStore.getState().bringBack('b');
+    expect(api.quests.bringBack).toHaveBeenCalledWith('b');
+    expect(useQuestStore.getState().quests[0]?.status).toBe('ACTIVE');
+    expect(planned).toHaveBeenCalledWith('brought-back');
+  });
+
+  it('add puts the quest on the list and asks for a re-plan', async () => {
+    vi.mocked(api.quests.create).mockResolvedValue(quest('n'));
+    list.mockResolvedValue([quest('n'), quest('a')]);
+    await useQuestStore.getState().add({ title: 'Quest n' });
+    expect(ids()).toEqual(['n', 'a']);
+    expect(planned).toHaveBeenCalledWith('quest-added');
+  });
+
+  it('update, complete and uncomplete each ask for a re-plan', async () => {
+    vi.stubGlobal('window', new EventTarget());
+    vi.mocked(api.quests.update).mockResolvedValue(quest('a'));
+    list.mockResolvedValue([quest('a')]);
+    vi.mocked(api.quests.recurring).mockResolvedValue([]);
+    vi.mocked(api.quests.completed).mockResolvedValue([]);
+    await useQuestStore.getState().update('a', { title: 'x' });
+    expect(planned).toHaveBeenLastCalledWith('quest-edited');
+
+    vi.mocked(api.quests.complete).mockResolvedValue({} as never);
+    await useQuestStore.getState().complete('a');
+    expect(planned).toHaveBeenLastCalledWith('quest-finished');
+
+    vi.mocked(api.quests.uncomplete).mockResolvedValue({} as never);
+    await useQuestStore.getState().uncomplete('a');
+    expect(planned).toHaveBeenLastCalledWith('quest-reopened');
   });
 });

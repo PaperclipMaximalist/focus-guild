@@ -7,6 +7,7 @@ import {
   type CompletionReceipt,
   type UndoInput,
 } from './undoCompletion.js';
+import type { AchievementContext } from './achievements.js';
 
 const T0 = new Date('2026-11-11T18:00:00Z').getTime();
 const at = (ms: number) => new Date(T0 + ms);
@@ -75,6 +76,7 @@ describe('planUndo: plain quests', () => {
         relock: [{ slug: 'first-quest', achievementId: 'a1' }],
         deleteTickId: null,
         restoreStale: null,
+        rewriteReceipts: [],
       },
     });
   });
@@ -91,8 +93,13 @@ describe('planUndo: plain quests', () => {
     expect(planUndo(input({ now: T0 + UNDO_WINDOW_MS + 1 }))).toEqual({ ok: false, code: 'TOO_LATE' });
   });
 
-  it('refuses when something earned XP since: the receipt’s "before" is no longer true', () => {
-    const d = planUndo(input({ eventsSince: [...input().eventsSince, { id: 'other', createdAt: at(30_000) }] }));
+  // This used to refuse (SUPERSEDED) whenever anything had earned XP since,
+  // so ticking two quests and undoing the first was impossible (WD4). Now it
+  // takes back only this completion and works the streak out again.
+  it('refuses only when the later events could not all be read', () => {
+    const d = planUndo(
+      input({ eventsSince: [...input().eventsSince, { id: 'other', createdAt: at(30_000) }], eventsCapped: true }),
+    );
     expect(d).toEqual({ ok: false, code: 'SUPERSEDED' });
   });
 
@@ -110,9 +117,11 @@ describe('planUndo: plain quests', () => {
         quest: { status: 'COMPLETE', completedAt: at(0), deadline: at(-86_400_000) },
       }),
     );
+    // An overdue quest comes back ACTIVE (it was RESCUE before late stopped
+    // being stored); it is still shown as late from its deadline.
     expect(d.ok && d.plan).toMatchObject({
       partial: true,
-      questStatus: 'RESCUE',
+      questStatus: 'ACTIVE',
       reopenSteps: [],
       ownEventId: 'ev9',
       xpBack: 9,
@@ -169,10 +178,161 @@ describe('planUndo: rounds', () => {
   });
 });
 
+// Late is worked out from the deadline and never stored any more (the
+// contract in docs/live-fix/round1-decisions.md), so this used to say RESCUE
+// for a past deadline and now always says ACTIVE.
 describe('fallbackStatus', () => {
-  it('is a straggler when the deadline has passed, active otherwise', () => {
-    expect(fallbackStatus(at(-1), T0)).toBe('RESCUE');
+  it('is ACTIVE whatever the deadline: late is shown from the deadline, not stored', () => {
+    expect(fallbackStatus(at(-1), T0)).toBe('ACTIVE');
     expect(fallbackStatus(at(1), T0)).toBe('ACTIVE');
     expect(fallbackStatus(null, T0)).toBe('ACTIVE');
+  });
+});
+
+describe('planUndo: a later completion exists (WD4)', () => {
+  // Member clock UTC. Yesterday they had a 3-day streak (multiplier 1.64).
+  // A: "call the plumber" ticked at T0, the first tick of today: streak 3 → 4,
+  // and it unlocked first-blood and brain-drain. B: "expense report" ticked a
+  // minute later, same day (streak stays 4).
+  const yesterday = at(-20 * 3_600_000);
+  const A = receipt({
+    priorStatus: 'ACTIVE',
+    priorStreak: 3,
+    priorMultiplier: 1.64,
+    closedSteps: [],
+    unlocked: [
+      { slug: 'first-blood', achievementId: 'a-fb', xpReward: 25 },
+      { slug: 'brain-drain', achievementId: 'a-bd', xpReward: 75 },
+    ],
+    achievementEventIds: ['ev-fb', 'ev-bd'],
+  });
+  const B = receipt({
+    at: at(60_000).toISOString(),
+    priorStatus: 'ACTIVE',
+    priorStreak: 4,
+    priorMultiplier: 1.857,
+    xpEventId: 'evB',
+    xp: 8,
+    closedSteps: [],
+    unlocked: [],
+    achievementEventIds: [],
+  });
+  const ctxB = (over: Partial<AchievementContext> = {}): Omit<AchievementContext, 'currentStreak'> => ({
+    completedQuest: { id: 'qB', mentalLoad: 4, estimatedMinutes: 30, actualMinutes: null, completedAt: at(60_000), status: 'ACTIVE' },
+    recentCompletions: [{ completedAt: at(60_000), estimatedMinutes: 30, actualMinutes: null }],
+    remainingRescueCount: 0,
+    spinWheelUses: 0,
+    hasOverdueQuests: false,
+    daysWithZeroOverdue: 0,
+    totalXP: 50,
+    totalCompleted: 1,
+    tzOffsetMin: 0,
+    ...over,
+  });
+  const later = (over: Partial<UndoInput> = {}) =>
+    input({
+      now: T0 + 120_000,
+      receipt: A,
+      receiptEvent: { id: 'ev1', amount: 12, createdAt: at(0) },
+      eventsSince: [
+        { id: 'ev1', createdAt: at(0), reason: 'quest_complete' },
+        { id: 'ev-fb', createdAt: at(5), reason: 'achievement:first-blood' },
+        { id: 'ev-bd', createdAt: at(6), reason: 'achievement:brain-drain' },
+        { id: 'evB', createdAt: at(60_000), reason: 'quest_complete' },
+      ],
+      lastBefore: yesterday,
+      clock: { tzOffsetMin: 0 },
+      achievementEventSlugs: { 'ev-fb': 'first-blood', 'ev-bd': 'brain-drain' },
+      later: [{ entryId: 'entryB', receipt: B, context: ctxB() }],
+      ...over,
+    });
+
+  it('takes back its own XP and status, even though B came after', () => {
+    const d = planUndo(later());
+    expect(d.ok).toBe(true);
+    if (!d.ok) return;
+    expect(d.plan).toMatchObject({ partial: false, questStatus: 'ACTIVE', ownEventId: 'ev1' });
+  });
+
+  it('keeps a trophy B earns on its own (first-blood) and moves it to B’s receipt; relocks the one only A earned', () => {
+    const d = planUndo(later());
+    if (!d.ok) throw new Error('refused');
+    expect(d.plan.relock).toEqual([{ slug: 'brain-drain', achievementId: 'a-bd' }]);
+    expect(d.plan.achievementEventIds).toEqual(['ev-bd']);
+    // A's 12 XP and brain-drain's 75; first-blood's 25 stays with B.
+    expect(d.plan.xpBack).toBe(87);
+    const rewrite = d.plan.rewriteReceipts.find((w) => w.entryId === 'entryB')!;
+    expect(rewrite.receipt.unlocked.map((u) => u.slug)).toEqual(['first-blood']);
+    expect(rewrite.receipt.achievementEventIds).toEqual(['ev-fb']);
+  });
+
+  it('works the streak out again: B is now the first tick of today, so the streak is still 4', () => {
+    const d = planUndo(later());
+    if (!d.ok) throw new Error('refused');
+    expect(d.plan.streak?.currentStreak).toBe(4);
+    // …and B's receipt now says the streak before it was 3, so undoing B next puts back 3.
+    const rewrite = d.plan.rewriteReceipts.find((w) => w.entryId === 'entryB')!;
+    expect(rewrite.receipt).toMatchObject({ priorStreak: 3, priorMultiplier: 1.64 });
+  });
+
+  it('then undoing B (nothing after it any more) restores the corrected "before"', () => {
+    const first = planUndo(later());
+    if (!first.ok) throw new Error('refused');
+    const fixedB = first.plan.rewriteReceipts[0]!.receipt;
+    const d = planUndo(
+      input({
+        now: T0 + 180_000,
+        quest: { status: 'COMPLETE', completedAt: at(60_000), deadline: null },
+        receipt: fixedB,
+        receiptEvent: { id: 'evB', amount: 8, createdAt: at(60_000) },
+        eventsSince: [
+          { id: 'evB', createdAt: at(60_000), reason: 'quest_complete' },
+          { id: 'ev-fb', createdAt: at(5), reason: 'achievement:first-blood' },
+        ],
+      }),
+    );
+    if (!d.ok) throw new Error('refused');
+    expect(d.plan.streak).toEqual({ currentStreak: 3, multiplier: 1.64 });
+    expect(d.plan.relock).toEqual([{ slug: 'first-blood', achievementId: 'a-fb' }]);
+    expect(d.plan.xpBack).toBe(8 + 25);
+  });
+
+  it('a trophy whose bonus event cannot be matched is relocked, never kept without its XP', () => {
+    const d = planUndo(later({ achievementEventSlugs: {}, totalXP: 500 }));
+    if (!d.ok) throw new Error('refused');
+    expect(d.plan.relock.map((r) => r.slug)).toEqual(['first-blood', 'brain-drain']);
+    expect(d.plan.xpBack).toBe(12 + 25 + 75);
+  });
+
+  it('only non-completion XP since (hours on an hour log): the streak replays over it', () => {
+    const d = planUndo(
+      later({
+        later: [],
+        eventsSince: [
+          { id: 'ev1', createdAt: at(0), reason: 'quest_complete' },
+          { id: 'evH', createdAt: at(30_000), reason: 'hours_logged' },
+        ],
+      }),
+    );
+    if (!d.ok) throw new Error('refused');
+    // The hour log entry today still keeps the streak going: 3 → 4.
+    expect(d.plan.streak).toEqual({ currentStreak: 4, multiplier: expect.closeTo(1 + (4 / 7) * 1.5, 5) });
+    // No later completion can earn A's trophies, so both go back.
+    expect(d.plan.relock).toHaveLength(2);
+    expect(d.plan.rewriteReceipts).toEqual([]);
+  });
+
+  it('a trophy event since (another trophy) does not move the streak', () => {
+    const d = planUndo(
+      later({
+        later: [],
+        eventsSince: [
+          { id: 'ev1', createdAt: at(0), reason: 'quest_complete' },
+          { id: 'evX', createdAt: at(30_000), reason: 'achievement:chaos-agent' },
+        ],
+      }),
+    );
+    if (!d.ok) throw new Error('refused');
+    expect(d.plan.streak).toEqual({ currentStreak: 3, multiplier: 1.64 });
   });
 });

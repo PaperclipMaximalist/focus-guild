@@ -4,8 +4,8 @@ End-to-end guide for getting Focus Guild on the internet using:
 - **Server** → Railway (free tier)
 - **Client** → Vercel (free tier)
 - **Database** → Neon (already set up)
-- **Auth** → Clerk (optional; app works in dev-mode without it)
-- **AI** → Anthropic (optional; the 🪄 Quest Decomposer button 503s without it)
+- **Auth** → Clerk (optional; without it the server runs in dev-mode auth, which must never face the public)
+- **AI** → each member's own key under Advanced → Your AI; `ANTHROPIC_API_KEY` is an optional fallback
 
 Total time: ~20 minutes if all accounts are created.
 
@@ -35,7 +35,7 @@ Total time: ~20 minutes if all accounts are created.
    | `CLIENT_URL`         | Leave empty for now — you'll fill it in after the Vercel deploy in step 2.                     |
    | `CLERK_SECRET_KEY`   | *(optional)* from Clerk dashboard → API Keys → "Secret keys". Leave empty to use dev-mode auth. |
    | `ANTHROPIC_API_KEY`  | *(optional)* from console.anthropic.com. The AI features run on whatever each person connects under Advanced → Your AI; this is the fallback for people who connect nothing. |
-   | `AI_KEYS_SECRET`     | *(optional, recommended)* any long random string. Seals the API keys people save under Your AI. Without it `CLERK_SECRET_KEY` is used, and saved keys must be pasted again if that ever changes. |
+   | `AI_KEYS_SECRET`     | *(recommended)* any long random string. Seals the API keys people save under Your AI. Without it `CLERK_SECRET_KEY` is used, and saved keys must be pasted again if that ever changes. See sections 4 and 5. |
    | `APPLE_TEAM_ID`, `APP_LINK_RETURN` | *(optional, later)* switch the iPhone app's sign-in hand-off to a Universal Link. Leave both unset until the steps in `docs/UNIVERSAL_LINKS.md` say otherwise; unset, nothing changes. |
 
    `PORT` is set by Railway automatically — do **not** set it yourself.
@@ -84,88 +84,93 @@ Open your Vercel URL. The app should load, fetch your existing dev data, and Jus
 
 ---
 
-## 4. (Optional) Real Clerk auth
+## 4. Sign-in with Clerk
 
-The server middleware already verifies Clerk Bearer tokens when `CLERK_SECRET_KEY` is set. The client just needs the React SDK.
+The client already uses Clerk (`@clerk/clerk-react`) and sends a Bearer token on every request; nothing needs wiring by hand. The server verifies those tokens whenever `CLERK_SECRET_KEY` is set. Without it the server accepts `X-Dev-Clerk-Id` instead, which lets anyone act as anyone: only for local work.
 
-1. **Clerk dashboard** → create an Application.
-2. Copy the **Publishable key** (`pk_test_…` or `pk_live_…`) into Vercel as `VITE_CLERK_PUBLISHABLE_KEY`.
-3. Copy the **Secret key** (`sk_test_…`) into Railway as `CLERK_SECRET_KEY`.
-4. On the client:
+1. Clerk dashboard → your application → API Keys.
+2. Publishable key (`pk_test_…` or `pk_live_…`) → Vercel as `VITE_CLERK_PUBLISHABLE_KEY`.
+3. Secret key (`sk_test_…` or `sk_live_…`) → Railway as `CLERK_SECRET_KEY`.
+4. Redeploy both. The client reads its key at build time, so Vercel must rebuild.
 
-   ```bash
-   cd client && npm install @clerk/clerk-react
-   ```
+### Moving sign-in from a Clerk development instance to production
 
-   Then wrap `App` in `<ClerkProvider publishableKey={import.meta.env.VITE_CLERK_PUBLISHABLE_KEY}>` and replace the `X-Dev-Clerk-Id` header in `client/src/lib/api.ts` with:
+The live site started on a Clerk development instance (`pk_test_…`, shows "Development mode"). A production instance is a different Clerk instance with different keys and different user ids. Do these in order; the first two are the ones that lose data if skipped.
 
-   ```ts
-   const { getToken } = useAuth();
-   const token = await getToken();
-   headers: { Authorization: `Bearer ${token}` }
-   ```
-
-   (This step is intentionally left for when you're ready — the server side is already production-ready.)
+1. **Before changing any key: set `AI_KEYS_SECRET` in Railway to the exact current `CLERK_SECRET_KEY` value.** Saved AI keys are sealed under `CLERK_SECRET_KEY` while `AI_KEYS_SECRET` is unset. Switch the Clerk key first and every saved key becomes unreadable ("The saved key for … can no longer be read"); members must paste them again. Setting `AI_KEYS_SECRET` to the same value first changes nothing for now and keeps the seals readable afterwards.
+2. **Existing members need remapping.** Each member is stored by their Clerk user id (`users.clerkId`). A production instance issues new ids, so without remapping every member, you included, signs in to a brand-new empty account and the old one is orphaned. Plan it before the switch: import the members into the production instance (Clerk's user import or API), then in one SQL update per member set `users."clerkId"` from the old id to the new id, matching by email. Take a Neon backup or branch first. Do the update when the keys are switched, not before: after it, the old instance can no longer sign in.
+3. Add the production domain in Clerk (DNS records it asks for), its allowed origins and redirect URLs (the website and `/app-link`), and your own Google and Apple sign-in credentials (the development instance uses Clerk's shared ones).
+4. Add the new domain to `CLIENT_URL` in Railway (comma-separated, keep the old one until the switch is done).
+5. Switch `VITE_CLERK_PUBLISHABLE_KEY` on Vercel and `CLERK_SECRET_KEY` on Railway together, redeploy, and sign in as yourself: your quests should all be there. The iPhone app signs in through the website once, then keeps its own device token.
 
 ---
 
-## 5. (Optional) AI features: Quest Decomposer + Ask the Guild
+## 5. Environment variables
 
-1. Get an API key at [console.anthropic.com](https://console.anthropic.com) → API Keys.
-2. Paste it into Railway as `ANTHROPIC_API_KEY`.
-3. Railway redeploys. "Break down" on a quest and Chronicle → **Ask** now work.
+Every variable the code reads. "Required" means the server or site does not work properly without it.
 
-Without the key both return 503 with a clear message (Ask points at the Bundle tab instead). The model is `AI_MODEL` in `server/src/lib/ai.ts`.
+**Railway (server)**
 
----
-
-## 6. Updating
-
-Each push to `main` triggers both Railway and Vercel to redeploy. Railway's `/health` healthcheck keeps the old deployment serving until the new one is healthy.
-
-**Schema changes.** Railway runs `prisma migrate deploy` before the server starts, so a failing migration takes the server down. Rules that have held so far:
-
-- Write migrations **idempotently** (`CREATE TABLE IF NOT EXISTS`, `ADD COLUMN IF NOT EXISTS`, `DO $$ … EXCEPTION WHEN duplicate_object …`), additive only.
-- `prisma migrate dev` can't reach Neon from the Windows dev machine. Write the SQL by hand under `server/prisma/migrations/<timestamp>_<name>/`, run `npx prisma generate` locally, and let the deploy apply it.
-- Local dev shares the production database, so **the local server errors after a schema change until the deploy applies the migration** (Prisma selects every column). Deploy promptly, or give local its own Neon branch.
-
-**Checking a deploy landed:**
-- Client: fetch the Vercel page, find the `assets/index-*.js` name, and grep that bundle for a string new in the release.
-- Server: `GET /health` answers `{ "status": "ok", "commit": "<7 chars>" }`, the commit Railway built (`RAILWAY_GIT_COMMIT_SHA`; `null` when run locally). Compare it with `git rev-parse --short main`. With a migration, the new rows in `_prisma_migrations` (via the Neon HTTP driver) confirm it too.
-
-**What's live and needs no setup:** the PWA (`client/public/manifest.webmanifest`, `sw.js`), token-authed `/inbox` (personal token) and `/calendar/<token>.ics` (the feed's own token), both skipped by `requireUser`, and the 15-minute calendar sync loop in the server process.
-
-**The calendar feed token** (built 2026-11-14, merged into `ios-app` the same day, so it ships when `ios-app` is deployed; delete this note once done). Until this ships, a plan feed link carries the member's personal access token, which opens the whole API. What changes on deploy, and what to do:
-
-- Migration `20261113120000_calendar_feed_token` adds two nullable columns to `users` (`calendarFeedTokenHash`, unique; `oldFeedLinkSeenAt`). Additive and idempotent. As with any schema change, a local server on this branch errors against the shared database until the deploy has applied it.
-- **Every existing plan feed link stops working the moment the server restarts** (404, no grace period: each fetch of an old link sends a full key to the account through a calendar company and the host). Calendars that subscribed to one go quiet. A member whose calendar still asks sees a notice in Connections and Quickstart saying what to do.
-- Deploy server and client together. A new client on an old server cannot make the link (404 on `/integrations/feed-token`); an old client on the new server makes links that no longer work.
-- Afterwards, for your own account: make a new plan link (Connections → Plan feed, or Quickstart) and add it to your calendar; remove the old Focus Guild calendar there, so it stops sending the old link; then make a new personal token (Connections → Inbox) and give it to the inbox automations and the Claude connector. The old token has been printed in Railway's logs on every calendar fetch, so it should not stay valid.
-- Railway keeps its own HTTP log of every request's path, apart from the server's (masked) log. Check how long it is kept, and whether it shows the query string (the inbox's `?token=`). The feed token in it can only read the plan.
-- Check: `GET /calendar/<your old link's token>.ics` answers 404; the new link answers a calendar; `curl -H "Authorization: Bearer <feed token>" <api>/quests` answers 401; the Railway log shows `/calendar/[redacted].ics`.
-
-### What else ships with ios-app (not about the iPhone)
-
-Deploying `ios-app` (a fast-forward of `main`) puts these live too. They are
-website and server changes that share the branch; the iPhone changes, and
-the iPhone-driven changes that also show on the website (Delete account,
-signed-in iPhones, the question before an AI request, the public legal
-pages, bundled fonts, the `/app-link` page), are in `docs/IOS_CHANGELOG.md`.
-
-| Commit | What | Watch on deploy |
+| Variable | Required | What it does |
 | --- | --- | --- |
-| `d37d69e`, `a821191`, `47fe6b1` (merged as `ff3926a`) | The plan feed gets its own read-only token; Connections and Quickstart make it apart from the personal token; the request log hides both tokens; privacy, terms and support say so | **Old plan feed links stop at once**: the steps above. One migration, `20261113120000_calendar_feed_token`. |
-| `2538766` | The Guild Master's AI instructions no longer tell the AI provider the member has ADHD | Nothing |
-| `48bea1a` | The website opened from a phone's home screen keeps clear of the notch (shared with the app as the `edge:` variant) | Nothing in a browser tab |
-| `8769de7` | Lint clean (40 problems to none, no behaviour change meant); Mileage's "Last 7 days" bars have real heights | Quest editor, quest sheet, Stragglers, Expeditions were driven by hand after it |
-| `1b7d9fc` | Sliders drawn in each look's colours | Looks different from before, on purpose |
-| `921a7fa` | Sample data only (the sample member's level) | Nothing |
-| `7729d97` (server half) | `GET /.well-known/apple-app-site-association` and `GET /app-link/return` exist; 404 and a fixed page until `APPLE_TEAM_ID` is set | Nothing while the two variables are unset |
-| `eecd9d0` | `client/vercel.json` turns off automatic Vercel deployments for `ios-app`, `ci-shots`, `ci-signin` | Production still deploys from `main` |
+| `DATABASE_URL` | Yes | Postgres connection string (Neon). The server stops at start without it. |
+| `CLIENT_URL` | Yes in production | Comma-separated website origins allowed to call the API (CORS). Exact origin, https, no trailing slash. Falls back to `http://localhost:5173`. |
+| `PORT` | No | Set by Railway. Do not set it. |
+| `CLERK_SECRET_KEY` | Yes for real sign-in | Verifies Clerk tokens. When set, the dev sign-in header is refused. Also the fallback sealing secret for saved AI keys. |
+| `AI_KEYS_SECRET` | Recommended | Seals the AI keys members save under Advanced → Your AI (16+ characters). Falls back to `CLERK_SECRET_KEY`, then `DATABASE_URL`. Changing it makes saved keys unreadable. With none set, the Your AI page says keys cannot be kept. |
+| `ANTHROPIC_API_KEY` | No | The server's own Claude key, used for AI features (Break down, Ask, manifests) only for members who have not connected their own AI. |
+| `APPLE_TEAM_ID` | No | 10-character Apple team id. Serves `/.well-known/apple-app-site-association`; without it that answers 404. |
+| `IOS_BUNDLE_ID` | No | The iPhone app's bundle id for the same file. Defaults to `com.focusguild.app`. |
+| `APP_LINK_RETURN` | No | Exactly `universal` hands iPhone sign-in back through a Universal Link (needs `APPLE_TEAM_ID`). Anything else keeps `focusguild://`. See `docs/UNIVERSAL_LINKS.md`. |
+| `RAILWAY_GIT_COMMIT_SHA` | Automatic | Set by Railway; shown by `/health` as `commit`. |
+| `NODE_ENV` | Automatic | `production` on Railway. Turns off the background calendar timer when `test`. |
 
-Two migrations in total run on that deploy: `20261113000000_device_sessions`
-(the iPhone sign-in) and `20261113120000_calendar_feed_token`. Both are
-additive and safe to run twice.
+**Vercel (client, read at build time)**
+
+| Variable | Required | What it does |
+| --- | --- | --- |
+| `VITE_API_URL` | Yes | The Railway address, no trailing slash. |
+| `VITE_CLERK_PUBLISHABLE_KEY` | Yes for real sign-in | Clerk publishable key. |
+| `VITE_WEB_URL` | No | The website's own address, set only in the iPhone app builds (`client/.env.ios`): the app opens `<this>/app-link` to sign in. |
+| `VITE_DEMO` | No | Turns on the sample-data demo build. Leave unset. |
+
+**The Claude connector (`mcp/`, on your own computer)**
+
+| Variable | Required | What it does |
+| --- | --- | --- |
+| `FOCUS_GUILD_URL` | Yes | The API address (Railway, or `http://127.0.0.1:3000`). |
+| `FOCUS_GUILD_TOKEN` | Yes | The personal token from Settings → Advanced → Connections → Inbox. |
+
+---
+
+## 6. AI features
+
+Each member connects their own AI under **Settings → Advanced → Your AI** (Claude, ChatGPT, Gemini or another). Their key is sealed with `AI_KEYS_SECRET` (see section 5) and never sent back to the browser. If the server has no sealing secret, that page says so before a key is pasted.
+
+`ANTHROPIC_API_KEY` is optional: it makes the Guild's AI features work for members who connect nothing. Without it, those members see a plain "connect an AI" message (Ask points at the Bundle tab instead). The built-in model is `AI_MODEL` in `server/src/lib/ai.ts`. "Ask" now lives under Advanced → Records → Ask.
+
+---
+
+## 7. What a deploy does, and how to check it worked
+
+**What happens.** Every push to `main` makes both hosts build the same commit:
+
+- **Vercel** builds `client/` (`npm run build`) and publishes it. Deploys for `ios-app`, `ci-shots` and `ci-signin` are switched off in `client/vercel.json`.
+- **Railway** builds `server/` (`npm ci && npm run build`, which runs `prisma generate && tsc`), then starts it with `npm run start`, which runs `prisma migrate deploy` and then the server. So **migrations run at start, on every deploy**, against the live database. A failing migration stops the server from starting; Railway keeps serving the previous deployment until the new one answers `/health`.
+- When the server starts it also reads every stale calendar once, a few seconds later, then every 15 minutes.
+
+**Check it worked.**
+
+1. `GET https://YOUR-RAILWAY-URL/health` answers `{ "status": "ok", "commit": "<7 chars>" }`. Compare with `git rev-parse --short main`. `commit: null` means it is not a Railway build.
+2. Client: fetch the Vercel page, find the `assets/index-*.js` name and search that bundle for a string new in the release. Open the site and hard-reload once; an open tab from before the deploy can fail on its next page until reloaded.
+3. If a migration shipped: the new rows in `_prisma_migrations` (Neon console or HTTP driver) confirm it.
+4. Sign in and open Today, Quests and Route.
+
+**Schema changes.** Write migrations as plain SQL, additive and safe to run twice (`CREATE TABLE IF NOT EXISTS`, `ADD COLUMN IF NOT EXISTS`, `DO $$ … EXCEPTION WHEN duplicate_object …`), no table rewrites on big tables. `prisma migrate dev` cannot reach Neon from the Windows dev machine: write the SQL by hand under `server/prisma/migrations/<timestamp>_<name>/`, run `npx prisma generate` locally and let the deploy apply it. A local server that shares the live database errors after a schema change until the deploy has applied the migration; give local its own Neon branch.
+
+**What is live with no setup:** the PWA (`client/public/manifest.webmanifest`, `sw.js`); the token-authed `POST /inbox` (personal token, `fgpat_…`) and `GET /calendar/<token>.ics` (the plan feed's own token, `fgcal_…`, read-only), both skipped by sign-in; and the 15-minute calendar sync.
+
+**Old plan feed links.** Plan feed links made before 19 November 2026 carried the personal token and stopped working when the feed got its own token (every fetch of one is a plain 404). A calendar still asking with one shows a notice in Connections. Fix: make a new link under Settings → Advanced → Connections → Plan feed, subscribe the calendar to it, remove the old Focus Guild calendar, then make a new personal token for the inbox and Claude connector.
 
 ---
 
@@ -176,5 +181,5 @@ additive and safe to run twice.
 | Client loads but every request errors with CORS                  | Check `CLIENT_URL` in Railway matches your Vercel URL **exactly** (https + no trailing slash). |
 | Railway build fails with "Prisma client not generated"           | Confirm `package.json` has `"postinstall": "prisma generate"` (it does).    |
 | `prisma migrate deploy` fails on first deploy                    | Verify `DATABASE_URL` in Railway matches your Neon connection string.       |
-| Schedule endpoints all 401 in prod                               | You set `CLERK_SECRET_KEY` but no Clerk Bearer token is being sent. Either set up the client SDK (step 4) or clear `CLERK_SECRET_KEY` to fall back to dev mode. |
+| Schedule endpoints all 401 in prod                               | You set `CLERK_SECRET_KEY` but no Clerk Bearer token is being sent. Check that `VITE_CLERK_PUBLISHABLE_KEY` is set on Vercel and the client was rebuilt (step 4); never clear `CLERK_SECRET_KEY` on a public site, because that turns on the open dev sign-in. |
 | Neon DB sleeps and first request after idle takes ~5 seconds      | Normal — Neon serverless cold-start. Hit `/health` from a cron to keep warm. |

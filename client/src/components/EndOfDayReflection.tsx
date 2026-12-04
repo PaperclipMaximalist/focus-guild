@@ -1,43 +1,19 @@
 /**
- * EndOfDayReflection — banner shown on Today after working hours end,
- * IF the user has completed ≥1 quest today and hasn't already reflected.
+ * EndOfDayReflection — banner shown on Today after the member's own working
+ * hours end, IF they have completed ≥1 quest today and haven't already
+ * reflected.
  *
- * Saves to localStorage keyed by date. No server round-trip yet.
+ * Saved to the Chronicle's journal (with the day's rating). "Saved" shows only
+ * once the server has it; on a failure the words stay and the banner says so.
+ * Whether today is already reflected is read from the journal, so another
+ * device does not ask again.
  */
 
 import { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { api } from '../lib/api';
+import { api, errorText } from '../lib/api';
 import { Annoyed, Frown, Laugh, Meh, Moon, Smile } from 'lucide-react';
-
-const STORAGE_KEY = 'focusGuild.reflections';
-const END_HOUR = 18; // matches default workingHours.endHour
-
-interface StoredReflection {
-  date: string; // yyyy-mm-dd
-  text: string;
-  rating: 1 | 2 | 3 | 4 | 5;
-  savedAt: string;
-}
-
-function todayKey(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
-
-function loadAll(): Record<string, StoredReflection> {
-  try {
-    return JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}');
-  } catch {
-    return {};
-  }
-}
-
-function saveOne(r: StoredReflection) {
-  const all = loadAll();
-  all[r.date] = r;
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(all));
-}
+import { endHourFrom, localDayKey, pastEndOfDay, REFLECTION_MAX, reflectedToday } from './reflection';
 
 interface Props {
   /** Completions today — only render if > 0. */
@@ -48,24 +24,54 @@ export function EndOfDayReflection({ completionsToday }: Props) {
   const [dismissed, setDismissed] = useState(false);
   const [text, setText] = useState('');
   const [rating, setRating] = useState<1 | 2 | 3 | 4 | 5>(3);
-  const [saved, setSaved] = useState(false);
-  const [hour, setHour] = useState(new Date().getHours());
+  const [now, setNow] = useState(() => new Date());
+  /** The member's working-hours end; null until the settings were read. */
+  const [endHour, setEndHour] = useState<number | null>(null);
+  /** Today's state on the server: null while unknown (not read yet, or the read failed). */
+  const [reflected, setReflected] = useState<{ day: string; done: boolean } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  // Tick every minute to catch when we cross END_HOUR without a refresh.
+  // Tick every minute to catch the end of the working day (and a new day) without a refresh.
   useEffect(() => {
-    const id = setInterval(() => setHour(new Date().getHours()), 60_000);
+    const id = setInterval(() => setNow(new Date()), 60_000);
     return () => clearInterval(id);
   }, []);
 
-  const key = todayKey();
-  const alreadySaved = !!loadAll()[key];
+  const day = localDayKey(now);
+  const wanted = completionsToday > 0;
+  const minute = now.getTime();
+
+  // The working day's end: read once. A failed read falls back to the planner's default.
+  useEffect(() => {
+    if (!wanted || endHour !== null) return;
+    let gone = false;
+    api.settings
+      .get()
+      .then((r) => { if (!gone) setEndHour(endHourFrom(r)); })
+      .catch(() => { if (!gone) setEndHour(endHourFrom(null)); });
+    return () => { gone = true; };
+  }, [wanted, endHour]);
+
+  // Whether today is already reflected, from the journal: once per day once it is time, retried each minute after a failed read.
+  const time = endHour !== null && pastEndOfDay(now, endHour);
+  const known = reflected?.day === day;
+  useEffect(() => {
+    if (!wanted || !time || known) return;
+    let gone = false;
+    api.chronicle
+      .journalPage()
+      .then((r) => { if (!gone) setReflected({ day, done: reflectedToday(r.entries, new Date()) }); })
+      .catch(() => { /* unknown: asked again on the next minute */ });
+    return () => { gone = true; };
+  }, [wanted, time, known, day, minute]);
 
   // Visibility gate.
-  if (completionsToday === 0) return null;
-  if (hour < END_HOUR) return null;
-  if (alreadySaved || saved) {
+  if (!wanted || !time || !known) return null;
+  if (reflected.done) {
     return (
       <div
+        role="status"
         className="mt-3 rounded-(--radius-card) border px-4 py-2.5 text-sm"
         style={{
           background: 'color-mix(in srgb, var(--color-green) 6%, transparent)',
@@ -82,14 +88,20 @@ export function EndOfDayReflection({ completionsToday }: Props) {
   // Faces from low to high; the label carries the meaning, not the drawing.
   const RATINGS = [null, { Icon: Frown, label: 'Rough' }, { Icon: Annoyed, label: 'Meh' }, { Icon: Meh, label: 'Okay' }, { Icon: Smile, label: 'Good' }, { Icon: Laugh, label: 'Great' }] as const;
 
-  const handleSave = () => {
+  const handleSave = async () => {
     const t = text.trim();
-    if (!t) return;
-    saveOne({ date: key, text: t, rating, savedAt: new Date().toISOString() });
-    // Also into the Chronicle, so reflections sync and reach the AI bundle.
-    // localStorage stays the source for the once-a-day gate.
-    api.chronicle.journal(t || 'End-of-day reflection', rating).catch(() => {});
-    setSaved(true);
+    if (!t || saving) return;
+    setSaving(true);
+    setError(null);
+    try {
+      await api.chronicle.journal(t, rating);
+      setReflected({ day, done: true });
+    } catch (e) {
+      // The words stay in the box, so trying again is one tap.
+      setError(`Your reflection was not saved. ${errorText(e)}`);
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -116,6 +128,8 @@ export function EndOfDayReflection({ completionsToday }: Props) {
             <textarea
               value={text}
               onChange={(e) => setText(e.target.value)}
+              maxLength={REFLECTION_MAX}
+              aria-label="End-of-day reflection"
               placeholder="Finished the lab report. Tomorrow: start the essay before lunch."
               rows={2}
               className="mt-2 w-full rounded-lg border bg-white/5 px-3 py-2 text-sm outline-none transition-colors"
@@ -123,7 +137,7 @@ export function EndOfDayReflection({ completionsToday }: Props) {
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
                   e.preventDefault();
-                  handleSave();
+                  void handleSave();
                 }
               }}
             />
@@ -151,13 +165,19 @@ export function EndOfDayReflection({ completionsToday }: Props) {
               ))}
             </div>
 
+            {error && (
+              <p role="alert" className="mt-2 text-xs" style={{ color: 'var(--color-fire)' }}>
+                {error}
+              </p>
+            )}
+
             <div className="mt-3 flex justify-end gap-2">
               <button type="button" onClick={() => setDismissed(true)} className="btn-quiet bg-transparent text-xs" style={{ color: 'var(--color-muted)' }}>
                 Maybe later
               </button>
               {/* Strong but neutral: the page's one filled button is Start. */}
-              <button type="button" onClick={handleSave} disabled={!text.trim()} className="btn-strong text-xs disabled:opacity-40">
-                Save
+              <button type="button" onClick={() => void handleSave()} disabled={!text.trim() || saving} aria-busy={saving} className="btn-strong text-xs disabled:opacity-40">
+                {saving ? 'Saving…' : error ? 'Try again' : 'Save'}
               </button>
             </div>
           </div>

@@ -31,6 +31,8 @@ import { z } from 'zod';
 import { Prisma } from '../../generated/prisma/client.js';
 import { db } from '../db/client.js';
 import { logActivity } from '../lib/activity.js';
+import { validationMessage } from '../lib/humanError.js';
+import { OPEN_STATUSES, SCHEDULE_FIELDS } from '../lib/questRules.js';
 import {
   CAS_STRANDS,
   STARTER_DOMAINS,
@@ -434,8 +436,10 @@ tracker.delete('/items/:id', async (c) => {
  * Deliberately explicit rather than automatic on activation: silently
  * creating quests as a side effect of a status change would make the feed
  * fill up with work the user never asked to schedule. Re-scheduling an item
- * whose quest is still open is a no-op that returns the existing quest, so
- * a double tap cannot produce duplicates.
+ * whose quest is still open (late or put off counts as open) returns the
+ * existing quest, so a double tap cannot produce duplicates (QT14: a late or
+ * put-off quest used to get a duplicate). The length sent is written, on a
+ * new quest and on the one reused; without one a new quest gets 30 minutes.
  */
 tracker.post('/items/:id/schedule', async (c) => {
   const user = c.get('user');
@@ -443,7 +447,8 @@ tracker.post('/items/:id/schedule', async (c) => {
   const parsed = z
     .object({ estimatedMinutes: z.number().int().min(5).max(600).optional() })
     .safeParse(await c.req.json().catch(() => ({})));
-  if (!parsed.success) return c.json(bad(parsed.error.message), 400);
+  if (!parsed.success) return c.json(bad(validationMessage(parsed.error, SCHEDULE_FIELDS)), 400);
+  const { estimatedMinutes } = parsed.data;
 
   const item = await db.trackerItem.findUnique({ where: { id }, include: ITEM_INCLUDE });
   if (!item || item.userId !== user.id) return c.json(notFound('Item'), 404);
@@ -464,15 +469,22 @@ tracker.post('/items/:id/schedule', async (c) => {
 
   if (item.questId) {
     const existing = await db.quest.findFirst({
-      where: { id: item.questId, userId: user.id, status: 'ACTIVE' },
+      where: { id: item.questId, userId: user.id, status: { in: [...OPEN_STATUSES] } },
     });
-    if (existing) return c.json({ success: true, data: { item, quest: existing } });
+    if (existing) {
+      const quest =
+        estimatedMinutes !== undefined && estimatedMinutes !== existing.estimatedMinutes && existing.estimatedMinutes > 0
+          ? await db.quest.update({ where: { id: existing.id }, data: { estimatedMinutes } })
+          : existing;
+      return c.json({ success: true, data: { item, quest } });
+    }
   }
 
   const quest = await db.quest.create({
     data: {
       userId: user.id,
       title: nextAction.slice(0, 280),
+      ...(estimatedMinutes !== undefined ? { estimatedMinutes } : {}),
       deadline: item.dueDate,
       tags: item.domain ? [item.domain.name.toLowerCase().replace(/\s+/g, '-')] : [],
     },

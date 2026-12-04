@@ -20,7 +20,7 @@ import { z } from 'zod';
 import { db } from '../db/client.js';
 import { logActivity } from '../lib/activity.js';
 import { normaliseFeedUrl } from '../lib/calendar/ics.js';
-import { syncSource } from '../lib/calendar/sync.js';
+import { fetchFeed, replanAfterCalendarChange, syncErrorText, syncSource } from '../lib/calendar/sync.js';
 import { hashFeedToken, hashPersonalToken, newFeedToken, newPersonalToken } from '../lib/tokens.js';
 
 export const integrations = new Hono();
@@ -70,11 +70,22 @@ integrations.post('/calendars', async (c) => {
     return c.json(bad('You can connect up to 10 calendars.'), 400);
   }
 
+  // Read it first: a link that cannot be read is not saved.
+  let body: string;
+  try {
+    body = await fetchFeed(norm.url);
+  } catch (err) {
+    return c.json(bad(syncErrorText(err)), 422);
+  }
   const source = await db.calendarSource.create({
     data: { userId: user.id, name: parsed.data.name, url: norm.url },
   });
-  // First sync inline so the user learns straight away whether the link works.
-  const result = await syncSource(source);
+  const result = await syncSource(source, body);
+  if ('error' in result) {
+    await db.calendarSource.delete({ where: { id: source.id } }).catch(() => {});
+    return c.json(bad(result.error), 422);
+  }
+  if (result.changed) await replanAfterCalendarChange(user.id);
   const fresh = await db.calendarSource.findUniqueOrThrow({ where: { id: source.id } });
   void logActivity(user.id, 'calendar.added', `Connected calendar "${source.name}"`, { subjectId: source.id });
   return c.json({ success: true, data: { calendar: publicSource(fresh), ...result } }, 201);
@@ -85,6 +96,7 @@ integrations.post('/calendars/:id/sync', async (c) => {
   const source = await db.calendarSource.findUnique({ where: { id: c.req.param('id') } });
   if (!source || source.userId !== user.id) return c.json(notFound, 404);
   const result = await syncSource(source);
+  if ('changed' in result && result.changed) await replanAfterCalendarChange(user.id);
   const fresh = await db.calendarSource.findUniqueOrThrow({ where: { id: source.id } });
   return c.json({ success: true, data: { calendar: publicSource(fresh), ...result } });
 });

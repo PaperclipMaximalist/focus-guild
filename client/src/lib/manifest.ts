@@ -46,7 +46,7 @@ export const MAX_TIERS = 3;
 export const MAX_IMPORT = 200;
 
 /** One quest as the API takes it: what a line said, and its steps. */
-export type ManifestQuest = ReturnType<typeof questFields> & {
+export type ManifestQuest = Omit<ReturnType<typeof questFields>, 'repeat' | 'oneSitting' | 'openEnded'> & {
   /** An hour log: no estimate. */
   trackHours?: boolean;
   /** Minutes already put in. */
@@ -169,10 +169,31 @@ function parseLine(body: string, now: Date): LineParse {
     return ' ';
   });
 
-  const parsed = parseQuickAdd(text, now);
+  // No category guessed from the first word: an import makes what the line says.
+  const parsed = parseQuickAdd(text, now, { guessCategory: false });
   warnings.push(...parsed.warnings);
-  let chips = parsed.chips;
-  const quest: ManifestQuest = questFields(parsed);
+  if (parsed.unread.length) {
+    warnings.push(`Not understood, so left in the title: ${parsed.unread.map((u) => `"${u}"`).join(', ')}`);
+  }
+  // The line grammar's hour log ("log piano") is the manifest's track:hours.
+  if (parsed.openEnded) trackHours = true;
+  let chips = parsed.chips.filter((c) => c.key !== 'log');
+  // What the import takes (server lib/questImport.ts) has no repeat rule, one-sitting flag or
+  // openEnded: those are said in other words, or left for the editor.
+  const all = questFields(parsed);
+  const { repeat, oneSitting } = all;
+  delete all.repeat;
+  delete all.oneSitting;
+  delete all.openEnded;
+  const quest: ManifestQuest = all;
+  if (repeat) {
+    warnings.push('An import makes routines that come round every day; set the days in the editor afterwards');
+    chips = chips.map((c) => (c.key === 'repeat' ? { ...c, label: 'daily' } : c));
+  }
+  if (oneSitting) {
+    warnings.push('"In one go" can\'t be imported yet; tick it in the editor afterwards');
+    chips = chips.filter((c) => c.key !== 'oneGo');
+  }
   if (quoted) {
     if (parsed.title) warnings.push(`"${parsed.title}" after the quoted title was not understood and was left out`);
     quest.title = quoted.title;

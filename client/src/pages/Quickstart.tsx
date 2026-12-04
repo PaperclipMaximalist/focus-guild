@@ -19,7 +19,9 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { API_URL, api, manifestApi, type CalendarSourceInfo, type IntegrationsState } from '../lib/api';
+import { API_URL, api, errorText, manifestApi, type CalendarSourceInfo, type IntegrationsState } from '../lib/api';
+import { planInputsChanged } from '../lib/planEvents';
+import { calendarProblem, planUpdatedText } from './connectionText';
 import { isNativeApp } from '../native/platform';
 import { GOOGLE_SETTINGS_URL, addToGoogleUrl, checkFeedLink, isGoogleSource } from '../lib/googleCalendar';
 import { planFeedUrl } from '../lib/planFeed';
@@ -86,7 +88,7 @@ export default function Quickstart() {
       setState(await api.integrations.get());
       setError(null);
     } catch (err) {
-      setError(String(err).replace(/^\w*Error:\s*/, ''));
+      setError(errorText(err));
     }
   }, []);
 
@@ -95,7 +97,7 @@ export default function Quickstart() {
     api.integrations
       .get()
       .then((s) => live && setState(s))
-      .catch((err) => live && setError(String(err).replace(/^\w*Error:\s*/, '')));
+      .catch((err) => live && setError(errorText(err)));
     return () => {
       live = false;
     };
@@ -175,13 +177,15 @@ function GoogleCalendar({ state, onChange }: { state: IntegrationsState; onChang
       setAdding(false);
       sfxClick();
       if (res.error) {
-        pushToast({ title: 'Saved, but the first read failed', sub: res.error, icon: TriangleAlert, variant: 'error' });
+        // An older server may still keep a calendar it could not read: it is not connected.
+        pushToast({ title: 'That calendar is not connected yet', sub: calendarProblem(res.error), icon: TriangleAlert, variant: 'error' });
       } else {
-        pushToast({ title: 'Google Calendar connected', sub: `${res.count ?? 0} busy times found. Reroute to plan around them`, icon: CalendarDays, variant: 'xp' });
+        pushToast({ title: 'Google Calendar connected', sub: planUpdatedText(res.count ?? 0), icon: CalendarDays, variant: 'xp' });
+        planInputsChanged('calendar');
       }
       await onChange();
     } catch (err) {
-      pushToast({ title: 'Could not connect', sub: String(err).replace(/^\w*Error:\s*/, ''), icon: TriangleAlert, variant: 'error' });
+      pushToast({ title: 'That calendar is not connected', sub: calendarProblem(errorText(err)), icon: TriangleAlert, variant: 'error' });
     } finally {
       setBusy(null);
     }
@@ -191,10 +195,15 @@ function GoogleCalendar({ state, onChange }: { state: IntegrationsState; onChang
     setBusy(cal.id);
     try {
       const res = await api.integrations.syncCalendar(cal.id);
-      if (res.error) pushToast({ title: 'Could not read the calendar', sub: res.error, icon: TriangleAlert, variant: 'error' });
+      if (res.error) {
+        pushToast({ title: 'Could not read the calendar', sub: calendarProblem(res.error), icon: TriangleAlert, variant: 'error' });
+      } else {
+        pushToast({ title: 'Calendar read', sub: planUpdatedText(res.count ?? 0), icon: RefreshCw, variant: 'xp' });
+        planInputsChanged('calendar');
+      }
       await onChange();
     } catch (err) {
-      pushToast({ title: 'Could not read the calendar', sub: String(err).replace(/^\w*Error:\s*/, ''), icon: TriangleAlert, variant: 'error' });
+      pushToast({ title: 'Could not read the calendar', sub: calendarProblem(errorText(err)), icon: TriangleAlert, variant: 'error' });
     } finally {
       setBusy(null);
     }
@@ -204,9 +213,10 @@ function GoogleCalendar({ state, onChange }: { state: IntegrationsState; onChang
     setBusy(cal.id);
     try {
       await api.integrations.removeCalendar(cal.id);
+      planInputsChanged('calendar');
       await onChange();
     } catch (err) {
-      pushToast({ title: 'Could not remove it', sub: String(err).replace(/^\w*Error:\s*/, ''), icon: TriangleAlert, variant: 'error' });
+      pushToast({ title: 'Could not remove it', sub: errorText(err), icon: TriangleAlert, variant: 'error' });
     } finally {
       setBusy(null);
     }
@@ -215,8 +225,8 @@ function GoogleCalendar({ state, onChange }: { state: IntegrationsState; onChang
   return (
     <>
       <p className="text-sm leading-relaxed text-(--color-muted)">
-        Events with a time become fixed stops on your Route, and the planner works around them. All-day events and
-        ones marked free are left out. Nothing is written to your calendar.
+        The planner works around events that have a time. All-day events and ones marked free are left out. Nothing
+        is written to your calendar.
       </p>
 
       {google.length > 0 && (
@@ -227,12 +237,12 @@ function GoogleCalendar({ state, onChange }: { state: IntegrationsState; onChang
                 <p className="truncate text-[15px] font-semibold">{cal.name}</p>
                 <p className="text-[13px]" style={{ color: cal.lastError ? 'var(--color-gold)' : 'var(--color-muted)' }}>
                   {cal.lastError
-                    ? `Could not be read: ${cal.lastError}`
+                    ? `Not working: ${calendarProblem(cal.lastError)}`
                     : <><span className="tnum">{cal.eventCount}</span> busy {cal.eventCount === 1 ? 'time' : 'times'} · {ago(cal.lastSyncAt)}</>}
                 </p>
               </div>
               <span className="status hidden sm:block" style={{ color: cal.lastError ? 'var(--color-gold)' : 'var(--color-green)' }}>
-                {cal.lastError ? 'Check' : 'Connected'}
+                {cal.lastError ? 'Not working' : 'Connected'}
               </span>
               <button type="button" onClick={() => sync(cal)} disabled={busy !== null} className="icon-btn disabled:opacity-40" aria-label={`Read ${cal.name} again now`} title="Read again now">
                 <RefreshCw size={15} aria-hidden className={busy === cal.id ? 'animate-spin' : ''} />
@@ -301,7 +311,7 @@ function GoogleCalendar({ state, onChange }: { state: IntegrationsState; onChang
 
       <p className="text-[13px] leading-snug text-(--color-muted)">
         The Guild reads the calendar again every 15 minutes. Treat the secret address like a password: anyone who has
-        it can read that calendar, and Google can reset it from the same settings page.
+        it can read that calendar. If you reset it in Google, copy the new one here.
         {others > 0 && <> You also have {others} other {others === 1 ? 'calendar' : 'calendars'} on <Link to="/connections" className="underline underline-offset-2">Connections</Link>.</>}
         {others === 0 && <> Outlook and iCloud calendars connect on <Link to="/connections" className="underline underline-offset-2">Connections</Link>.</>}
       </p>
@@ -332,7 +342,7 @@ function PlanInGoogle({ enabled, oldLinkSeenAt, onChange }: { enabled: boolean; 
       setToken(res.token);
       await onChange();
     } catch (err) {
-      pushToast({ title: 'Could not make the link', sub: String(err).replace(/^\w*Error:\s*/, ''), icon: TriangleAlert, variant: 'error' });
+      pushToast({ title: 'Could not make the link', sub: errorText(err), icon: TriangleAlert, variant: 'error' });
     } finally {
       setBusy(false);
     }
@@ -346,13 +356,12 @@ function PlanInGoogle({ enabled, oldLinkSeenAt, onChange }: { enabled: boolean; 
         <div>
           <h3 className="text-[15px] font-semibold">Your plan in Google Calendar</h3>
           <p className="mt-0.5 text-[13px] leading-snug text-(--color-muted)">
-            The other direction: your planned blocks appear in Google Calendar beside everything else, with its
-            reminders. It is one-way, so moving a block there changes nothing here, and Google looks for changes only
-            every few hours.
+            Your planned blocks appear in Google Calendar beside everything else. It is one-way: moving a block there
+            changes nothing here, and Google can take a few hours to show changes.
           </p>
           <p className="mt-1.5 text-[13px] leading-snug text-(--color-muted)">
-            The link can only read your plan. Anyone who has it sees when each block is, your quest titles and the
-            names of your calendar events, and can change nothing.
+            Anyone who has the link can see when each block is, your quest titles and your calendar event names. They
+            cannot change anything.
           </p>
         </div>
 
@@ -375,9 +384,8 @@ function PlanInGoogle({ enabled, oldLinkSeenAt, onChange }: { enabled: boolean; 
         ) : enabled ? (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
             <p className="min-w-0 flex-1 basis-60 text-[13px] leading-snug text-(--color-muted)">
-              A link to your plan already exists, and it was shown only when it was made. A new one replaces it:
-              a calendar using the old link stops until it is given the new one. Your inbox and personal token are
-              not affected.
+              You already have a plan link, but it is only shown when it is made. Make a new one and subscribe Google
+              Calendar again. The old link stops at once.
             </p>
             <button type="button" onClick={() => fire('new-link', make)} disabled={busy} className="btn-quiet disabled:opacity-40">
               {armed === 'new-link' ? 'Tap again to replace it' : 'Make a new link'}
@@ -420,7 +428,7 @@ function QuestsInBulk() {
       }
       pushToast({ title: `${count} ${count === 1 ? 'quest' : 'quests'} ${how === 'copy' ? 'copied' : 'saved'}`, sub: 'As a manifest, steps included', icon: how === 'copy' ? Copy : Download, variant: 'xp' });
     } catch (err) {
-      pushToast({ title: 'Could not export', sub: String(err).replace(/^\w*Error:\s*/, ''), icon: TriangleAlert, variant: 'error' });
+      pushToast({ title: 'Could not export', sub: errorText(err), icon: TriangleAlert, variant: 'error' });
     } finally {
       setExporting(null);
     }
@@ -429,15 +437,15 @@ function QuestsInBulk() {
   return (
     <>
       <p className="text-sm leading-relaxed text-(--color-muted)">
-        A manifest is a plain list: one quest per line, its steps indented under it, and settings such as a duration
-        or a deadline written after the title. You can type one, or have an AI write it from whatever is in your head.
+        A manifest is a plain list: one quest per line, its steps indented under it, and a time or deadline after the
+        title. Type one, or ask an AI to write it from your notes.
       </p>
 
       <ol className="panel rows overflow-hidden">
         <Step n={1}>
           <p>
-            <b>Copy the guide</b> and paste it into a chat with an AI, followed by your list, your syllabus or a
-            brain-dump. The guide is the whole format on one page, dated today so that deadlines come out as real dates.
+            <b>Copy the guide</b> and paste it into a chat with an AI, then add your list or notes. The guide has
+            today’s date, so deadlines come out right.
           </p>
           <button type="button" onClick={() => copy('guide', manifestGuide())} className="btn-quiet mt-2.5">
             {copied === 'guide' ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />}
@@ -446,8 +454,8 @@ function QuestsInBulk() {
         </Step>
         <Step n={2}>
           <p>
-            <b>Paste what comes back into the importer.</b> It shows every line as the quest it would become, and
-            flags anything it could not read, before a single quest is made.
+            <b>Paste what comes back into the importer.</b> It shows each quest before it is made, and marks any line
+            it could not read.
           </p>
           <Link to="/quests/import" className="btn-strong mt-2.5">
             Open the importer <ArrowRight size={14} aria-hidden />
@@ -469,8 +477,8 @@ function QuestsInBulk() {
         <div className="min-w-0 flex-1 basis-60">
           <h3 className="text-[15px] font-semibold">Take your quests out</h3>
           <p className="mt-0.5 text-[13px] leading-snug text-(--color-muted)">
-            Every unfinished quest with its steps, as a manifest: a backup, a way to move to another account, or
-            something to hand an AI as it stands. Importing it again makes new quests; it does not update these.
+            Every unfinished quest with its steps, as a manifest: a backup, or something to hand an AI. Importing it
+            again makes new quests; it does not change these.
           </p>
         </div>
         <div className="flex gap-2">

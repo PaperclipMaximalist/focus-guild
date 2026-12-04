@@ -1,18 +1,35 @@
 import { useState } from 'react';
 import { useQuestStore } from '../store/useQuestStore';
-import { Check, ChevronDown, ChevronRight, Trash2 } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Trash2, Undo2 } from 'lucide-react';
+import { reopenQuest } from './reopenQuest';
 
 export function CompletedSection() {
   const completed = useQuestStore((s) => s.completed);
-  const remove = useQuestStore((s) => s.remove);
+  // Delete with Undo, the app's rule: never an instant, permanent delete from a list.
+  const removeWithUndo = useQuestStore((s) => s.removeWithUndo);
   const [open, setOpen] = useState(false);
+  // The rows being reopened, so a second tap does not send a second request.
+  const [reopening, setReopening] = useState<ReadonlySet<string>>(new Set());
 
   if (completed.length === 0) return null;
+
+  const notDone = async (id: string, title: string) => {
+    if (reopening.has(id)) return;
+    setReopening((s) => new Set(s).add(id));
+    await reopenQuest(id, title);
+    setReopening((s) => {
+      const next = new Set(s);
+      next.delete(id);
+      return next;
+    });
+  };
 
   return (
     <div className="mt-5">
       <button
+        type="button"
         onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
         className="flex cursor-pointer items-center gap-1.5 border-0 bg-transparent py-1.5 text-sm text-(--color-muted) transition hover:text-(--color-text)"
       >
         {open ? <ChevronDown size={16} aria-hidden /> : <ChevronRight size={16} aria-hidden />}
@@ -30,10 +47,12 @@ export function CompletedSection() {
                   minute: '2-digit',
                 })
               : '';
+            const busy = reopening.has(q.id);
             return (
               <div
                 key={q.id}
                 className="flex items-center gap-3 px-3.5 py-2.5"
+                style={busy ? { opacity: 0.6 } : undefined}
               >
                 <div className="grid h-[22px] w-[22px] shrink-0 place-items-center rounded-full bg-(--color-green) text-(--color-on-primary) opacity-70">
                   <Check size={13} strokeWidth={3} aria-hidden />
@@ -42,10 +61,22 @@ export function CompletedSection() {
                   <div className="truncate text-sm font-medium text-(--color-muted) line-through">{q.title}</div>
                   <div className="tnum text-xs text-(--color-muted) opacity-80">{when}</div>
                 </div>
+                {/* Ticked by mistake, long after the toast's Undo went: put it back on the list. */}
                 <button
-                  onClick={() => remove(q.id)}
+                  type="button"
+                  onClick={() => void notDone(q.id, q.title)}
+                  disabled={busy}
+                  aria-label={`Not done: put ${q.title} back on the list`}
+                  className="btn-quiet h-8 min-h-0 px-2.5 text-xs"
+                >
+                  <Undo2 size={14} aria-hidden /> Not done
+                </button>
+                <button
+                  type="button"
+                  onClick={() => removeWithUndo(q.id)}
+                  disabled={busy}
                   title="Delete"
-                  aria-label="Delete"
+                  aria-label={`Delete ${q.title}`}
                   className="icon-btn h-8 w-8"
                 >
                   <Trash2 size={14} aria-hidden />

@@ -9,11 +9,77 @@
  *                       showing it. It does not re-plan; the client asks for
  *                       that, or the next plan read does.
  *
- * The planner's owner fills this in (it is a stub until then, and a stub is
- * safe: the client also re-plans).
+ * The plan lives in two places: a per-member copy in this process's memory
+ * (what the schedule routes read and change) and the schedule_blocks rows
+ * (what survives a restart and what the calendar feed reads). Both are kept
+ * here, so a route outside schedule.ts can change the plan without reaching
+ * into that file.
  */
 
-export async function forgetQuestInPlan(userId: string, questId: string): Promise<void> {
-  void userId;
-  void questId;
+import { db } from '../../db/client.js';
+import type { DailyFiller } from './dailyFiller.js';
+import type { PlanInsights } from './insights.js';
+import type { QuestSchedulerOverrides } from './adapter.js';
+import type { Schedule, SchedulerResult } from './types.js';
+
+export interface UserScheduleState {
+  schedule: Schedule;
+  feasibilityReport: SchedulerResult['feasibilityReport'];
+  fillers: DailyFiller[];
+  overrides: Record<string, QuestSchedulerOverrides>;
+  lastGeneratedAt: number;
+  /** What the plan can't say by itself; recomputed with every plan. */
+  insights?: PlanInsights;
+}
+
+const stateByUserId = new Map<string, UserScheduleState>();
+
+/** The member's plan in memory, made empty on first use. */
+export function getPlanState(userId: string): UserScheduleState {
+  let s = stateByUserId.get(userId);
+  if (!s) {
+    s = {
+      schedule: [],
+      feasibilityReport: { ok: true, issues: [] },
+      fillers: [],
+      overrides: {},
+      lastGeneratedAt: 0,
+    };
+    stateByUserId.set(userId, s);
+  }
+  return s;
+}
+
+/** Tests only: forget every member's plan in memory. */
+export function resetPlanStates(): void {
+  stateByUserId.clear();
+}
+
+/**
+ * Take one quest's blocks that have not started yet out of the stored plan.
+ * A block under way stays (the member is in it); past blocks stay as the
+ * record of the day. The quest's feasibility issue goes too, so the Route
+ * stops saying a deleted quest "won't fit".
+ *
+ * In the database: rows still linked to the quest, and, when the quest has
+ * been deleted (the link is then set to null by the foreign key), future work
+ * rows with no quest at all, which can only be what the delete orphaned.
+ */
+export async function forgetQuestInPlan(userId: string, questId: string, now: number = Date.now()): Promise<void> {
+  const state = stateByUserId.get(userId);
+  if (state) {
+    state.schedule = state.schedule.filter((b) => !(b.taskId === questId && b.start > now));
+    const issues = state.feasibilityReport.issues.filter((i) => i.taskId !== questId);
+    if (issues.length !== state.feasibilityReport.issues.length) {
+      state.feasibilityReport = { ok: issues.length === 0, issues };
+    }
+  }
+
+  const future = { gt: new Date(now) };
+  const stillThere = await db.quest.findFirst({ where: { id: questId, userId }, select: { id: true } });
+  await db.scheduleBlock.deleteMany({
+    where: stillThere
+      ? { userId, questId, startTime: future }
+      : { userId, OR: [{ questId }, { questId: null, blockType: 'WORK' }], startTime: future },
+  });
 }

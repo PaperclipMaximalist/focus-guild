@@ -12,6 +12,7 @@ import { X } from 'lucide-react';
 import { useScheduleStore } from '../store/useScheduleStore';
 import { useQuestStore } from '../store/useQuestStore';
 import { useToastStore } from './toastStore';
+import { isCurrent } from '../lib/questState';
 
 const CHOICES = [
   { minutes: 30, label: '30 min', name: 'Add 30 minutes now' },
@@ -22,7 +23,8 @@ const CHOICES = [
 export function AddTimeNow({ className = '', fallback = null }: { className?: string; fallback?: ReactNode }) {
   const available = useScheduleStore((s) => s.available);
   const setAvailable = useScheduleStore((s) => s.setAvailable);
-  const hasQuests = useQuestStore((s) => s.quests.length > 0);
+  // Quests put off until tomorrow are not today's to plan.
+  const hasQuests = useQuestStore((s) => s.quests.some(isCurrent));
   const pushToast = useToastStore((s) => s.push);
   const [saving, setSaving] = useState<number | null>(null);
   // A ref as well as state: two taps in one frame must still send one request.
@@ -34,11 +36,10 @@ export function AddTimeNow({ className = '', fallback = null }: { className?: st
     if (busy.current) return;
     busy.current = true;
     setSaving(minutes);
-    let failed = false;
+    let failed: boolean;
     try {
-      await setAvailable(minutes);
-      // The store records a failed request as its error rather than throwing.
-      if (useScheduleStore.getState().error) failed = true;
+      // The store records a failed request as its error and answers false.
+      failed = !(await setAvailable(minutes));
     } catch {
       failed = true;
     } finally {

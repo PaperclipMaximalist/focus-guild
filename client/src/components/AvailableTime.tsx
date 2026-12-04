@@ -9,9 +9,10 @@
  */
 
 import { useEffect, useRef, useState } from 'react';
-import { Hourglass, RotateCcw } from 'lucide-react';
+import { Hourglass, RotateCcw, TriangleAlert } from 'lucide-react';
 import { useScheduleStore } from '../store/useScheduleStore';
 import { rangeFill } from '../lib/rangeFill';
+import { useToastStore } from './toastStore';
 
 const STEP_MIN = 15;
 /** Any amount up to a whole day. */
@@ -29,6 +30,7 @@ function spell(minutes: number): string {
 export function AvailableTime({ className = '' }: { className?: string }) {
   const available = useScheduleStore((s) => s.available);
   const setAvailable = useScheduleStore((s) => s.setAvailable);
+  const pushToast = useToastStore((s) => s.push);
   // The value under the thumb while it is being dragged, and when the drag began; null at rest.
   const [drag, setDrag] = useState<{ minutes: number; from: number } | null>(null);
   const [saving, setSaving] = useState(false);
@@ -43,6 +45,9 @@ export function AvailableTime({ className = '' }: { className?: string }) {
   const ends = drag ? drag.from + drag.minutes * 60_000 : available.until ? Date.parse(available.until) : null;
   const until = ends === null ? '' : new Date(ends).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
+  const failedToast = () =>
+    pushToast({ icon: TriangleAlert, title: 'Time available not changed', sub: 'The plan stays as it was. Try again.', variant: 'error' });
+
   const commit = async () => {
     window.clearTimeout(settle.current);
     if (drag === null || saving) return;
@@ -52,7 +57,7 @@ export function AvailableTime({ className = '' }: { className?: string }) {
     }
     setSaving(true);
     try {
-      await setAvailable(drag.minutes);
+      if (!(await setAvailable(drag.minutes))) failedToast();
     } finally {
       setSaving(false);
       setDrag(null);
@@ -62,7 +67,7 @@ export function AvailableTime({ className = '' }: { className?: string }) {
   const reset = async () => {
     setSaving(true);
     try {
-      await setAvailable(null);
+      if (!(await setAvailable(null))) failedToast();
     } finally {
       setSaving(false);
     }

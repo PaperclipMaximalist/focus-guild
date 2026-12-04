@@ -43,7 +43,7 @@ export interface FreeInterval {
 }
 
 export interface DayInfo {
-  /** Stable key for this day in user-local time (`YYYY-M-D`). */
+  /** Stable key for this day in user-local time (`YYYY-MM-DD`). */
   key: string;
   /** UTC ms for midnight in the user's timezone on this day. */
   midnightUtc: number;

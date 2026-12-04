@@ -3,13 +3,36 @@ import { useDialog } from '../lib/useDialog';
 import { AnimatePresence, motion } from 'framer-motion';
 import type { LucideIcon } from 'lucide-react';
 import { useQuestStore } from '../store/useQuestStore';
+import { useScheduleStore } from '../store/useScheduleStore';
+import { useToastStore } from './toastStore';
 import { api, isHourLog, type ParentChoice, type Quest, type PriorityTier } from '../lib/api';
 import { MiniCalendar } from './MiniCalendar';
 import { formatHour } from '../lib/formatters';
 import { rangeFill } from '../lib/rangeFill';
 import { InfoTip } from './InfoTip';
-import { WEEK, todayKey, type RepeatRule } from '../lib/repeat';
-import { BookOpen, Brush, ChevronDown, ChevronRight, Dumbbell, Inbox, Phone, CalendarDays, Target, X } from 'lucide-react';
+import { WEEK } from '../lib/repeat';
+import {
+  FIELD_ORDER,
+  addedNotice,
+  blankForm,
+  changedFields,
+  checkForm,
+  createFields,
+  formFromQuest,
+  kindOf,
+  plannedStart,
+  questBody,
+  saveProblem,
+  savedNotice,
+  timeOfDeadline,
+  withTime,
+  type FormField,
+  type FormProblems,
+  type QuestForm,
+  type QuestKind,
+  type RepeatKind,
+} from '../lib/questForm';
+import { BookOpen, Brush, CalendarDays, ChevronDown, ChevronRight, Dumbbell, Hourglass, Inbox, ListChecks, Phone, Repeat, Swords, Target, X } from 'lucide-react';
 
 interface Props {
   open: boolean;
@@ -18,19 +41,15 @@ interface Props {
   editing?: Quest | null;
 }
 
-// Maps a 1–5 picker into our DB's 1–10 scale.
-const LOAD_5_TO_10 = [0, 2, 4, 6, 8, 10];
-function loadToFive(load: number): number {
-  if (load <= 2) return 1;
-  if (load <= 4) return 2;
-  if (load <= 6) return 3;
-  if (load <= 8) return 4;
-  return 5;
-}
-
 const LOAD_LABELS = ['', 'Easy', 'Mild', 'Medium', 'Hard', 'Brutal'];
 const DAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-type RepeatKind = 'daily' | 'weekly' | 'interval';
+
+/** The three kinds of quest, chosen first: what is shown below depends on it. */
+const KINDS: Array<{ id: QuestKind; label: string; sub: string; icon: LucideIcon }> = [
+  { id: 'todo', label: 'To-do', sub: 'Once, maybe by a date', icon: ListChecks },
+  { id: 'routine', label: 'Routine', sub: 'Every day or week', icon: Repeat },
+  { id: 'log', label: 'Log hours', sub: 'No end, write time down', icon: Hourglass },
+];
 
 /** A one-tap choice, lit when it is the one in force. */
 const chip = (active: boolean) => ({
@@ -164,7 +183,10 @@ const TEMPLATES: Template[] = [
 export function QuestModal({ open, onClose, editing }: Props) {
   const add = useQuestStore((s) => s.add);
   const update = useQuestStore((s) => s.update);
+  const pushToast = useToastStore((s) => s.push);
 
+  /** What kind of quest: decides which fields are shown and sent. */
+  const [kind, setKind] = useState<QuestKind>('todo');
   // Basic fields
   const [title, setTitle] = useState('');
   const [deadline, setDeadline] = useState<Date | null>(null);
@@ -172,8 +194,6 @@ export function QuestModal({ open, onClose, editing }: Props) {
   const [load5, setLoad5] = useState(3);
   const [impact, setImpact] = useState(5);
 
-  // Scheduler hints
-  const [isRecurring, setIsRecurring] = useState(false);
   /** How often a routine comes round (lib/repeat.ts). */
   const [repeatKind, setRepeatKind] = useState<RepeatKind>('daily');
   const [repeatDays, setRepeatDays] = useState<number[]>([]);
@@ -181,8 +201,6 @@ export function QuestModal({ open, onClose, editing }: Props) {
   const [repeatEvery, setRepeatEvery] = useState('2');
   /** Done in one sitting, never split into pieces. */
   const [oneSitting, setOneSitting] = useState(false);
-  /** An hour log: no estimate, time is written down as it is spent. */
-  const [openEnded, setOpenEnded] = useState(false);
   /** The quest this one is a step of; '' for a main quest. */
   const [parentId, setParentId] = useState('');
   const [parents, setParents] = useState<ParentChoice[]>([]);
@@ -201,99 +219,120 @@ export function QuestModal({ open, onClose, editing }: Props) {
   const [tagDraft, setTagDraft] = useState('');
 
   const [saving, setSaving] = useState(false);
-  /** Shown after a save with no title, next to the field, until one is typed. */
-  const [titleMissing, setTitleMissing] = useState(false);
+  /** The form as it opened: an edit sends only what differs from it. */
+  const [initial, setInitial] = useState<QuestForm | null>(null);
+  /** Set by the first save: from then on, problems are shown beside their fields as they are fixed. */
+  const [tried, setTried] = useState(false);
+  /** Why the last save failed, in plain words. The form keeps what was typed. */
+  const [saveError, setSaveError] = useState<string | null>(null);
   const titleRef = useRef<HTMLInputElement>(null);
   const boxRef = useDialog(open, onClose);
   const repeatWeeksId = useId();
   const repeatEveryId = useId();
   const hoursId = useId();
   const moreId = useId();
+  const maxChunkId = useId();
+  const minChunkId = useId();
+  const preferredId = useId();
+  const errId = useId();
+
+  const form: QuestForm = {
+    kind,
+    title,
+    deadline,
+    hours,
+    load5,
+    impact,
+    repeatKind,
+    repeatDays,
+    repeatWeeks,
+    repeatEvery,
+    oneSitting,
+    priorityTier,
+    category,
+    preferredHour,
+    tediousness,
+    minChunk,
+    maxChunk,
+    setupCost,
+    urgencyMult,
+    tags,
+  };
+  const problems: FormProblems = tried ? checkForm(form) : {};
+  const firstProblem = FIELD_ORDER.map((f) => problems[f]).find(Boolean);
+  /** id of a field's error line, for aria-describedby. */
+  const errOf = (f: FormField) => (problems[f] ? `${errId}-${f}` : undefined);
+
+  // A quest with steps stays a to-do (routines and hour logs take no steps); a step cannot log hours.
+  const hasSteps = (editing?.subQuestTotal ?? 0) > 0;
+  const kinds: QuestKind[] = hasSteps ? ['todo'] : editing?.parentQuestId ? ['todo', 'routine'] : ['todo', 'routine', 'log'];
+  const kindNote = hasSteps
+    ? 'It has steps, so it stays a to-do.'
+    : editing?.parentQuestId && kind === 'routine'
+      ? 'A routine stands on its own, so this stops being a step.'
+      : null;
 
   /** What is set inside "More options" and not default, shown beside it while it is closed. */
   const moreSummary = [
-    isRecurring ? 'Round' : null,
-    openEnded ? 'Hour log' : null,
-    oneSitting && !isRecurring && !openEnded ? 'In one go' : null,
-    parentId && !isRecurring && !openEnded ? 'Part of a quest' : null,
-    load5 !== 3 ? `Load ${LOAD_LABELS[load5]!.toLowerCase()}` : null,
-    impact !== 5 ? `Impact ${impact}` : null,
-    category !== 'deep_work' ? (CATEGORIES.find((c) => c.value === category)?.label ?? null) : null,
+    parentId && kind === 'todo' ? 'Part of a quest' : null,
+    kind !== 'log' && load5 !== 3 ? `Load ${LOAD_LABELS[load5]!.toLowerCase()}` : null,
+    kind !== 'log' && impact !== 5 ? `Impact ${impact}` : null,
+    kind !== 'log' && category !== 'deep_work' ? (CATEGORIES.find((c) => c.value === category)?.label ?? null) : null,
     tags.length ? `${tags.length} ${tags.length === 1 ? 'tag' : 'tags'}` : null,
-    preferredHour !== '' || urgencyMult !== 1 || tediousness !== 0.4 || setupCost !== 0.3 || minChunk !== '15' || maxChunk !== '50'
+    kind !== 'log' && ((preferredHour !== '' && kind !== 'routine') || urgencyMult !== 1 || tediousness !== 0.4 || setupCost !== 0.3 || (kind === 'todo' && minChunk !== '15'))
       ? 'Scheduler hints'
       : null,
   ]
     .filter(Boolean)
     .join(' · ');
 
+  const applyForm = (f: QuestForm) => {
+    setKind(f.kind);
+    setTitle(f.title);
+    setDeadline(f.deadline);
+    setHours(f.hours);
+    setLoad5(f.load5);
+    setImpact(f.impact);
+    setRepeatKind(f.repeatKind);
+    setRepeatDays(f.repeatDays);
+    setRepeatWeeks(f.repeatWeeks);
+    setRepeatEvery(f.repeatEvery);
+    setOneSitting(f.oneSitting);
+    setPriorityTier(f.priorityTier);
+    setCategory(f.category);
+    setPreferredHour(f.preferredHour);
+    setTediousness(f.tediousness);
+    setMinChunk(f.minChunk);
+    setMaxChunk(f.maxChunk);
+    setSetupCost(f.setupCost);
+    setUrgencyMult(f.urgencyMult);
+    setTags(f.tags);
+  };
+
   // Fill the form when it opens, or when the quest it edits changes. Done while
   // rendering, so the first frame of the sheet already shows the right quest.
   const resetForm = () => {
     if (!open) return;
-    setTitleMissing(false);
+    setTried(false);
+    setSaveError(null);
+    setTagDraft('');
     if (editing) {
-      setTitle(editing.title);
-      setDeadline(editing.deadline ? new Date(editing.deadline) : null);
-      setHours(isHourLog(editing) ? '' : (editing.estimatedMinutes / 60).toString());
-      setLoad5(loadToFive(editing.mentalLoad));
-      setImpact(editing.impact);
-      setIsRecurring(editing.isRecurring ?? false);
-      const rule = editing.repeat ?? null;
-      setRepeatKind(rule ? rule.kind : 'daily');
-      setRepeatDays(rule?.kind === 'weekly' ? rule.days : [new Date().getDay()]);
-      setRepeatWeeks(rule?.kind === 'weekly' ? rule.every ?? 1 : 1);
-      setRepeatEvery(rule?.kind === 'interval' ? String(rule.every) : '2');
-      setOneSitting(editing.oneSitting ?? false);
-      setOpenEnded(isHourLog(editing));
+      const f = formFromQuest(editing);
+      applyForm(f);
+      setInitial(f);
       setParentId(editing.parentQuestId ?? '');
-      setPriorityTier(editing.priorityTier ?? 'MED');
-      setCategory(editing.category ?? 'deep_work');
-      setPreferredHour(editing.preferredHour != null ? String(editing.preferredHour) : '');
-      setTediousness(editing.tediousness ?? 0.4);
-      setMinChunk(String(editing.minChunkMin ?? 15));
-      setMaxChunk(String(editing.maxChunkMin ?? 50));
-      setSetupCost(editing.setupCost ?? 0.3);
-      setUrgencyMult(editing.urgencyMult ?? 1.0);
-      setTags(editing.tags ?? []);
-      setTagDraft('');
       setShowAdvanced(
         editing.preferredHour != null ||
-          editing.urgencyMult !== 1 ||
+          (editing.urgencyMult != null && editing.urgencyMult !== 1) ||
           editing.tediousness != null,
       );
       // Open when the quest uses anything in there that is not the default.
-      setShowMore(
-        !!editing.isRecurring ||
-          isHourLog(editing) ||
-          !!editing.oneSitting ||
-          !!editing.parentQuestId ||
-          (editing.tags?.length ?? 0) > 0,
-      );
+      setShowMore(!!editing.parentQuestId || (editing.tags?.length ?? 0) > 0);
     } else {
-      setTitle('');
-      setDeadline(null);
-      setHours('');
-      setLoad5(3);
-      setImpact(5);
-      setIsRecurring(false);
-      setRepeatKind('daily');
-      setRepeatDays([new Date().getDay()]);
-      setRepeatWeeks(1);
-      setRepeatEvery('2');
-      setOneSitting(false);
-      setOpenEnded(false);
+      const f = blankForm();
+      applyForm(f);
+      setInitial(f);
       setParentId('');
-      setPriorityTier('MED');
-      setCategory('deep_work');
-      setPreferredHour('');
-      setTediousness(0.4);
-      setMinChunk('15');
-      setMaxChunk('50');
-      setSetupCost(0.3);
-      setUrgencyMult(1.0);
-      setTags([]);
-      setTagDraft('');
       setShowAdvanced(false);
       setShowMore(false);
     }
@@ -318,78 +357,74 @@ export function QuestModal({ open, onClose, editing }: Props) {
     };
   }, [open, editing?.id]);
 
-  /** The routine's rule as stored; null = every day. Keeps its start date while its rhythm is unchanged. */
-  const repeatRule = (): RepeatRule | null => {
-    const prev = editing?.repeat ?? null;
-    if (repeatKind === 'weekly' && repeatDays.length) {
-      const days = [...repeatDays].sort((a, b) => a - b);
-      if (repeatWeeks <= 1) return days.length === 7 ? null : { kind: 'weekly', days };
-      const from = prev?.kind === 'weekly' && prev.every === repeatWeeks && prev.from ? prev.from : todayKey();
-      return { kind: 'weekly', days, every: repeatWeeks, from };
-    }
-    if (repeatKind === 'interval') {
-      const every = Math.min(90, Math.round(Number(repeatEvery)));
-      if (!Number.isFinite(every) || every < 2) return null;
-      const from = prev?.kind === 'interval' && prev.every === every ? prev.from : todayKey();
-      return { kind: 'interval', every, from };
-    }
-    return null;
-  };
-
-  const save = async () => {
-    const trimmed = title.trim();
-    if (saving) return;
-    if (!trimmed) {
-      setTitleMissing(true);
+  /** Bring the first field with a problem into view and focus it, opening its section if it is closed. */
+  const revealProblem = (found: FormProblems) => {
+    const field = FIELD_ORDER.find((f) => found[f]);
+    if (!field) return;
+    if (field === 'title') {
       titleRef.current?.focus();
       return;
     }
+    if (field === 'minChunk') {
+      setShowMore(true);
+      setShowAdvanced(true);
+    }
+    const id = { hours: hoursId, repeatEvery: repeatEveryId, maxChunk: maxChunkId, minChunk: minChunkId }[field];
+    // After the section has drawn (and the advanced panel has started to open).
+    window.setTimeout(() => document.getElementById(id)?.focus(), 60);
+  };
+
+  const save = async () => {
+    if (saving) return;
+    // If the user has typed a tag but not pressed Enter, commit it on save.
+    const trailing = tagDraft.trim();
+    const allTags = trailing && !tags.includes(trailing) ? [...tags, trailing] : tags;
+    const f: QuestForm = { ...form, tags: allTags };
+    const found = checkForm(f);
+    setTried(true);
+    setSaveError(null);
+    if (Object.keys(found).length > 0) {
+      revealProblem(found);
+      return;
+    }
+    // Only a to-do is a step of something.
+    const under = f.kind === 'todo' ? parentId : '';
     setSaving(true);
     try {
-      const hoursNum = parseFloat(hours);
-      const estimatedMinutes =
-        Number.isFinite(hoursNum) && hoursNum > 0 ? Math.round(hoursNum * 60) : 30;
-
-      // If the user has typed a tag but not pressed Enter, commit it on save.
-      const trailing = tagDraft.trim();
-      const allTags = trailing && !tags.includes(trailing) ? [...tags, trailing] : tags;
-
-      const fields = {
-        title: trimmed,
-        estimatedMinutes,
-        mentalLoad: LOAD_5_TO_10[load5]!,
-        impact,
-        deadline: deadline && !openEnded ? deadline.toISOString() : null,
-        isRecurring: isRecurring && !openEnded,
-        repeat: isRecurring && !openEnded ? repeatRule() : null,
-        oneSitting: oneSitting && !isRecurring && !openEnded,
-        openEnded,
-        priorityTier,
-        category,
-        preferredHour: preferredHour === '' ? null : Number(preferredHour),
-        tediousness,
-        minChunkMin: Number(minChunk) || 15,
-        maxChunkMin: Number(maxChunk) || 50,
-        setupCost,
-        urgencyMult,
-        tags: allTags,
-      };
-
-      // A routine or an hour log is never a step of something.
-      const under = isRecurring || openEnded ? '' : parentId;
       if (editing) {
-        const moved = under !== (editing.parentQuestId ?? '');
-        await update(editing.id, { ...fields, ...(moved ? { parentQuestId: under || null } : {}) });
+        const prev = editing.repeat ?? null;
+        const fields: Parameters<typeof update>[1] = changedFields(questBody(initial ?? formFromQuest(editing), prev), questBody(f, prev));
+        if (under !== (editing.parentQuestId ?? '')) fields.parentQuestId = under || null;
+        if (Object.keys(fields).length > 0) {
+          await update(editing.id, fields);
+          pushToast({ icon: Swords, title: savedNotice(kindOf(editing), f.kind), sub: f.title.trim(), variant: 'xp' });
+        }
       } else {
-        await add({ ...fields, parentQuestId: under || undefined });
+        const created = await add({ ...createFields(f), parentQuestId: under || undefined });
+        const planned = f.kind === 'todo' && !under ? plannedStart(useScheduleStore.getState().schedule, created.id) : null;
+        pushToast({
+          icon: Swords,
+          title: addedNotice({ kind: f.kind, parentTitle: under ? parents.find((p) => p.id === under)?.title : null, planned }),
+          sub: f.title.trim(),
+          variant: 'xp',
+        });
       }
       // The hour-log list is not part of the quest store; tell it to read again.
-      if (openEnded || (editing && isHourLog(editing))) window.dispatchEvent(new CustomEvent('fg:hour-logs-changed'));
+      if (f.kind === 'log' || (editing && isHourLog(editing))) window.dispatchEvent(new CustomEvent('fg:hour-logs-changed'));
       onClose();
+    } catch (err) {
+      setSaveError(saveProblem(err));
     } finally {
       setSaving(false);
     }
   };
+
+  const errorLine = (f: FormField) =>
+    problems[f] ? (
+      <p id={errOf(f)} className="mt-1.5 text-[13px] font-semibold" style={{ color: 'var(--color-fire)' }}>
+        {problems[f]}
+      </p>
+    ) : null;
 
   return (
     <AnimatePresence>
@@ -423,40 +458,195 @@ export function QuestModal({ open, onClose, editing }: Props) {
               </button>
             </div>
 
+            {/* What kind of quest: first, so the fields below are only the ones that apply. */}
+            <div className="mb-4">
+              <div
+                className="grid gap-1 rounded-lg bg-(--color-surface2) p-1"
+                style={{ gridTemplateColumns: `repeat(${kinds.length}, minmax(0, 1fr))` }}
+                role="radiogroup"
+                aria-label="Kind of quest"
+              >
+                {KINDS.filter((k) => kinds.includes(k.id)).map((o) => {
+                  const on = kind === o.id;
+                  return (
+                    <button
+                      key={o.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={on}
+                      onClick={() => {
+                        setKind(o.id);
+                        if (o.id === 'routine' && repeatDays.length === 0) setRepeatDays([new Date().getDay()]);
+                      }}
+                      className="flex min-h-11 flex-col items-center justify-center rounded-md px-1.5 py-1.5 text-center transition-colors"
+                      style={{
+                        background: on ? 'var(--color-primary)' : 'transparent',
+                        color: on ? 'var(--color-on-primary)' : 'var(--color-text)',
+                      }}
+                    >
+                      <span className="inline-flex items-center gap-1 text-sm font-bold">
+                        <o.icon size={14} aria-hidden /> {o.label}
+                      </span>
+                      <span className="block text-[11px] leading-tight opacity-75">{o.sub}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              {kindNote && (
+                <p className="mt-1.5 text-xs" style={{ color: 'var(--color-muted)' }}>
+                  {kindNote}
+                </p>
+              )}
+            </div>
+
             <Field label="What needs doing?">
               <input
                 ref={titleRef}
                 className="form-input"
-                placeholder="What do you need to do?"
+                placeholder={kind === 'routine' ? 'e.g. Stretch, Water the plants' : kind === 'log' ? 'e.g. Piano practice, Reading' : 'What do you need to do?'}
                 value={title}
-                aria-invalid={titleMissing || undefined}
-                aria-describedby={titleMissing ? 'quest-title-missing' : undefined}
-                onChange={(e) => {
-                  setTitle(e.target.value);
-                  if (e.target.value.trim()) setTitleMissing(false);
-                }}
+                aria-invalid={problems.title ? true : undefined}
+                aria-describedby={problems.title ? 'quest-title-missing' : undefined}
+                onChange={(e) => setTitle(e.target.value)}
                 autoFocus={FINE_POINTER}
                 enterKeyHint="done"
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && title.trim() && !saving) void save();
                 }}
               />
-              {titleMissing && (
+              {problems.title && (
                 <p id="quest-title-missing" role="alert" className="mt-1.5 text-[13px] font-semibold" style={{ color: 'var(--color-fire)' }}>
-                  Give the quest a name first.
+                  {problems.title}
                 </p>
               )}
             </Field>
 
-            {/* Deadline picker (hidden for recurring and for hour logs) */}
-            {!isRecurring && !openEnded && (
-              <DeadlineField value={deadline} onChange={setDeadline} />
+            {/* A to-do: by when */}
+            {kind === 'todo' && <DeadlineField value={deadline} onChange={setDeadline} />}
+
+            {/* A routine: how often, and around what time */}
+            {kind === 'routine' && (
+              <div className="mb-4">
+                <Label>How often</Label>
+                <div className="grid grid-cols-3 gap-1 rounded-lg bg-(--color-surface2) p-1" role="group" aria-label="How often">
+                  {([
+                    { id: 'daily', label: 'Every day' },
+                    { id: 'weekly', label: 'Some weekdays' },
+                    { id: 'interval', label: 'Every few days' },
+                  ] as const).map((o) => {
+                    const on = repeatKind === o.id;
+                    return (
+                      <button
+                        key={o.id}
+                        type="button"
+                        aria-pressed={on}
+                        onClick={() => setRepeatKind(o.id)}
+                        className="min-h-9 rounded-md px-1.5 py-1.5 text-center text-[13px] font-bold transition-colors"
+                        style={{
+                          background: on ? 'var(--color-primary)' : 'transparent',
+                          color: on ? 'var(--color-on-primary)' : 'var(--color-text)',
+                        }}
+                      >
+                        {o.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                {repeatKind === 'weekly' && (
+                  <>
+                    <div className="mt-2 grid grid-cols-7 gap-1" role="group" aria-label="On these days">
+                      {WEEK.map((d) => {
+                        const on = repeatDays.includes(d);
+                        return (
+                          <button
+                            key={d}
+                            type="button"
+                            aria-pressed={on}
+                            // At least one day stays picked: a weekly routine on no day is no routine.
+                            onClick={() => setRepeatDays(on ? (repeatDays.length > 1 ? repeatDays.filter((x) => x !== d) : repeatDays) : [...repeatDays, d])}
+                            className="btn-quiet h-9 min-h-0 px-0 text-xs"
+                            style={chip(on)}
+                          >
+                            {DAY_LABELS[d]}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="mt-2 flex items-center gap-2 text-sm" style={{ color: 'var(--color-muted)' }}>
+                      <label htmlFor={repeatWeeksId}>
+                        Every<span className="sr-only"> how many weeks</span>
+                      </label>
+                      <select
+                        id={repeatWeeksId}
+                        className="form-input h-9 w-auto min-w-0 py-0"
+                        value={repeatWeeks}
+                        onChange={(e) => setRepeatWeeks(Number(e.target.value))}
+                      >
+                        {[1, 2, 3, 4].map((n) => (
+                          <option key={n} value={n}>
+                            {n === 1 ? 'week' : `${n} weeks`}
+                          </option>
+                        ))}
+                      </select>
+                      {repeatWeeks > 1 && <span>counting this week</span>}
+                    </div>
+                  </>
+                )}
+                {repeatKind === 'interval' && (
+                  <>
+                    <div className="mt-2 flex items-center gap-2 text-sm" style={{ color: 'var(--color-muted)' }}>
+                      <label htmlFor={repeatEveryId}>
+                        Every<span className="sr-only"> how many days</span>
+                      </label>
+                      <input
+                        id={repeatEveryId}
+                        type="number"
+                        inputMode="numeric"
+                        min={2}
+                        max={90}
+                        className="form-input h-9 w-20 py-0"
+                        value={repeatEvery}
+                        aria-invalid={problems.repeatEvery ? true : undefined}
+                        aria-describedby={errOf('repeatEvery')}
+                        onChange={(e) => setRepeatEvery(e.target.value)}
+                      />
+                      <span>days, starting today</span>
+                    </div>
+                    {errorLine('repeatEvery')}
+                  </>
+                )}
+                <div className="mt-3 flex flex-wrap items-center gap-2 text-sm" style={{ color: 'var(--color-muted)' }}>
+                  <label htmlFor={preferredId}>Around</label>
+                  <select
+                    id={preferredId}
+                    className="form-input h-9 w-auto min-w-0 py-0"
+                    value={preferredHour}
+                    onChange={(e) => setPreferredHour(e.target.value)}
+                  >
+                    <option value="">any time</option>
+                    {Array.from({ length: 24 }, (_, i) => (
+                      <option key={i} value={i}>
+                        {formatHour(i)}
+                      </option>
+                    ))}
+                  </select>
+                  <span>It shows under Rounds on Today.</span>
+                </div>
+              </div>
             )}
 
-            {/* How long: quick chips, then the exact number of hours (hidden for hour logs) */}
-            {!openEnded && (
+            {/* Log hours: nothing to plan */}
+            {kind === 'log' && (
+              <p className="mb-4 text-sm" style={{ color: 'var(--color-muted)' }}>
+                No estimate and no deadline: it is never planned or late. Write down the time as you put it in. It shows under
+                Hour logs on the Quests page.
+              </p>
+            )}
+
+            {/* How long: quick chips, then the exact number of hours (not for hour logs) */}
+            {kind !== 'log' && (
               <div className="mb-4">
-                <Label htmlFor={hoursId}>How long (hours)</Label>
+                <Label htmlFor={hoursId}>{kind === 'routine' ? 'How long each time (hours)' : 'How long (hours)'}</Label>
                 <div className="mb-2 flex flex-wrap gap-1.5" role="group" aria-label="Quick lengths">
                   {HOUR_CHIPS.map((c) => {
                     const on = hours.trim() !== '' && Number(hours) === c.value;
@@ -477,18 +667,74 @@ export function QuestModal({ open, onClose, editing }: Props) {
                 <input
                   id={hoursId}
                   type="number"
+                  inputMode="decimal"
                   min={0.1}
-                  max={40}
-                  step={0.5}
+                  max={100}
+                  step={0.25}
                   className="form-input"
-                  placeholder="e.g. 2"
+                  placeholder="e.g. 2 (30 minutes if left empty)"
                   value={hours}
+                  aria-invalid={problems.hours ? true : undefined}
+                  aria-describedby={errOf('hours')}
                   onChange={(e) => setHours(e.target.value)}
                 />
+                {errorLine('hours')}
               </div>
             )}
 
-            {/* Priority tier — 3-stop slider/dragger */}
+            {/* A to-do: whether it may be split, and how long a piece may be */}
+            {kind === 'todo' && (
+              <div className="mb-4 grid gap-2 sm:grid-cols-2">
+                <label
+                  className="flex cursor-pointer items-start gap-3 rounded-lg p-3"
+                  style={{
+                    background: 'var(--color-surface2)',
+                    boxShadow: oneSitting ? 'inset 0 0 0 1.5px var(--color-primary)' : 'none',
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={oneSitting}
+                    onChange={(e) => setOneSitting(e.target.checked)}
+                    className="mt-1 h-4 w-4 cursor-pointer"
+                  />
+                  <span className="flex-1">
+                    <span className="block text-sm font-semibold" style={{ color: 'var(--color-text)' }}>
+                      Do it in one sitting
+                    </span>
+                    <span className="block text-xs" style={{ color: 'var(--color-muted)' }}>
+                      Never split: planned as one block, on a day with room for all of it.
+                    </span>
+                  </span>
+                </label>
+                {!oneSitting && (
+                  <div>
+                    <Label htmlFor={maxChunkId}>Longest session (minutes)</Label>
+                    <input
+                      id={maxChunkId}
+                      type="number"
+                      inputMode="numeric"
+                      min={5}
+                      max={480}
+                      step={5}
+                      className="form-input"
+                      value={maxChunk}
+                      aria-invalid={problems.maxChunk ? true : undefined}
+                      aria-describedby={errOf('maxChunk')}
+                      onChange={(e) => setMaxChunk(e.target.value)}
+                    />
+                    {errorLine('maxChunk') ?? (
+                      <p className="mt-1 text-xs" style={{ color: 'var(--color-muted)' }}>
+                        Longer work is split into pieces this long.
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Priority tier: hour logs are never prioritised */}
+            {kind !== 'log' && (
             <div className="mb-4">
               <div className="mb-1.5 flex items-center gap-1.5">
                 <Label>Priority</Label>
@@ -533,6 +779,7 @@ export function QuestModal({ open, onClose, editing }: Props) {
                 })}
               </div>
             </div>
+            )}
 
             {/* More options: everything most quests never touch. Closed, its fields are not rendered (their state is kept). */}
             <div className="mb-4 flex flex-wrap items-center gap-x-3">
@@ -571,7 +818,7 @@ export function QuestModal({ open, onClose, editing }: Props) {
                         if (r.category !== undefined) setCategory(r.category);
                         if (r.tediousness !== undefined) setTediousness(r.tediousness);
                         if (r.setupCost !== undefined) setSetupCost(r.setupCost);
-                        if (r.isRecurring !== undefined) setIsRecurring(r.isRecurring);
+                        setKind(r.isRecurring ? 'routine' : 'todo');
                         if (r.tags !== undefined) setTags(r.tags);
                         if (r.preferredHour !== undefined) setPreferredHour(r.preferredHour);
                       }}
@@ -584,174 +831,8 @@ export function QuestModal({ open, onClose, editing }: Props) {
               </div>
             )}
 
-            {/* Repeat: a routine, and how often it comes round */}
-            {!openEnded && (
-            <div
-              className="mb-4 rounded-lg p-3"
-              style={{
-                background: 'var(--color-surface2)',
-                boxShadow: isRecurring ? 'inset 0 0 0 1.5px var(--color-primary)' : 'none',
-              }}
-            >
-              <label className="flex cursor-pointer items-start gap-3">
-                <input
-                  type="checkbox"
-                  checked={isRecurring}
-                  onChange={(e) => setIsRecurring(e.target.checked)}
-                  className="mt-1 h-4 w-4 cursor-pointer"
-                />
-                <span className="flex-1">
-                  <span className="block text-sm font-semibold" style={{ color: 'var(--color-text)' }}>
-                    Repeat
-                  </span>
-                  <span className="block text-xs" style={{ color: 'var(--color-muted)' }}>
-                    A routine: planned as its own block on the days it comes round, ticked off fresh each time.
-                  </span>
-                </span>
-              </label>
-              {isRecurring && (
-                <div className="mt-3 sm:pl-7">
-                  <div className="grid grid-cols-3 gap-1 rounded-lg bg-(--color-surface) p-1" role="group" aria-label="How often">
-                    {([
-                      { id: 'daily', label: 'Every day' },
-                      { id: 'weekly', label: 'Weekly' },
-                      { id: 'interval', label: 'Every few days' },
-                    ] as const).map((o) => {
-                      const on = repeatKind === o.id;
-                      return (
-                        <button
-                          key={o.id}
-                          type="button"
-                          aria-pressed={on}
-                          onClick={() => setRepeatKind(o.id)}
-                          className="rounded-md px-1.5 py-1.5 text-center text-[13px] font-bold transition-colors"
-                          style={{
-                            background: on ? 'var(--color-primary)' : 'transparent',
-                            color: on ? 'var(--color-on-primary)' : 'var(--color-text)',
-                          }}
-                        >
-                          {o.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                  {repeatKind === 'weekly' && (
-                    <>
-                      <div className="mt-2 grid grid-cols-7 gap-1" role="group" aria-label="On these days">
-                        {WEEK.map((d) => {
-                          const on = repeatDays.includes(d);
-                          return (
-                            <button
-                              key={d}
-                              type="button"
-                              aria-pressed={on}
-                              // At least one day stays picked: a weekly routine on no day is no routine.
-                              onClick={() => setRepeatDays(on ? (repeatDays.length > 1 ? repeatDays.filter((x) => x !== d) : repeatDays) : [...repeatDays, d])}
-                              className="btn-quiet h-9 min-h-0 px-0 text-xs"
-                              style={chip(on)}
-                            >
-                              {DAY_LABELS[d]}
-                            </button>
-                          );
-                        })}
-                      </div>
-                      <div className="mt-2 flex items-center gap-2 text-sm" style={{ color: 'var(--color-muted)' }}>
-                        <label htmlFor={repeatWeeksId}>
-                          Every<span className="sr-only"> how many weeks</span>
-                        </label>
-                        <select
-                          id={repeatWeeksId}
-                          className="form-input h-9 w-auto min-w-0 py-0"
-                          value={repeatWeeks}
-                          onChange={(e) => setRepeatWeeks(Number(e.target.value))}
-                        >
-                          {[1, 2, 3, 4].map((n) => (
-                            <option key={n} value={n}>
-                              {n === 1 ? 'week' : `${n} weeks`}
-                            </option>
-                          ))}
-                        </select>
-                        {repeatWeeks > 1 && <span>counting this week</span>}
-                      </div>
-                    </>
-                  )}
-                  {repeatKind === 'interval' && (
-                    <div className="mt-2 flex items-center gap-2 text-sm" style={{ color: 'var(--color-muted)' }}>
-                      <label htmlFor={repeatEveryId}>
-                        Every<span className="sr-only"> how many days</span>
-                      </label>
-                      <input
-                        id={repeatEveryId}
-                        type="number"
-                        min={2}
-                        max={90}
-                        className="form-input h-9 w-20 py-0"
-                        value={repeatEvery}
-                        onChange={(e) => setRepeatEvery(e.target.value)}
-                      />
-                      <span>days, starting today</span>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-            )}
-
-            {/* Hour log toggle */}
-            {!isRecurring && (
-              <label
-                className="mb-4 flex cursor-pointer items-start gap-3 rounded-lg p-3"
-                style={{
-                  background: 'var(--color-surface2)',
-                  boxShadow: openEnded ? 'inset 0 0 0 1.5px var(--color-primary)' : 'none',
-                }}
-              >
-                <input
-                  type="checkbox"
-                  checked={openEnded}
-                  onChange={(e) => setOpenEnded(e.target.checked)}
-                  className="mt-1 h-4 w-4 cursor-pointer"
-                />
-                <span className="flex-1">
-                  <span className="block text-sm font-semibold" style={{ color: 'var(--color-text)' }}>
-                    No estimate, just log hours
-                  </span>
-                  <span className="block text-xs" style={{ color: 'var(--color-muted)' }}>
-                    For practice, reading, anything with no finish line. It is never planned or late; you write
-                    down the time you put in.
-                  </span>
-                </span>
-              </label>
-            )}
-
-            {/* In one go: never split into pieces */}
-            {!isRecurring && !openEnded && (
-              <label
-                className="mb-4 flex cursor-pointer items-start gap-3 rounded-lg p-3"
-                style={{
-                  background: 'var(--color-surface2)',
-                  boxShadow: oneSitting ? 'inset 0 0 0 1.5px var(--color-primary)' : 'none',
-                }}
-              >
-                <input
-                  type="checkbox"
-                  checked={oneSitting}
-                  onChange={(e) => setOneSitting(e.target.checked)}
-                  className="mt-1 h-4 w-4 cursor-pointer"
-                />
-                <span className="flex-1">
-                  <span className="block text-sm font-semibold" style={{ color: 'var(--color-text)' }}>
-                    Do it in one go
-                  </span>
-                  <span className="block text-xs" style={{ color: 'var(--color-muted)' }}>
-                    Never split into pieces: planned as one block of the whole estimate, on a day with room for all of it.
-                  </span>
-                </span>
-              </label>
-            )}
-
-            {/* Part of: file this quest under another, as one of its steps. */}
-            {!isRecurring && !openEnded && (parents.length > 0 || parentId) && (
+            {/* Part of: file this quest under another, as one of its steps. Only a to-do can be a step. */}
+            {kind === 'todo' && (parents.length > 0 || parentId) && (
               <Field label="Part of">
                 <select
                   className="form-input"
@@ -763,7 +844,7 @@ export function QuestModal({ open, onClose, editing }: Props) {
                   {parents.map((p) => (
                     <option key={p.id} value={p.id}>
                       {/* A step is set in under its main quest. */}
-                      {p.depth > 1 ? '\u00A0\u00A0\u00A0\u00A0' : ''}
+                      {p.depth > 1 ? '    ' : ''}
                       {p.title}
                     </option>
                   ))}
@@ -776,6 +857,7 @@ export function QuestModal({ open, onClose, editing }: Props) {
               </Field>
             )}
 
+            {kind !== 'log' && (
             <div className="mt-4">
               <div className="mb-1.5 flex items-center gap-1.5">
                 <Label>Mental load</Label>
@@ -811,7 +893,9 @@ export function QuestModal({ open, onClose, editing }: Props) {
                 ))}
               </div>
             </div>
+            )}
 
+            {kind !== 'log' && (
               <div className="mb-4">
                 <div className="mb-1.5 flex items-center gap-1.5">
                   <label htmlFor="quest-impact" className="text-[13px] font-semibold text-(--color-muted)">
@@ -836,11 +920,13 @@ export function QuestModal({ open, onClose, editing }: Props) {
                   max={10}
                   className="form-input"
                   value={impact}
-                  onChange={(e) => setImpact(Math.max(1, Math.min(10, Number(e.target.value) || 5)))}
+                  onChange={(e) => setImpact(Math.max(1, Math.min(10, Math.round(Number(e.target.value)) || 5)))}
                 />
               </div>
+            )}
 
             {/* Category */}
+            {kind !== 'log' && (
             <div className="mt-4">
               <div className="mb-1.5 flex items-center gap-1.5">
                 <Label>Category</Label>
@@ -876,6 +962,7 @@ export function QuestModal({ open, onClose, editing }: Props) {
                 ))}
               </div>
             </div>
+            )}
 
             {/* Tags */}
             <div className="mt-4">
@@ -924,6 +1011,8 @@ export function QuestModal({ open, onClose, editing }: Props) {
               </div>
             </div>
 
+            {kind !== 'log' && (
+            <>
             {/* Quick cheat-sheet so the four overlapping fields feel distinct */}
             <details
               className="mb-4 rounded-lg bg-(--color-surface2) p-3 text-xs"
@@ -978,6 +1067,8 @@ export function QuestModal({ open, onClose, editing }: Props) {
                 >
                   <div className="mt-3 space-y-3 rounded-lg p-3" style={{ background: 'rgba(255,255,255,0.03)' }}>
                     <div className="grid grid-cols-2 gap-3">
+                      {/* A routine's hour is chosen above, beside how often it comes round. */}
+                      {kind !== 'routine' && (
                       <div className="mb-4">
                         <div className="mb-1.5 flex items-center gap-1.5">
                           <Label>Preferred hour</Label>
@@ -1003,6 +1094,7 @@ export function QuestModal({ open, onClose, editing }: Props) {
                           ))}
                         </select>
                       </div>
+                      )}
                       <div className="mb-4">
                         <div className="mb-1.5 flex items-center gap-1.5">
                           <Label>Urgency multiplier</Label>
@@ -1103,44 +1195,49 @@ export function QuestModal({ open, onClose, editing }: Props) {
                       </p>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-3">
-                      <Field label="Min chunk (min)">
+                    {/* The longest session sits with "in one sitting" above; the shortest stays here. */}
+                    {kind === 'todo' && (
+                      <Field label="Shortest session (minutes)">
                         <input
+                          id={minChunkId}
                           type="number"
+                          inputMode="numeric"
                           min={5}
-                          max={240}
+                          max={480}
                           className="form-input"
                           value={minChunk}
+                          aria-invalid={problems.minChunk ? true : undefined}
+                          aria-describedby={errOf('minChunk')}
                           onChange={(e) => setMinChunk(e.target.value)}
                         />
+                        {errorLine('minChunk')}
                       </Field>
-                      <Field label="Max chunk (min)">
-                        <input
-                          type="number"
-                          min={5}
-                          max={240}
-                          className="form-input"
-                          value={maxChunk}
-                          onChange={(e) => setMaxChunk(e.target.value)}
-                        />
-                      </Field>
-                    </div>
+                    )}
                   </div>
                 </motion.div>
               )}
             </AnimatePresence>
+            </>
+            )}
               </div>
             )}
 
-            {/* Always in reach, however long the form above gets. */}
             {/* Sticky, so Add is always in reach; the box's scroll-pb-20 keeps a field Tab lands on above it. */}
-            <div className="sticky bottom-0 -mx-5 mt-5 flex justify-end gap-2 border-t border-(--color-border) bg-(--color-surface) px-5 py-3 sm:-mx-6 sm:px-6 edge:pb-[calc(0.75rem+var(--safe-bottom))]">
-              <button type="button" onClick={onClose} className="btn-quiet min-h-10">
-                Cancel
-              </button>
-              <button type="button" onClick={save} disabled={saving} className="btn-primary">
-                {saving ? 'Saving…' : editing ? 'Save changes' : 'Add quest'}
-              </button>
+            <div className="sticky bottom-0 -mx-5 mt-5 flex flex-col gap-2 border-t border-(--color-border) bg-(--color-surface) px-5 py-3 sm:-mx-6 sm:px-6 edge:pb-[calc(0.75rem+var(--safe-bottom))]">
+              {(saveError || firstProblem) && (
+                // A failed save is announced; a field problem is already named beside its field.
+                <p role={saveError ? 'alert' : undefined} aria-live="polite" className="text-[13px] font-semibold" style={{ color: 'var(--color-fire)' }}>
+                  Not saved. {saveError ?? firstProblem}
+                </p>
+              )}
+              <div className="flex justify-end gap-2">
+                <button type="button" onClick={onClose} className="btn-quiet min-h-10">
+                  Cancel
+                </button>
+                <button type="button" onClick={save} disabled={saving} className="btn-primary">
+                  {saving ? 'Saving…' : editing ? 'Save changes' : 'Add quest'}
+                </button>
+              </div>
             </div>
 
           </motion.div>
@@ -1151,24 +1248,20 @@ export function QuestModal({ open, onClose, editing }: Props) {
 }
 
 /**
- * Deadline as a few one-tap choices; the month grid opens only when asked
- * for. (It used to sit open in the middle of the form, a third of a screen
- * for a field most quests leave empty.)
+ * Deadline as a few one-tap choices, and a time of day if it has one; the
+ * month grid opens only when asked for. A day with no time means "by the end
+ * of that day" (23:59).
  */
 function DeadlineField({ value, onChange }: { value: Date | null; onChange: (d: Date | null) => void }) {
   const [calendar, setCalendar] = useState(false);
-  // A day with no time means "by the end of that day". (These sat at 00:00, the
-  // START of the day: a quest "due tomorrow" was planned to finish today, and
-  // read as late from the first minute of tomorrow.)
-  const endOfDay = (day: Date) => {
-    const d = new Date(day);
-    d.setHours(23, 59, 0, 0);
-    return d;
-  };
+  const timeId = useId();
+  const time = timeOfDeadline(value);
+  /** The day, at the time already chosen (or the end of the day). */
+  const onDay = (day: Date) => withTime(day, time);
   const inDays = (n: number) => {
     const d = new Date();
     d.setDate(d.getDate() + n);
-    return endOfDay(d);
+    return onDay(d);
   };
   const same = (a: Date | null, b: Date) => !!a && a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
   const choices = [
@@ -1198,7 +1291,26 @@ function DeadlineField({ value, onChange }: { value: Date | null; onChange: (d: 
       </div>
       {calendar && (
         <div className="mt-2">
-          <MiniCalendar value={value} onChange={(d) => onChange(d ? endOfDay(d) : null)} />
+          <MiniCalendar value={value} onChange={(d) => onChange(d ? onDay(d) : null)} />
+        </div>
+      )}
+      {value !== null && (
+        <div className="mt-2 flex flex-wrap items-center gap-2 text-sm" style={{ color: 'var(--color-muted)' }}>
+          <label htmlFor={timeId}>By</label>
+          <input
+            id={timeId}
+            type="time"
+            className="form-input h-9 w-auto min-w-0 py-0"
+            value={time}
+            onChange={(e) => onChange(withTime(value, e.target.value))}
+          />
+          {time ? (
+            <button type="button" onClick={() => onChange(withTime(value, ''))} className="btn-quiet h-9 min-h-0 px-3 text-xs">
+              End of day
+            </button>
+          ) : (
+            <span>end of the day (set a time if it is earlier)</span>
+          )}
         </div>
       )}
     </div>

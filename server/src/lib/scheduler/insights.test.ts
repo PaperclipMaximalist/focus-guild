@@ -133,3 +133,25 @@ describe('suggestWorkingHours', () => {
     expect(suggestWorkingHours(meetings, cfg, now)).toBeNull();
   });
 });
+
+describe('insights carry a kind (NV8)', () => {
+  it('the "past their deadline" note comes with kind overdue and the count, so the client can link Stragglers', () => {
+    const quests = [
+      { id: 'a', title: 'Essay', deadline: new Date(now - 2 * DAY) },
+      { id: 'b', title: 'Lab', deadline: new Date(now - DAY) },
+      { id: 'c', title: 'Read', deadline: new Date(now - HOUR) },
+      { id: 'd', title: 'Later', deadline: new Date(now + DAY) },
+    ];
+    const out = computeInsights({ schedule: [], tasks: [], quests, routineBlocks: [], calendarBlocks: [], config: cfg, now, calibration: null });
+    const overdue = out.items.find((i) => i.kind === 'overdue')!;
+    expect(overdue.count).toBe(3);
+    expect(overdue.text).toMatch(/3 quests are past their deadlines/);
+    // `notes` stays the same list of sentences, in the same order.
+    expect(out.notes).toEqual(out.items.map((i) => i.text));
+  });
+
+  it('one late quest: count 1', () => {
+    const out = computeInsights({ schedule: [], tasks: [], quests: [{ id: 'a', title: 'Essay', deadline: new Date(now - DAY) }], routineBlocks: [], calendarBlocks: [], config: cfg, now, calibration: null });
+    expect(out.items).toEqual([{ kind: 'overdue', text: expect.stringMatching(/"Essay" is past its deadline/), count: 1 }]);
+  });
+});

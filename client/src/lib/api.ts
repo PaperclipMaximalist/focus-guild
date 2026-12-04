@@ -17,12 +17,52 @@ export const DEV_CLERK_ID = 'dev-member-001';
 // Live identity for URL-path and body fields like /users/:clerkId, ?clerkId=.
 // Defaults to the dev member; replaced by setCurrentClerkId() after sign-in.
 let _currentClerkId: string = DEV_CLERK_ID;
-let _tokenGetter: (() => Promise<string | null>) | null = null;
+/**
+ * `fresh: true` asks for a new token rather than a cached one (Clerk's
+ * `getToken({ skipCache: true })`); request() asks that once after a 401.
+ * The app's device token getter ignores it.
+ */
+export type TokenGetter = (opts?: { fresh?: boolean }) => Promise<string | null>;
+let _tokenGetter: TokenGetter | null = null;
 let _onUnauthorized: ((sentToken: string) => void) | null = null;
 
 /** Set by <AuthBridge> with `useAuth().getToken`, or by native/auth.ts with the device token. Null in dev mode. */
-export function setAuthTokenGetter(fn: (() => Promise<string | null>) | null): void {
+export function setAuthTokenGetter(fn: TokenGetter | null): void {
   _tokenGetter = fn;
+  // A new getter is a new sign-in: whatever ended before is over.
+  if (fn) _sessionEnded = false;
+}
+
+// ─── The web's sign-in ending ─────────────────────────────────────────────────
+// A Clerk session can end (expired, signed out in another tab, the laptop
+// asleep for days). request() asks Clerk for a fresh token once; when the
+// server still answers 401, the sign-in has ended, and the app says so with a
+// way to sign in again (App.tsx), rather than blaming the connection.
+
+let _sessionEnded = false;
+const _sessionListeners = new Set<() => void>();
+
+/** True once a request has been refused twice with a fresh token. Reset by a new token getter. */
+export function isSessionEnded(): boolean {
+  return _sessionEnded;
+}
+
+/** Called once when the sign-in ends. Returns the function that stops listening. */
+export function onSessionEnded(listener: () => void): () => void {
+  _sessionListeners.add(listener);
+  return () => _sessionListeners.delete(listener);
+}
+
+function endSession(): void {
+  if (_sessionEnded) return;
+  _sessionEnded = true;
+  _sessionListeners.forEach((l) => {
+    try {
+      l();
+    } catch {
+      // A listener's trouble is its own.
+    }
+  });
 }
 
 /**
@@ -92,9 +132,61 @@ export class ConnectionError extends Error {
   }
 }
 
+/** The sign-in ended (see onSessionEnded). Still an ApiRequestError with code UNAUTHORIZED, so old checks hold. */
+export class SessionEndedError extends ApiRequestError {
+  constructor() {
+    super('UNAUTHORIZED', 'Your sign-in ended. Sign in again to carry on.');
+    this.name = 'SessionEndedError';
+  }
+}
+
+/** A request with no answer after this long is given up on, and reads as a connection problem. */
+export const REQUEST_TIMEOUT_MS = 15_000;
+
+export const OFFLINE_TEXT = 'Can’t reach the Guild right now. Check your connection, then try again.';
+export const TIMEOUT_TEXT = 'The Guild is taking too long to answer. Check your connection, then try again.';
+
 interface RequestOptions {
   /** Send no identity at all: no bearer, no dev header (POST /devices/token, made before there is one). */
   anonymous?: boolean;
+}
+
+/** Ask the token getter; a failure or nothing reads as no token. */
+async function readToken(fresh: boolean): Promise<string | null> {
+  if (!_tokenGetter) return null;
+  try {
+    return (await (fresh ? _tokenGetter({ fresh: true }) : _tokenGetter())) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** fetch, given up on after REQUEST_TIMEOUT_MS. Any failure to get an answer is a ConnectionError. */
+async function fetchWithTimeout(url: string, init: RequestInit): Promise<Response> {
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, REQUEST_TIMEOUT_MS);
+  // A caller's own signal still cancels the request.
+  const outer = init.signal;
+  const onOuterAbort = () => controller.abort();
+  if (outer) {
+    if (outer.aborted) controller.abort();
+    else outer.addEventListener('abort', onOuterAbort, { once: true });
+  }
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } catch (err) {
+    // The caller cancelled it themselves: let them see their own abort.
+    if (outer?.aborted && !timedOut) throw err;
+    // No answer at all: offline, the server is down or waking up, or too slow.
+    throw new ConnectionError(timedOut ? TIMEOUT_TEXT : OFFLINE_TEXT);
+  } finally {
+    clearTimeout(timer);
+    outer?.removeEventListener('abort', onOuterAbort);
+  }
 }
 
 async function request<T>(path: string, init?: RequestInit, opts: RequestOptions = {}): Promise<T> {
@@ -108,33 +200,43 @@ async function request<T>(path: string, init?: RequestInit, opts: RequestOptions
   // CORS list first, so a client deployed a minute before its server would have
   // every request refused by the browser. A query value needs no permission.
   if (!/[?&]tz=/.test(path)) path += `${path.includes('?') ? '&' : '?'}tz=${tzOffset()}`;
+  const url = `${API_URL}${path}`;
 
   let sentToken: string | null = null;
+  const usesToken = !opts.anonymous && Boolean(_tokenGetter);
   if (opts.anonymous) {
     // No identity on purpose.
   } else if (_tokenGetter) {
     // Real Clerk (or the app's device token): send it. The server's auth.ts
     // extracts the clerkId from the verified token, so URL-path ids are advisory only.
-    try {
-      sentToken = await _tokenGetter();
-      if (sentToken) headers['Authorization'] = `Bearer ${sentToken}`;
-    } catch {
-      // token fetch failed — server will 401
-    }
+    sentToken = await readToken(false);
+    // No token (Clerk not ready after the laptop woke): ask once for a fresh one.
+    if (!sentToken && !_onUnauthorized) sentToken = await readToken(true);
+    if (sentToken) headers['Authorization'] = `Bearer ${sentToken}`;
   } else {
     // Dev fallback (no Clerk publishable key configured).
     headers['X-Dev-Clerk-Id'] = _currentClerkId;
   }
 
-  let res: Response;
-  try {
-    res = await fetch(`${API_URL}${path}`, { ...init, headers });
-  } catch {
-    // No answer at all: offline, or the server is down or waking up.
-    throw new ConnectionError('Can’t reach the Guild right now. Check your connection, then try again.');
+  let res = await fetchWithTimeout(url, { ...init, headers });
+
+  if (res.status === 401 && usesToken) {
+    if (_onUnauthorized) {
+      // The app: a device token that gets 401 was revoked. Told before the
+      // body is read, so a 401 that is not JSON counts too.
+      if (sentToken) _onUnauthorized(sentToken);
+    } else {
+      // The web: Clerk's token may just have expired. A fresh one, once.
+      const fresh = await readToken(true);
+      if (fresh) {
+        res = await fetchWithTimeout(url, { ...init, headers: { ...headers, Authorization: `Bearer ${fresh}` } });
+      }
+      if (res.status === 401) {
+        endSession();
+        throw new SessionEndedError();
+      }
+    }
   }
-  // Told before the body is read, so a 401 that is not JSON counts too.
-  if (res.status === 401 && sentToken && _onUnauthorized) _onUnauthorized(sentToken);
   let body: ApiResponse<T>;
   try {
     body = (await res.json()) as ApiResponse<T>;
@@ -146,6 +248,75 @@ async function request<T>(path: string, init?: RequestInit, opts: RequestOptions
     throw new ApiRequestError(body.error.code, body.error.message);
   }
   return body.data;
+}
+
+// ─── Errors in words ──────────────────────────────────────────────────────────
+
+/** What to say for a code when the server's own message cannot be shown. */
+const CODE_TEXT: Record<string, string> = {
+  UNAUTHORIZED: 'Your sign-in ended. Sign in again to carry on.',
+  FORBIDDEN: 'That isn’t yours to change.',
+  NOT_FOUND: 'That isn’t there any more. Reload the page to see what is.',
+  VALIDATION_ERROR: 'Something in the form isn’t right. Check it and try again.',
+  BAD_REQUEST: 'Something in the form isn’t right. Check it and try again.',
+  RATE_LIMITED: 'Too many tries at once. Wait a moment, then try again.',
+  INTERNAL_ERROR: 'The Guild’s server ran into a problem. Try again in a moment.',
+};
+
+export const GENERIC_ERROR_TEXT = 'Something went wrong. Try again in a moment.';
+
+/**
+ * True for text a member can read as it is: a sentence, not a code
+ * (`NOT_FOUND`), not `CODE: message`, not JSON or a stack, not "Failed to fetch".
+ */
+function isPlainSentence(text: string): boolean {
+  const t = text.trim();
+  if (t.length < 3 || t.length > 240) return false;
+  if (/[{}[\]<>]/.test(t)) return false; // JSON, HTML
+  if (/^[A-Z][A-Z0-9_]{2,}(:|$)/.test(t)) return false; // CODE or CODE: …
+  if (/^\w*(Error|Exception)\b/.test(t)) return false; // TypeError: …
+  if (/\bat \S+ \(|\n\s+at /.test(t)) return false; // a stack
+  if (/^(failed to fetch|load failed|networkerror)/i.test(t)) return false;
+  if (/\b(undefined|null|NaN)\b|properties of|is not a function|is not defined|unexpected token/i.test(t)) return false; // a program's own error
+  if (/[a-z]+_[a-z_]+/.test(t) || /\b[a-z]{2,}[A-Z][a-zA-Z]*\b/.test(t)) return false; // snake_case or camelCase field names
+  return /[A-Za-z]/.test(t);
+}
+
+/** Ends a sentence with a full stop if it has none. */
+const sentence = (t: string) => (/[.!?…]$/.test(t.trim()) ? t.trim() : `${t.trim()}.`);
+
+/**
+ * One plain sentence from any error, for a toast or a panel: never a code,
+ * JSON or a stack. The server's own message when it is one, else a sentence
+ * for its code, else a general one.
+ */
+export function errorText(err: unknown): string {
+  if (err instanceof ConnectionError) return err.message;
+  if (err instanceof ApiRequestError) {
+    if (err instanceof SessionEndedError) return err.detail;
+    if (isPlainSentence(err.detail)) return sentence(err.detail);
+    return CODE_TEXT[err.code] ?? GENERIC_ERROR_TEXT;
+  }
+  if (err instanceof DOMException && (err.name === 'AbortError' || err.name === 'TimeoutError')) return TIMEOUT_TEXT;
+  if (err instanceof TypeError && /fetch|network|load failed/i.test(err.message)) return OFFLINE_TEXT;
+  const text = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
+  // `CODE: message` from a String(err) that was kept as text.
+  const coded = /^([A-Z][A-Z0-9_]{2,}):\s*([\s\S]*)$/.exec(text.replace(/^\w*Error:\s*/, ''));
+  if (coded) {
+    const [, code, detail] = coded;
+    if (isPlainSentence(detail!)) return sentence(detail!);
+    return CODE_TEXT[code!] ?? GENERIC_ERROR_TEXT;
+  }
+  if (text && isPlainSentence(text)) return sentence(text);
+  return GENERIC_ERROR_TEXT;
+}
+
+/** True for a failure worth trying again by itself: no answer, or the server's own trouble. */
+export function isRetryable(err: unknown): boolean {
+  if (err instanceof SessionEndedError) return false;
+  if (err instanceof ConnectionError) return true;
+  if (err instanceof ApiRequestError) return err.code === 'INTERNAL_ERROR' || err.code === 'RATE_LIMITED';
+  return err instanceof TypeError;
 }
 
 // ─── Types matching the server schemas ────────────────────────────────────────
@@ -468,8 +639,12 @@ export const api = {
       request<Quest>(`/quests/${id}/focus`, { method: 'POST', body: JSON.stringify({ minutes }) }),
     notToday: (id: string) =>
       request<Quest>(`/quests/${id}/not-today`, { method: 'POST' }),
-    delete: (id: string) =>
-      request<null>(`/quests/${id}`, { method: 'DELETE' }),
+    /** Undo a "Not today": the quest is current again. */
+    bringBack: (id: string) =>
+      request<Quest>(`/quests/${id}/bring-back`, { method: 'POST' }),
+    /** `keepalive`: sent even as the page closes (the pending deletes behind Undo). */
+    delete: (id: string, opts: { keepalive?: boolean } = {}) =>
+      request<null>(`/quests/${id}`, { method: 'DELETE', ...(opts.keepalive ? { keepalive: true } : {}) }),
   },
   checkin: {
     today: (clerkId = getCurrentClerkId()) =>

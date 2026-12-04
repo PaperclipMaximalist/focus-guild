@@ -115,8 +115,16 @@ export function userHourOf(utcMs: number, tzOffsetMin: number): number {
   return userLocalView.getUTCHours();
 }
 
-/** Stable per-day string key in user-local time. Format: `YYYY-M-D` (unpadded). */
+/**
+ * Stable per-day string key in user-local time. Format: `YYYY-MM-DD`, zero
+ * padded, the same form a routine's repeat rule stores its dates in
+ * (repeat.ts). It used to be unpadded (`2026-12-4`), which the repeat rule
+ * could not read, so every weekly or every-few-days routine was planned on
+ * every day of January to September and on days 1 to 9 of every month.
+ */
 export function dayKey(utcMs: number, tzOffsetMin = 0): string {
   const d = new Date(utcMs - tzOffsetMin * MS_PER_MIN);
-  return `${d.getUTCFullYear()}-${d.getUTCMonth() + 1}-${d.getUTCDate()}`;
+  const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(d.getUTCDate()).padStart(2, '0');
+  return `${d.getUTCFullYear()}-${mm}-${dd}`;
 }

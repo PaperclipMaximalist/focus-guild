@@ -40,6 +40,7 @@
 
 import { buildDayInfo, dueWithinPlan, todayCap, todayEndInForce, triage } from './budget.js';
 import { restPolicy } from './config.js';
+import { explainPlan } from './explain.js';
 import { packDays } from './pack.js';
 import { plan, suggestForShortfall } from './planner.js';
 import { workDayEndUtc, workDayStartUtc } from './tz.js';
@@ -54,8 +55,13 @@ const MS_PER_DAY = 24 * 60 * MS_PER_MIN;
  * The whole block used to stay: finish the last quest 20 minutes late and
  * the next block still read 14:00–14:50 and counted for 50 minutes, so its
  * quest was planned 20 minutes short and nothing said so.
+ *
+ * It was 15. With 12 minutes of a sitting left, a re-plan with nothing
+ * changed dropped the sitting, and the rest of the day shuffled to place
+ * those minutes again: "prep slides" moved on every visit (WD7). Five
+ * minutes is too short to be worth keeping; twelve is the end of a sitting.
  */
-const STRADDLE_KEEP_MIN = 15;
+const STRADDLE_KEEP_MIN = 5;
 
 /**
  * A quest holding this many minutes more than it has left gives up the
@@ -596,6 +602,20 @@ export function reflow(
       elapsed.push({ ...b, id: `${b.id}@${Math.round(b.start / MS_PER_MIN)}`, end: clock });
     }
   }
-  const merged = [...past, ...elapsed, ...best.laid].sort((a, b) => a.start - b.start);
+  // The reasons are written again for where the blocks now are. plan() wrote
+  // them for the inner plan, and laying the plan out (pack.ts) then moves
+  // blocks between days: a block reasoned on Friday morning ("due today")
+  // slid up into Thursday evening and still said "due today" there, a day
+  // early for a quest due Friday 17:00 (SD12, seen west of UTC late in the
+  // day, when the evening's free time takes the next day's first blocks).
+  const explained = explainPlan(
+    best.laid.slice().sort((a, b) => a.start - b.start),
+    tasks,
+    buildDayInfo(config, now, [...fixedFuture, ...userLockedFuture]),
+    result.feasibilityReport.issues,
+    config,
+    now,
+  );
+  const merged = [...past, ...elapsed, ...explained].sort((a, b) => a.start - b.start);
   return { schedule: merged, feasibilityReport: result.feasibilityReport };
 }

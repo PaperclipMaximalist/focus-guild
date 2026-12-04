@@ -81,3 +81,56 @@ describe('routines that do not come round every day', () => {
     expect(without.length).toBe(14);
   });
 });
+
+describe('single-digit months and days (QT1)', () => {
+  it('the day key is zero padded, so a repeat rule can read it', () => {
+    expect(dayKey(Date.UTC(2026, 2, 4, 12))).toBe('2026-03-04');
+    expect(dayKey(Date.UTC(2026, 11, 4, 12))).toBe('2026-12-04');
+    // Pacific time: 03:00 UTC on 5 March is still 4 March in Vancouver.
+    expect(dayKey(Date.UTC(2026, 2, 5, 3), 480)).toBe('2026-03-04');
+  });
+
+  it('weekly, every-N-days and every-N-weeks rules hold on dates like 2026-03-04', () => {
+    const gym = { kind: 'weekly' as const, days: [1, 3] }; // Mon, Wed
+    expect(dates('2026-03-01', 9).filter((d) => repeatsOn(gym, d))).toEqual(['2026-03-02', '2026-03-04', '2026-03-09']);
+    const water = { kind: 'interval' as const, every: 3, from: '2026-12-03' };
+    expect(dates('2026-12-01', 10).filter((d) => repeatsOn(water, d))).toEqual(['2026-12-03', '2026-12-06', '2026-12-09']);
+    const laundry = { kind: 'weekly' as const, days: [4], every: 2, from: '2026-12-03' }; // Thursdays, every other week
+    expect(dates('2026-12-01', 21).filter((d) => repeatsOn(laundry, d))).toEqual(['2026-12-03', '2026-12-17']);
+  });
+
+  it('reads an unpadded date the same as a padded one', () => {
+    const gym = { kind: 'weekly' as const, days: [1, 3] };
+    expect(repeatsOn(gym, '2026-3-4')).toBe(true);
+    expect(repeatsOn(gym, '2026-3-5')).toBe(false);
+    expect(parseRepeat({ kind: 'interval', every: 3, from: '2026-1-5' })).toEqual({ kind: 'interval', every: 3, from: '2026-01-05' });
+  });
+
+  it('a date it cannot read is "not today", never "every day"', () => {
+    const gym = { kind: 'weekly' as const, days: [1, 3] };
+    for (const bad of ['', 'tomorrow', '2026-02-31', '2026-13-01', '04/03/2026']) expect(repeatsOn(gym, bad), bad).toBe(false);
+    // No rule at all still means every day.
+    expect(repeatsOn(null, 'tomorrow')).toBe(true);
+  });
+
+  it('the planner places a Mon/Wed routine on Mon and Wed only, in December (QT1 repro)', () => {
+    const tz = 480; // Pacific standard time
+    const now = Date.UTC(2026, 11, 3, 17, 0); // Thu 3 Dec, 09:00 local
+    const placed = placeDailyFillers({
+      fillers: [
+        { id: 'gym', name: 'Gym', durationMin: 60, preferredHour: 9, repeat: { kind: 'weekly', days: [1, 3] } },
+        { id: 'water', name: 'Water plants', durationMin: 10, preferredHour: 12, repeat: { kind: 'interval', every: 3, from: '2026-12-03' } },
+        { id: 'laundry', name: 'Laundry day', durationMin: 60, preferredHour: 15, repeat: { kind: 'weekly', days: [4], every: 2, from: '2026-12-03' } },
+      ],
+      now,
+      horizonDays: 14,
+      workingHours: { startHour: 8, endHour: 22 },
+      existingFixed: [],
+      tzOffsetMin: tz,
+    });
+    const on = (note: string) => placed.filter((b) => b.note === note).map((b) => dayKey(b.start, tz));
+    expect(on('Daily: Gym')).toEqual(['2026-12-07', '2026-12-09', '2026-12-14', '2026-12-16']);
+    expect(on('Daily: Water plants')).toEqual(['2026-12-03', '2026-12-06', '2026-12-09', '2026-12-12', '2026-12-15']);
+    expect(on('Daily: Laundry day')).toEqual(['2026-12-03']); // the 17th is past the 14-day horizon
+  });
+});

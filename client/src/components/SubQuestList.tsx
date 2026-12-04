@@ -11,10 +11,17 @@
  * How it is meant to feel:
  *   - Closed by default, at every tier. A list of quests stays a list of
  *     quests; you open the one you are working on.
- *   - A step is a tick, its name, and a count if it has steps of its own.
- *     Nothing else is on the row until you reach for it.
+ *   - A step is a tick, its name, and under it its length (a picker), its
+ *     deadline and a count if it has steps of its own. Its name opens it in
+ *     the quest sheet (where it can be edited and started) when the list is
+ *     given onOpenStep.
  *   - Adding a step is typing a line and pressing Enter, and the field stays
- *     put so three steps are three lines.
+ *     put so three steps are three lines. The line is read like the main box
+ *     (parseQuickAdd): "Essay plan 2h by fri" is a 2-hour step due Friday.
+ *     With no length typed, the first steps share out what is left of the
+ *     quest (stepLength.ts) instead of being 30 minutes each.
+ *   - Ticking a step goes through the same path as a quest
+ *     (useCompleteQuest), so it gets XP, sounds and Undo.
  *   - The bottom tier does not offer "add a step": the limit is never
  *     something you find by hitting an error.
  *   - Ticking a step that still has open steps under it closes those too, so
@@ -22,30 +29,37 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { MAX_QUEST_DEPTH, api, type Quest, type QuestNode, type QuestRollup } from '../lib/api';
+import { ApiRequestError, MAX_QUEST_DEPTH, api, errorText, type Quest, type QuestNode, type QuestRollup } from '../lib/api';
 import { useQuestStore } from '../store/useQuestStore';
-import { useUserStore } from '../store/useUserStore';
 import { useToastStore } from './toastStore';
 import { useArmed } from '../lib/useArmed';
-import { formatMinutes } from '../lib/formatters';
-import { Check, ChevronDown, ChevronRight, CornerDownRight, Plus, Star, TriangleAlert, X } from 'lucide-react';
+import { useCompleteQuest } from '../lib/useCompleteQuest';
+import { parseQuickAdd, questFields } from '../lib/quickAdd';
+import { planInputsChanged } from '../lib/planEvents';
+import { formatDeadline, formatMinutes } from '../lib/formatters';
+import { lengthChoices, splitForNewStep } from './stepLength';
+import { findStep, stepAsQuest } from './stepTree';
+import { CalendarDays, Check, ChevronDown, ChevronRight, CornerDownRight, Plus, TriangleAlert, X } from 'lucide-react';
 
 interface Props {
   /** The quest whose steps these are. */
-  quest: Pick<Quest, 'id' | 'mentalLoad' | 'impact' | 'category' | 'tags'>;
+  quest: Pick<Quest, 'id' | 'mentalLoad' | 'impact' | 'category' | 'tags' | 'estimatedMinutes'> &
+    Partial<Pick<Quest, 'actualMinutes'>>;
   /** Called after anything changes, so a list showing counts can refresh. */
   onChanged?: () => void;
   /** Change it to make the list read the tree again (steps added from outside). */
   reloadKey?: number;
+  /** Opens a step in the quest sheet. Without it a step's name only opens its own steps. */
+  onOpenStep?: (step: Quest) => void;
 }
 
 /** How long a deleted step can still be brought back; matches the quest store's Undo. */
 // Outlasts the Undo toast (TOAST_ACTION_MS), so an Undo tapped while it shows always works.
 const UNDO_MS = 8500;
 
-export function SubQuestList({ quest, onChanged, reloadKey = 0 }: Props) {
-  const { complete, removeWithUndo } = useQuestStore();
-  const applyXPGain = useUserStore((s) => s.applyXPGain);
+export function SubQuestList({ quest, onChanged, reloadKey = 0, onOpenStep }: Props) {
+  const { add: addQuest, update, removeWithUndo } = useQuestStore();
+  const completeQuest = useCompleteQuest();
   const pushToast = useToastStore((s) => s.push);
   const { armed, fire } = useArmed();
 
@@ -77,33 +91,84 @@ export function SubQuestList({ quest, onChanged, reloadKey = 0 }: Props) {
     void load();
   }, [load, reloadKey]);
 
+  // An Undo on a step's tick (or anything else taken back) reopens steps here.
+  useEffect(() => {
+    const again = () => void load();
+    window.addEventListener('fg:quest-uncompleted', again);
+    return () => window.removeEventListener('fg:quest-uncompleted', again);
+  }, [load]);
+
   const changed = async () => {
     await load();
     onChanged?.();
   };
 
-  const add = async (parentId: string, title: string) => {
+  const add = async (parentId: string, line: string) => {
+    // The same one-line grammar as the main box: "Essay plan 2h by fri !high".
+    const parsed = parseQuickAdd(line);
+    if (!parsed.title) {
+      pushToast({ icon: TriangleAlert, title: 'Give the step a name', sub: 'Type what the step is, then its length or deadline.', variant: 'error' });
+      return;
+    }
+    // A step is never a routine of its own.
+    const { isRecurring, ...typed } = questFields(parsed);
+    void isRecurring;
+    const parentNode = parentId === quest.id ? null : tree ? findStep(tree, parentId) : undefined;
+    const parent = parentNode ?? quest;
+    const siblings = parentNode ? parentNode.subQuests : tree ?? [];
+    const split =
+      parsed.estimatedMinutes !== undefined
+        ? { minutes: parsed.estimatedMinutes, rebalance: [] }
+        : splitForNewStep(
+            { estimatedMinutes: parent.estimatedMinutes, actualMinutes: parent.actualMinutes },
+            siblings.map((s) => ({ id: s.id, estimatedMinutes: s.estimatedMinutes, status: s.status })),
+          );
     try {
-      await api.quests.create({
-        title,
-        estimatedMinutes: 30,
+      await addQuest({
         // A step is part of the same job: it starts with the quest's own settings.
         mentalLoad: quest.mentalLoad,
         impact: quest.impact,
-        parentQuestId: parentId,
         category: quest.category ?? undefined,
-        tags: quest.tags ?? [],
+        ...typed,
+        tags: [...new Set([...(quest.tags ?? []), ...parsed.tags])],
+        estimatedMinutes: split.minutes,
+        parentQuestId: parentId,
       });
       if (parentId !== quest.id) setOpen((prev) => new Set(prev).add(parentId));
+      if (split.rebalance.length > 0) {
+        // The steps so far shrink so that together they are still the quest's length.
+        const results = await Promise.allSettled(
+          split.rebalance.map((r) => api.quests.update(r.id, { estimatedMinutes: r.minutes })),
+        );
+        if (results.some((r) => r.status === 'rejected')) {
+          pushToast({
+            icon: TriangleAlert,
+            title: 'Step added',
+            sub: 'Some step lengths were not updated. Set them on each step.',
+            variant: 'error',
+          });
+        }
+        planInputsChanged('steps');
+      }
       await changed();
     } catch (err) {
-      const msg = String(err);
+      const tooDeep = err instanceof ApiRequestError ? err.code === 'MAX_DEPTH' : String(err).includes('MAX_DEPTH');
       pushToast({
         icon: TriangleAlert,
-        title: msg.includes('MAX_DEPTH') ? `Steps stop at ${MAX_QUEST_DEPTH} tiers` : "Couldn't add the step",
-        sub: msg.includes('MAX_DEPTH') ? 'Add this one beside the last instead.' : 'Nothing was added. Try again.',
+        title: tooDeep ? `Steps stop at ${MAX_QUEST_DEPTH} tiers` : "Couldn't add the step",
+        sub: tooDeep ? 'Add this one beside the last instead.' : `${errorText(err)} Nothing was added.`,
         variant: 'error',
       });
+    }
+  };
+
+  const setLength = async (node: QuestNode, minutes: number) => {
+    try {
+      await update(node.id, { estimatedMinutes: minutes });
+      planInputsChanged('steps');
+      await changed();
+    } catch (err) {
+      pushToast({ icon: TriangleAlert, title: "Couldn't change the length", sub: errorText(err), variant: 'error' });
     }
   };
 
@@ -112,17 +177,11 @@ export function SubQuestList({ quest, onChanged, reloadKey = 0 }: Props) {
     const run = async () => {
       setTicked((prev) => new Set(prev).add(node.id));
       try {
-        const result = await complete(node.id);
-        applyXPGain(result.totalXP, result.newStreak, result.newMultiplier);
-        pushToast({
-          icon: Star,
-          title: `+${result.xpAwarded} XP`,
-          sub: result.closedSubQuests ? `Step complete, with ${result.closedSubQuests} under it` : 'Step complete',
-          variant: 'xp',
-        });
+        // The one completion path: XP, streak, sounds and the Undo toast.
+        await completeQuest(node.id, { sub: openBelow > 0 ? `Step complete, with ${openBelow} under it` : 'Step complete' });
         await changed();
       } catch {
-        pushToast({ icon: TriangleAlert, title: "Couldn't complete it", sub: 'The tick was taken back.', variant: 'error' });
+        // useCompleteQuest has said why; the tick is taken back below.
       } finally {
         setTicked((prev) => {
           const next = new Set(prev);
@@ -213,12 +272,14 @@ export function SubQuestList({ quest, onChanged, reloadKey = 0 }: Props) {
             onRemove={remove}
             onAdd={add}
             onSetAdding={setAddingUnder}
+            onSetLength={setLength}
+            onOpen={onOpenStep ? (n) => onOpenStep(stepAsQuest(n)) : undefined}
           />
         ))}
       </ul>
 
       <AddStep
-        placeholder={shown.length ? 'Add another step' : 'Add a first step'}
+        placeholder={shown.length ? 'Add another step, e.g. Outline 1h by fri' : 'Add a first step, e.g. Outline 1h by fri'}
         onSubmit={(title) => add(quest.id, title)}
       />
     </div>
@@ -237,10 +298,12 @@ interface StepProps {
   onRemove: (node: QuestNode) => void;
   onAdd: (parentId: string, title: string) => Promise<void>;
   onSetAdding: (id: string | null) => void;
+  onSetLength: (node: QuestNode, minutes: number) => Promise<void>;
+  onOpen?: (node: QuestNode) => void;
 }
 
 function Step(props: StepProps) {
-  const { node, open, gone, ticked, armed, addingUnder, onToggle, onTick, onRemove, onAdd, onSetAdding } = props;
+  const { node, open, gone, ticked, armed, addingUnder, onToggle, onTick, onRemove, onAdd, onSetAdding, onSetLength, onOpen } = props;
   const done = node.status === 'COMPLETE' || ticked.has(node.id);
   const kids = node.subQuests.filter((k) => !gone.has(k.id));
   const isOpen = open.has(node.id);
@@ -248,17 +311,20 @@ function Step(props: StepProps) {
   const waiting = armed === `tick:${node.id}`;
   const openBelow = node.rollup.total - node.rollup.done;
   const canNest = node.rollup.canNest && !done;
+  const deadline = node.deadline ? formatDeadline(node.deadline) : null;
+  // formatDeadline words a passed deadline as "2d late".
+  const late = !done && !!deadline && deadline.endsWith(' late');
 
   return (
     <li>
-      <div className="group/step flex min-h-9 items-center gap-2 py-1">
+      <div className="group/step flex min-h-9 items-start gap-2 py-1">
         <button
           type="button"
           onClick={() => !done && onTick(node)}
           disabled={done}
           aria-label={`Complete ${node.title}`}
           aria-pressed={done}
-          className={`quest-check grid h-[18px] w-[18px] shrink-0 place-items-center rounded-full border-2 transition-colors ${done ? 'is-done' : ''}`}
+          className={`quest-check mt-[3px] grid h-[18px] w-[18px] shrink-0 place-items-center rounded-full border-2 transition-colors ${done ? 'is-done' : ''}`}
           style={
             done
               ? { borderColor: 'var(--color-green)', background: 'var(--color-green)', color: 'var(--color-on-primary)' }
@@ -268,29 +334,58 @@ function Step(props: StepProps) {
           <Check size={11} strokeWidth={3.5} className={done ? '' : 'opacity-0 transition-opacity'} aria-hidden />
         </button>
 
-        {/* A step with steps of its own is itself a dropdown: its name opens it. */}
-        {kids.length > 0 ? (
-          <button
-            type="button"
-            onClick={() => onToggle(node.id)}
-            aria-expanded={isOpen}
-            className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
-          >
+        <div className="min-w-0 flex-1">
+          {/* The name opens the step in the sheet; without a sheet it opens the step's own steps. */}
+          {onOpen ? (
+            <button type="button" onClick={() => onOpen(node)} aria-haspopup="dialog" className="block w-full text-left">
+              <StepTitle title={node.title} done={done} />
+            </button>
+          ) : kids.length > 0 ? (
+            <button type="button" onClick={() => onToggle(node.id)} aria-expanded={isOpen} className="block w-full text-left">
+              <StepTitle title={node.title} done={done} />
+            </button>
+          ) : (
             <StepTitle title={node.title} done={done} />
-            <span className="tnum shrink-0 text-[12px] text-(--color-muted)">
-              {node.rollup.done}/{node.rollup.total}
-            </span>
-            {isOpen ? (
-              <ChevronDown size={14} className="shrink-0 text-(--color-muted)" aria-hidden />
+          )}
+
+          <div className="tnum mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[12px] text-(--color-muted)">
+            {/* A step with steps of its own takes its length from them; a leaf's length is set here. */}
+            {kids.length > 0 || done ? (
+              <span>{formatMinutes(kids.length > 0 ? node.rollup.estimatedMinutes : node.estimatedMinutes)}</span>
             ) : (
-              <ChevronRight size={14} className="shrink-0 text-(--color-muted)" aria-hidden />
+              <select
+                value={node.estimatedMinutes}
+                onChange={(e) => void onSetLength(node, Number(e.target.value))}
+                aria-label={`Length of ${node.title}`}
+                title="How long this step takes"
+                className="fact-btn tnum cursor-pointer appearance-none bg-transparent font-medium text-(--color-muted) outline-none focus-visible:outline-2"
+              >
+                {lengthChoices(node.estimatedMinutes).map((m) => (
+                  <option key={m} value={m}>
+                    {formatMinutes(m)}
+                  </option>
+                ))}
+              </select>
             )}
-          </button>
-        ) : (
-          <span className="flex min-w-0 flex-1 items-center">
-            <StepTitle title={node.title} done={done} />
-          </span>
-        )}
+            {deadline && (
+              <span className="inline-flex items-center gap-1" style={late ? { color: 'var(--color-fire)' } : undefined}>
+                <CalendarDays size={11} aria-hidden /> {deadline}
+              </span>
+            )}
+            {kids.length > 0 && (
+              <button
+                type="button"
+                onClick={() => onToggle(node.id)}
+                aria-expanded={isOpen}
+                aria-label={`Steps of ${node.title}, ${node.rollup.done} of ${node.rollup.total} complete`}
+                className="fact-btn inline-flex items-center gap-0.5 font-medium"
+              >
+                {node.rollup.done}/{node.rollup.total} steps
+                {isOpen ? <ChevronDown size={13} aria-hidden /> : <ChevronRight size={13} aria-hidden />}
+              </button>
+            )}
+          </div>
+        </div>
 
         {waiting ? (
           <span className="shrink-0 text-[12px] font-semibold" style={{ color: 'var(--color-gold)' }}>

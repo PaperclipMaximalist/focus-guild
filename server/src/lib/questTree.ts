@@ -10,11 +10,17 @@
  *
  * "Counts towards the total" means a parent's progress is its whole subtree,
  * not its direct children: a main quest with two steps that each have three
- * sub-steps reads 0/6 while every sub-step is open, and its minutes are the
- * sum of its leaves — the parent's own estimate is ignored once it has
- * children, so breaking a quest down never inflates the day's workload. The
- * planner follows the same rule and schedules leaves only (see
- * routes/schedule.ts → loadQuestsForUser).
+ * sub-steps reads 0/6 while every sub-step is open.
+ *
+ * Its minutes are the larger of its own length and its steps' total, at every
+ * tier. They used to be the steps' total alone, so a 3 h quest that got one
+ * 30 min step read (and was planned as) 30 min, and the 2 h 30 the member had
+ * written for the rest of it vanished without a word (QT8). Breaking a quest
+ * down still never inflates it: steps that add up to less than the quest stay
+ * inside its length, and steps that add up to more replace it. The rollup
+ * carries both numbers (`ownMinutes`, `stepMinutes`) so a screen can say
+ * "3 h written, 1 h 50 in steps". The planner follows the same rule (the
+ * planner contract in docs/live-fix/round1-decisions.md).
  *
  * Everything here is pure and works off plain rows so the route, the planner
  * and the tests all agree on one definition of depth and of a total.
@@ -38,9 +44,13 @@ export interface QuestRollup {
   done: number;
   /** Direct children only — what the next tier of the UI shows. */
   childCount: number;
-  /** Leaf minutes beneath this quest, or its own estimate when it has none. */
+  /** The work this quest stands for: the larger of `ownMinutes` and `stepMinutes`. */
   estimatedMinutes: number;
-  /** Leaf minutes already completed. */
+  /** The length written on the quest itself. */
+  ownMinutes: number;
+  /** Its steps' total (each step counted by its own rollup), or 0 with no steps. */
+  stepMinutes: number;
+  /** Minutes already completed: finished steps (and sub-steps), or the whole quest once it is done. */
   doneMinutes: number;
   /** 1 for a main quest, up to MAX_QUEST_DEPTH. */
   depth: number;
@@ -150,21 +160,21 @@ function rollupOf<T extends QuestNodeRow>(
 ): QuestRollup {
   const total = subQuests.reduce((sum, s) => sum + 1 + s.rollup.total, 0);
   const done = subQuests.reduce((sum, s) => sum + (isDone(s) ? 1 : 0) + s.rollup.done, 0);
-  // A parent's own estimate is the pre-breakdown guess; its steps replace it.
-  const estimatedMinutes = subQuests.length
-    ? subQuests.reduce((sum, s) => sum + s.rollup.estimatedMinutes, 0)
-    : row.estimatedMinutes;
-  const doneMinutes = subQuests.length
-    ? subQuests.reduce((sum, s) => sum + s.rollup.doneMinutes, 0)
-    : isDone(row)
-      ? row.estimatedMinutes
-      : 0;
+  // The steps replace the quest's own length only when they come to more;
+  // until then the rest of it is still work nobody has broken out yet.
+  const stepMinutes = subQuests.reduce((sum, s) => sum + s.rollup.estimatedMinutes, 0);
+  const estimatedMinutes = subQuests.length ? Math.max(row.estimatedMinutes, stepMinutes) : row.estimatedMinutes;
+  const doneMinutes = isDone(row)
+    ? estimatedMinutes
+    : subQuests.reduce((sum, s) => sum + s.rollup.doneMinutes, 0);
 
   return {
     total,
     done,
     childCount: subQuests.length,
     estimatedMinutes,
+    ownMinutes: row.estimatedMinutes,
+    stepMinutes,
     doneMinutes,
     depth,
     canNest: depth < MAX_QUEST_DEPTH,

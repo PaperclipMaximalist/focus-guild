@@ -19,7 +19,9 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { API_URL, api, type CalendarSourceInfo, type IntegrationsState } from '../lib/api';
+import { API_URL, api, errorText, type CalendarSourceInfo, type IntegrationsState } from '../lib/api';
+import { planInputsChanged } from '../lib/planEvents';
+import { calendarProblem, planUpdatedText } from './connectionText';
 import { isNativeApp } from '../native/platform';
 import { planFeedUrl } from '../lib/planFeed';
 import { sfxClick } from '../lib/sfx';
@@ -55,7 +57,7 @@ export default function Connections() {
           setState(next);
           setError(null);
         },
-        (err) => setError(String(err)),
+        (err) => setError(errorText(err)),
       ),
     [],
   );
@@ -65,7 +67,7 @@ export default function Connections() {
   }, [load]);
 
   const fail = (title: string) => (err: unknown) =>
-    pushToast({ title, sub: String(err).replace(/^Error:\s*/, ''), icon: TriangleAlert, variant: 'error' });
+    pushToast({ title, sub: errorText(err), icon: TriangleAlert, variant: 'error' });
 
   return (
     <div className="mx-auto flex max-w-2xl flex-col gap-7 p-4 pb-32">
@@ -89,9 +91,10 @@ export default function Connections() {
       </header>
 
       {error && (
-        <p className="rounded-(--radius-card) border p-3 text-sm" style={card}>
-          Couldn't load connections. {error}
-        </p>
+        <div className="flex items-center gap-3 rounded-(--radius-card) border p-3 text-sm" style={card}>
+          <span className="min-w-0 flex-1">Couldn’t load your connections. {error}</span>
+          <button type="button" onClick={() => { setError(null); load(); }} className="btn-quiet">Try again</button>
+        </div>
       )}
 
       {!state && !error && (
@@ -133,13 +136,15 @@ function CalendarsSection({ calendars, onChange, fail }: { calendars: CalendarSo
       setUrl('');
       sfxClick();
       if (res.error) {
-        pushToast({ title: 'Connected, but the first sync failed', sub: res.error, icon: TriangleAlert, variant: 'error' });
+        // An older server may still keep a calendar it could not read: it is not connected.
+        pushToast({ title: 'That calendar is not connected yet', sub: calendarProblem(res.error), icon: TriangleAlert, variant: 'error' });
       } else {
-        pushToast({ title: `${res.calendar.name} connected`, sub: `${res.count ?? 0} busy events found. Reroute to plan around them`, icon: CalendarDays, variant: 'xp' });
+        pushToast({ title: `${res.calendar.name} connected`, sub: planUpdatedText(res.count ?? 0), icon: CalendarDays, variant: 'xp' });
+        planInputsChanged('calendar');
       }
       onChange();
     } catch (err) {
-      fail('Could not connect that calendar')(err);
+      pushToast({ title: 'That calendar is not connected', sub: calendarProblem(errorText(err)), icon: TriangleAlert, variant: 'error' });
     } finally {
       setBusy(null);
     }
@@ -149,11 +154,14 @@ function CalendarsSection({ calendars, onChange, fail }: { calendars: CalendarSo
     setBusy(id);
     try {
       const res = await api.integrations.syncCalendar(id);
-      if (res.error) pushToast({ title: 'Sync failed', sub: res.error, icon: TriangleAlert, variant: 'error' });
-      else pushToast({ title: 'Synced', sub: `${res.count ?? 0} busy events`, icon: RefreshCw, variant: 'xp' });
+      if (res.error) pushToast({ title: 'Could not read the calendar', sub: calendarProblem(res.error), icon: TriangleAlert, variant: 'error' });
+      else {
+        pushToast({ title: 'Calendar read', sub: planUpdatedText(res.count ?? 0), icon: RefreshCw, variant: 'xp' });
+        planInputsChanged('calendar');
+      }
       onChange();
     } catch (err) {
-      fail('Sync failed')(err);
+      pushToast({ title: 'Could not read the calendar', sub: calendarProblem(errorText(err)), icon: TriangleAlert, variant: 'error' });
     } finally {
       setBusy(null);
     }
@@ -168,6 +176,7 @@ function CalendarsSection({ calendars, onChange, fail }: { calendars: CalendarSo
     try {
       await api.integrations.removeCalendar(id);
       setConfirmId(null);
+      planInputsChanged('calendar');
       onChange();
     } catch (err) {
       fail('Could not remove it')(err);
@@ -183,9 +192,9 @@ function CalendarsSection({ calendars, onChange, fail }: { calendars: CalendarSo
           <CalendarDays size={15} aria-hidden /> Calendars
         </h2>
         <p className="mt-1 text-xs leading-snug" style={muted}>
-          Timed events become fixed stops on your Route, and the planner works around them. All-day and "show as free"
-          events are ignored. Feeds refresh every 15 minutes. For Google Calendar,{' '}
-          <Link to="/advanced/quickstart" className="underline underline-offset-2">Quickstart</Link> walks you through it.
+          The planner works around events that have a time. All-day events and ones marked free are left out. Each
+          calendar is read again every 15 minutes. For Google Calendar, use{' '}
+          <Link to="/advanced/quickstart" className="underline underline-offset-2">Quickstart</Link>.
         </p>
       </div>
 
@@ -224,7 +233,9 @@ function CalendarsSection({ calendars, onChange, fail }: { calendars: CalendarSo
                 </button>
               </div>
               <p className="text-xs" style={cal.lastError ? { color: 'var(--color-gold)' } : muted}>
-                {cal.lastError ? `Last sync failed: ${cal.lastError}` : `${cal.eventCount} busy events · ${ago(cal.lastSyncAt)}`}
+                {cal.lastError
+                  ? `Not working: ${calendarProblem(cal.lastError)}`
+                  : `${cal.eventCount} busy ${cal.eventCount === 1 ? 'time' : 'times'} · ${ago(cal.lastSyncAt)}`}
               </p>
             </li>
           ))}
@@ -237,7 +248,7 @@ function CalendarsSection({ calendars, onChange, fail }: { calendars: CalendarSo
           <input id="calendar-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="School timetable" maxLength={60} className={fieldClass} style={fieldStyle} />
         </div>
         <div>
-          <Label htmlFor="calendar-url" hint="The secret iCal / ICS link. It starts with https:// or webcal://.">Calendar link</Label>
+          <Label htmlFor="calendar-url" hint="The secret calendar link (iCal or ICS). It starts with https:// or webcal://.">Calendar link</Label>
           <input
             id="calendar-url"
             value={url}
@@ -285,9 +296,8 @@ function CalendarsSection({ calendars, onChange, fail }: { calendars: CalendarSo
               Calendar app → right-click the calendar → Share Calendar → Public Calendar → copy the webcal:// link.
             </HelpItem>
             <p style={muted}>
-              School or work accounts sometimes switch these links off. If the option is missing, ask whether publishing
-              is allowed, or use the inbox below for individual items instead. Treat the link like a password: anyone
-              with it can read that calendar.
+              School and work accounts sometimes switch these links off. If you cannot find it, ask whether publishing
+              is allowed. Treat the link like a password: anyone who has it can read that calendar.
             </p>
           </div>
         )}
@@ -368,9 +378,9 @@ function PlanFeedSection({ enabled, oldLinkSeenAt, onChange, fail }: { enabled: 
           <CalendarClock size={15} aria-hidden /> Plan feed
         </h2>
         <p className="mt-1 text-xs leading-snug" style={muted}>
-          A private link that shows your plan as a calendar in Google Calendar, Outlook or your phone. Anyone who has
-          the link can read your plan: when each block is, your quest titles and the names of your calendar events.
-          It cannot change anything and it opens nothing else in your Guild. It is separate from your personal token.
+          A private link that shows your plan in Google Calendar, Outlook or your phone. Anyone who has the link can
+          see your plan: when each block is, your quest titles and your calendar event names. They cannot change
+          anything.
         </p>
       </div>
 
@@ -415,21 +425,19 @@ function PlanFeedSection({ enabled, oldLinkSeenAt, onChange, fail }: { enabled: 
         </div>
         {enabled && !token && (
           <p className="text-xs" style={muted}>
-            Lost the link? Make a new one. The old link stops at once, so give the new one to your calendar. Your
-            inbox and personal token keep working.
+            Lost the link? Make a new one, then subscribe your calendar again with it. The old link stops at once.
           </p>
         )}
       </div>
 
       <div className="flex flex-col gap-3 rounded-(--radius-card) border p-3 text-xs leading-relaxed" style={card}>
         <HelpItem title="See your plan in your own calendar">
-          Subscribe to the link from Google Calendar (Other calendars, then From URL), Outlook (Add calendar, then
-          Subscribe from web) or iPhone (Settings, Calendar, Accounts, Add Subscribed Calendar). Your quest blocks
-          then appear alongside everything else, with that app's reminders. It is one-way: editing an event there
-          changes nothing in the Guild. Google refreshes subscribed feeds slowly, often only every few hours.
+          Google Calendar: Other calendars, then From URL. Outlook: Add calendar, then Subscribe from web. iPhone:
+          Settings, Calendar, Accounts, Add Subscribed Calendar. It is one-way: changing a block there changes
+          nothing here. Google can take a few hours to show changes.
         </HelpItem>
         <HelpItem title="If the link gets out">
-          Make a new link. The old one stops showing your plan straight away, and nothing else needs changing.
+          Make a new link. The old one stops working straight away.
         </HelpItem>
       </div>
     </section>
@@ -483,14 +491,13 @@ function InboxSection({ enabled, onChange, fail }: { enabled: boolean; onChange:
           <Inbox size={15} aria-hidden /> Inbox
         </h2>
         <p className="mt-1 text-xs leading-snug" style={muted}>
-          A private address other apps can send items to. They land in your Stash, not your active list, so
-          capturing something never commits you to it. It works with your personal token, and so does the Claude
-          Desktop connector.
+          A private address other apps can send items to, such as Teams or a phone shortcut. Items land in your Stash,
+          not your quest list, so saving one never commits you to it. It works with your personal token, and so does
+          the Claude Desktop connector.
         </p>
         <p className="mt-1.5 text-xs leading-snug" style={muted}>
-          The personal token is a key to your whole Guild. Whoever has it can read and change everything in your
-          account, except deleting it or signing in a new phone. Give it only to tools you run yourself, and keep
-          it out of links. It does not make your plan feed link, and a new token does not change that link.
+          The personal token is a key to your whole Guild: whoever has it can read and change your quests. Give it
+          only to tools you run yourself, and never put it in a link. It is not the plan feed link.
         </p>
       </div>
 
@@ -528,8 +535,7 @@ function InboxSection({ enabled, onChange, fail }: { enabled: boolean; onChange:
         </div>
         {enabled && !token && (
           <p className="text-xs" style={muted}>
-            Lost the token? Make a new one. The old one stops working immediately, in the inbox and the
-            connector. Your plan feed link keeps working.
+            Lost the token? Make a new one. The old one stops working at once, in the inbox and the connector.
           </p>
         )}
       </div>

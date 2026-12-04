@@ -78,7 +78,7 @@ export function buildIcsFeed(blocks: FeedBlock[], opts: FeedOptions): string {
     const description =
       b.type === 'fixed'
         ? 'From one of your connected calendars.'
-        : `${b.reason ? `${b.reason}. ` : ''}Planned by Focus Guild. Changes here do not reach the Guild.`;
+        : `${b.reason ? `${b.reason.replace(/[.\s]+$/, '')}. ` : ''}Planned by Focus Guild. Changes here do not reach the Guild.`;
     lines.push(
       'BEGIN:VEVENT',
       // Stable per block so a resubscribe updates rather than duplicates.

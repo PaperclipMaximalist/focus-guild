@@ -2,19 +2,26 @@
  * FocusTimer — full-bleed modal showing a live countdown for a focus block.
  *
  * Buttons:
- *   - Pause / Resume — toggles the paused state in useTimerStore
- *   - ✓ Done — calls completeQuest (passed by parent) and closes
- *   - ✕ Close — leaves the timer running in the background
+ *   - Pause / Resume — toggles the paused state in useTimerStore (pauses are counted)
+ *   - Complete (or "Complete step") — logs the session's time once, then completes
+ *   - Discard N min — ends the session without logging; Undo in the toast
+ *   - Stop for now, save N min — logs the time and ends the session; on a failed
+ *     log the session keeps running and the screen says so
+ *   - Minimise — leaves the timer running in the background
  */
 
 import { useDialog } from '../lib/useDialog';
 import { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { api } from '../lib/api';
-import { useTimerStore } from '../store/useTimerStore';
-import { Check, Minus, Pause, Play } from 'lucide-react';
+import { api, errorText } from '../lib/api';
+import { unloggedMinutes, useTimerStore } from '../store/useTimerStore';
+import { useScheduleStore } from '../store/useScheduleStore';
+import { useQuestStore } from '../store/useQuestStore';
+import { useToastStore } from './toastStore';
+import { Check, Clock, Minus, Pause, Play, Trash2 } from 'lucide-react';
 import { useArmed } from '../lib/useArmed';
 import { useNotificationsOff } from '../native/notify';
+import { clock, clockText, completeText, discardLabel, pausesText, stopLabel } from './focusTimerText';
 
 interface Props {
   open: boolean;
@@ -22,27 +29,39 @@ interface Props {
   onComplete: (questId: string) => Promise<void> | void;
 }
 
-function fmt(ms: number): string {
-  if (ms <= 0) return '00:00';
-  const total = Math.ceil(ms / 1000);
-  const m = Math.floor(total / 60);
-  const s = total % 60;
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-}
+/** Real time is what teaches the planner, so it is sent to the server once (useTimerStore.logFocus). */
+const sendFocus = (questId: string, minutes: number) => api.quests.focus(questId, minutes);
 
 export function FocusTimer({ open, onClose, onComplete }: Props) {
-  const { active, pause, resume, stop, remainingMs } = useTimerStore();
-  const [, force] = useState(0);
+  const { active, pause, resume, stop, remainingMs, logFocus, discard, restore } = useTimerStore();
+  const [now, setNow] = useState(() => Date.now());
   const [completing, setCompleting] = useState(false);
+  /** A message about one session, kept with that session's key so it is not carried to the next. */
+  const [failure, setFailure] = useState<{ key: string; text: string } | null>(null);
   const { armed, fire } = useArmed();
   const notificationsOff = useNotificationsOff();
+  const pushToast = useToastStore((s) => s.push);
+  // A step finishes only itself: the plan's own quests know their parent; the list knows top-level quests.
+  const planQuest = useScheduleStore((s) => (active ? s.blockQuests[active.questId] : undefined));
+  const listQuest = useQuestStore((s) => (active ? s.quests.find((q) => q.id === active.questId) : undefined));
+  const parentId = planQuest?.parentQuestId ?? listQuest?.parentQuestId ?? null;
+  const parentFromList = useQuestStore((s) => (parentId ? s.quests.find((q) => q.id === parentId)?.title : undefined));
 
   // 1s tick to drive the countdown.
   useEffect(() => {
     if (!open) return;
-    const id = setInterval(() => force((n) => n + 1), 1000);
-    return () => clearInterval(id);
+    // Read the clock at once too: the screen may reopen long after it last ticked.
+    const first = setTimeout(() => setNow(Date.now()), 0);
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => {
+      clearTimeout(first);
+      clearInterval(id);
+    };
   }, [open]);
+
+  const sessionKey = active ? `${active.questId}:${active.startedAt}` : '';
+  const error = failure?.key === sessionKey ? failure.text : null;
+  const setError = (text: string | null) => setFailure(text ? { key: sessionKey, text } : null);
 
   // Esc minimises (the session keeps running), the same as the button. Before the early return: hooks run every render.
   const boxRef = useDialog(open && !!active, onClose);
@@ -53,30 +72,33 @@ export function FocusTimer({ open, onClose, onComplete }: Props) {
   const totalMs = active.durationMin * 60_000;
   const pctDone = Math.min(100, Math.max(0, ((totalMs - ms) / totalMs) * 100));
   const paused = active.pausedAt !== null;
+  const unlogged = unloggedMinutes(active, now);
+  const done = completeText({ isStep: !!parentId, parentTitle: planQuest?.parentTitle ?? parentFromList });
+  const pauses = pausesText(active.pauseCount);
+  const shown = clock(overrun ? -ms : ms);
 
-  /** Minutes actually focused: wall time minus pauses (including a live one). */
-  const focusedMin = () => {
-    const pausedNow = active.pausedAt !== null ? Date.now() - active.pausedAt : 0;
-    return Math.round((Date.now() - active.startedAt - active.pausedTotalMs - pausedNow) / 60_000);
-  };
-
-  /**
-   * Real time is what teaches the planner: it subtracts progress on
-   * multi-session quests and calibrates future estimates. Never blocks the
-   * session ending if the request fails.
-   */
-  const logFocus = async () => {
-    const minutes = Math.min(600, focusedMin());
-    if (minutes >= 1) await api.quests.focus(active.questId, minutes).catch(() => {});
+  /** Logs what the server does not have yet; false (with the reason on screen) when that failed. */
+  const saveTime = async (whenFailed: string): Promise<number | false> => {
+    const minutes = unloggedMinutes(active, Date.now());
+    try {
+      return await logFocus(sendFocus);
+    } catch (e) {
+      setError(`Your ${minutes} min ${minutes === 1 ? 'was' : 'were'} not saved. ${whenFailed} ${errorText(e)}`);
+      return false;
+    }
   };
 
   const handleKeepProgress = async () => {
     if (completing) return;
     setCompleting(true);
+    setError(null);
     try {
-      await logFocus();
+      const title = active.questTitle;
+      const logged = await saveTime('The timer is still running.');
+      if (logged === false) return;
       stop();
       onClose();
+      if (logged > 0) pushToast({ icon: Clock, title: `${logged} min saved`, sub: `Logged on ${title}`, variant: 'xp' });
     } finally {
       setCompleting(false);
     }
@@ -85,9 +107,23 @@ export function FocusTimer({ open, onClose, onComplete }: Props) {
   const handleDone = async () => {
     if (completing) return;
     setCompleting(true);
+    setError(null);
     try {
-      await logFocus();
-      await onComplete(active.questId);
+      // The time first: a quest completed without it would lose it. Logged once, however often this is pressed.
+      const logged = await saveTime('Nothing was completed.');
+      if (logged === false) return;
+      try {
+        await onComplete(active.questId);
+      } catch {
+        // The completion's own toast says why; the screen says what happened to the time.
+        const kept = (active.loggedMinutes ?? 0) + logged;
+        setError(
+          kept > 0
+            ? `It is not marked complete yet. Your ${kept} min ${kept === 1 ? 'is' : 'are'} saved. Try Complete again.`
+            : 'It is not marked complete yet. Try Complete again.',
+        );
+        return;
+      }
       stop();
       onClose();
     } finally {
@@ -96,8 +132,17 @@ export function FocusTimer({ open, onClose, onComplete }: Props) {
   };
 
   const handleDiscard = () => {
-    stop();
+    const minutes = unloggedMinutes(active, Date.now());
+    const gone = discard();
     onClose();
+    if (!gone) return;
+    pushToast({
+      icon: Trash2,
+      title: minutes >= 1 ? `Discarded ${minutes} min` : 'Session discarded',
+      sub: `Nothing more logged on ${gone.questTitle}`,
+      variant: 'xp',
+      action: { label: 'Undo', run: () => restore(gone) },
+    });
   };
 
   return (
@@ -148,6 +193,11 @@ export function FocusTimer({ open, onClose, onComplete }: Props) {
           >
             {active.questTitle}
           </p>
+          {(done.note || pauses) && (
+            <p className="-mt-4 mb-6 max-w-md mx-auto px-4 text-xs" style={{ color: 'var(--color-muted)' }}>
+              {[done.note, pauses].filter(Boolean).join(' · ')}
+            </p>
+          )}
 
           {/* Big countdown */}
           <motion.div
@@ -164,7 +214,14 @@ export function FocusTimer({ open, onClose, onComplete }: Props) {
               lineHeight: 1,
             }}
           >
-            {overrun ? `+${fmt(-ms)}` : fmt(ms)}
+            {/* The colon sits in a narrow box: in a monospace face its full-width cell read as "04: 52". */}
+            <span className="sr-only">{overrun ? `${clockText(-ms)} over` : `${clockText(ms)} left`}</span>
+            <span aria-hidden className="inline-flex items-baseline">
+              {overrun && '+'}
+              {shown.mm}
+              <span className="inline-block text-center" style={{ width: '0.36em' }}>:</span>
+              {shown.ss}
+            </span>
           </motion.div>
 
           {/* Progress ring (rendered as a bar for simplicity) */}
@@ -182,11 +239,11 @@ export function FocusTimer({ open, onClose, onComplete }: Props) {
           </div>
         </motion.div>
 
-        <div className="mt-10 flex items-center gap-3">
+        <div className="mt-10 flex flex-wrap items-center justify-center gap-3 px-4">
           {paused ? (
             <button
               onClick={resume}
-              className="rounded-md px-6 py-2.5 text-sm font-semibold text-(--color-on-primary)"
+              className="min-h-11 rounded-md px-6 py-2.5 text-sm font-semibold text-(--color-on-primary)"
               style={{ background: 'var(--color-primary)' }}
             >
               <span className="inline-flex items-center gap-2"><Play size={16} aria-hidden /> Resume</span>
@@ -194,7 +251,7 @@ export function FocusTimer({ open, onClose, onComplete }: Props) {
           ) : (
             <button
               onClick={pause}
-              className="rounded-md border px-6 py-2.5 text-sm font-semibold"
+              className="min-h-11 rounded-md border px-6 py-2.5 text-sm font-semibold"
               style={{ borderColor: 'var(--color-border)', color: 'var(--color-text)' }}
             >
               <span className="inline-flex items-center gap-2"><Pause size={16} aria-hidden /> Pause</span>
@@ -203,30 +260,37 @@ export function FocusTimer({ open, onClose, onComplete }: Props) {
           <button
             onClick={handleDone}
             disabled={completing}
-            className="rounded-md px-6 py-2.5 text-sm font-semibold text-(--color-on-primary) disabled:opacity-50"
+            aria-busy={completing}
+            className="min-h-11 rounded-md px-6 py-2.5 text-sm font-semibold text-(--color-on-primary) disabled:opacity-50"
             style={{ background: 'var(--color-green)' }}
           >
-            {completing ? '…' : <span className="inline-flex items-center gap-2"><Check size={16} strokeWidth={2.5} aria-hidden /> Complete</span>}
+            <span className="inline-flex items-center gap-2"><Check size={16} strokeWidth={2.5} aria-hidden /> {completing ? 'Saving…' : done.button}</span>
           </button>
           <button
             onClick={() => fire('drop', handleDiscard)}
-            className="rounded-md border px-6 py-2.5 text-sm font-semibold"
+            disabled={completing}
+            className="min-h-11 rounded-md border px-6 py-2.5 text-sm font-semibold disabled:opacity-50"
             style={{
               borderColor: 'color-mix(in srgb, var(--color-fire) 40%, transparent)',
               color: 'var(--color-fire)',
             }}
           >
-            {armed === 'drop' ? 'Tap again to drop' : 'Drop'}
+            {discardLabel(unlogged, armed === 'drop')}
           </button>
         </div>
         <button
           onClick={handleKeepProgress}
           disabled={completing}
-          className="mt-3 text-xs font-semibold underline-offset-2 hover:underline disabled:opacity-50"
+          className="mt-1 min-h-11 px-3 text-xs font-semibold underline-offset-2 hover:underline disabled:opacity-50"
           style={{ color: 'var(--color-muted)' }}
         >
-          Stop for now, keep progress
+          {stopLabel(unlogged)}
         </button>
+        {error && (
+          <p role="alert" className="mt-3 max-w-sm px-4 text-center text-sm" style={{ color: 'var(--color-fire)' }}>
+            {error}
+          </p>
+        )}
         {notificationsOff && (
           <p className="mt-6 max-w-xs px-4 text-center text-xs" style={{ color: 'var(--color-muted)' }}>
             Notifications are off, so the Guild can only tell you while the app is open.

@@ -31,8 +31,9 @@ quest, drop a tracker item or delete anything — those stay in your hands.
 
 ## Setup
 
-1. In Focus Guild: **Settings → Connections → Turn on inbox** to create a
-   personal access token. Copy it; it's shown once.
+1. In Focus Guild: **Settings → Advanced → Connections → Inbox → Turn on** to
+   create a personal access token (it starts with `fgpat_`). Copy it; it's
+   shown once.
 2. Build the connector:
 
 ```bash
@@ -50,7 +51,7 @@ cd mcp && npm install && npm run build
       "command": "node",
       "args": ["C:\\Users\\User\\projects\\focus-guild\\mcp\\dist\\index.js"],
       "env": {
-        "FOCUS_GUILD_URL": "https://focus-guild-production.up.railway.app",
+        "FOCUS_GUILD_URL": "https://YOUR-RAILWAY-URL",
         "FOCUS_GUILD_TOKEN": "fgpat_your_token_here"
       }
     }
@@ -66,8 +67,8 @@ Point `FOCUS_GUILD_URL` at `http://127.0.0.1:3000` to work against a local serve
 
 ## Notes
 
-- The token is the same one the inbox uses. Making a new one in Connections
-  breaks the old everywhere, so update this config too.
+- The token is the same one the inbox uses. Making a new one under Settings →
+  Advanced → Connections breaks the old everywhere, so update this config too.
 - Everything the connector returns is your own data, and the permafile's
   "Rules for the AI" section travels with it, so Claude follows your rules
   wherever you use it.

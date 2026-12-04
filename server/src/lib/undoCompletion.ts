@@ -14,10 +14,18 @@
  * - A receipt is spent once its XP event is gone (the undo deletes it), so a
  *   second Undo finds nothing to undo. The log itself stays append-only: the
  *   undo adds a `quest.uncompleted` entry naming the receipt it used.
- * - If anything has earned or moved XP since (another completion, a round,
- *   hours on an hour log), the "before" values in the receipt are no longer
- *   the right ones to put back: the undo is refused (SUPERSEDED) rather than
- *   guessing. Undoing the later one first makes this one undoable again.
+ * - If anything has earned XP since (another completion, a round, hours on
+ *   an hour log), the undo still takes back only this completion: its own XP
+ *   event, and the trophies it unlocked unless a later completion would have
+ *   earned them on its own (those move to that completion's receipt, so its
+ *   own Undo takes them). The streak and multiplier are not restored from
+ *   the receipt but worked out again: from the receipt's "before", replaying
+ *   every later event that moved the streak. Later receipts' "before" values
+ *   are corrected to match, so undoing those afterwards is right too. Entries
+ *   are never deleted; this rewrite of a later receipt is the only change an
+ *   undo makes to an existing entry.
+ * - Refused (SUPERSEDED) only when the route could not read every later
+ *   event, so the replay would be a guess.
  * - With no receipt (its write failed, or the completion predates receipts)
  *   only what is certain is reversed: the quest's status, its XP event and
  *   that event's amount. Streak and trophies are left alone and the result
@@ -26,7 +34,14 @@
  * Nothing here touches the database, so it is tested directly.
  */
 
+import { ACHIEVEMENTS, type AchievementContext } from './achievements.js';
+import { updateStreak } from './streak.js';
+import type { HoursWindow } from './scheduler/tz.js';
+
 export const UNDO_WINDOW_MS = 10 * 60_000;
+
+/** XP events whose write also moved the streak (lib/streak.ts updateStreak was called for them). */
+export const STREAK_REASONS: readonly string[] = ['quest_complete', 'recurring_complete', 'hours_logged'];
 
 export type QuestStatus = 'ACTIVE' | 'COMPLETE' | 'NOT_TODAY' | 'RESCUE';
 const OPEN_STATUSES: readonly QuestStatus[] = ['ACTIVE', 'NOT_TODAY', 'RESCUE'];
@@ -98,8 +113,33 @@ export interface UndoInput {
   receiptEvent: XPEventRow | null;
   /** No receipt to go on: the completion's own XP event, found by quest and reason. */
   fallbackEvent: XPEventRow | null;
-  /** The member's XP events from the completion's time on (the route reads them; ours are filtered out here). */
-  eventsSince: Array<{ id: string; createdAt: Date }>;
+  /**
+   * The member's XP events from the completion's time on (the route reads
+   * them; ours are filtered out here). `reason` tells which of them moved the
+   * streak (STREAK_REASONS); without it an event only counts as activity.
+   */
+  eventsSince: Array<{ id: string; createdAt: Date; reason?: string }>;
+  /** True when the route read a capped number of events and there may be more. */
+  eventsCapped?: boolean;
+  /** The newest XP event before the completion's own, if any: where the streak replay starts. */
+  lastBefore?: Date | null;
+  /** The member's clock, as the streak was judged when each event was written. */
+  clock?: { tzOffsetMin: number; workingHours?: HoursWindow };
+  /** The receipt's trophy bonus events: event id → the trophy's slug (from the event's reason). */
+  achievementEventSlugs?: Record<string, string>;
+  /** Later completions whose receipts still stand (their XP event is live), oldest first. */
+  later?: LaterCompletion[];
+}
+
+/**
+ * A completion logged after the one being taken back. `context` is what the
+ * trophy checks would have seen at that completion had the earlier one never
+ * happened; its `currentStreak` is filled in here from the replay.
+ */
+export interface LaterCompletion {
+  entryId: string;
+  receipt: CompletionReceipt;
+  context: Omit<AchievementContext, 'currentStreak'>;
 }
 
 export type UndoRefusal = 'NOT_COMPLETE' | 'TOO_LATE' | 'SUPERSEDED';
@@ -122,6 +162,8 @@ export interface UndoPlan {
   /** Rounds: the tick row to delete, and an older row to put back in its place. */
   deleteTickId: string | null;
   restoreStale: { date: Date; createdAt: Date; xpAwarded: number } | null;
+  /** Later receipts whose "before" (or trophies) change because this completion is gone: the whole new receipt. */
+  rewriteReceipts: Array<{ entryId: string; receipt: CompletionReceipt }>;
 }
 
 export type UndoDecision = { ok: false; code: UndoRefusal } | { ok: true; plan: UndoPlan };
@@ -130,11 +172,14 @@ const refuse = (code: UndoRefusal): UndoDecision => ({ ok: false, code });
 
 /**
  * Where a quest goes when its completion is taken back without a receipt:
- * a straggler (overdue, not a round) if its deadline has passed, as the
- * Stragglers page would mark it on its next read, and ACTIVE otherwise.
+ * ACTIVE. Late is worked out from the deadline wherever it is shown, never
+ * stored, so an overdue quest comes back ACTIVE and is still shown as late.
+ * (The parameters stay so callers need not change.)
  */
 export function fallbackStatus(deadline: Date | null, now: number): QuestStatus {
-  return deadline && deadline.getTime() < now ? 'RESCUE' : 'ACTIVE';
+  void deadline;
+  void now;
+  return 'ACTIVE';
 }
 
 export function planUndo(input: UndoInput): UndoDecision {
@@ -170,10 +215,17 @@ export function planUndo(input: UndoInput): UndoDecision {
   if (receiptLive) {
     const own = new Set([r.xpEventId, ...r.achievementEventIds]);
     const since = input.receiptEvent!.createdAt.getTime();
-    const later = input.eventsSince.some((e) => !own.has(e.id) && e.createdAt.getTime() >= since);
-    if (later) return refuse('SUPERSEDED');
+    const laterEvents = input.eventsSince
+      .filter((e) => !own.has(e.id) && e.createdAt.getTime() >= since)
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+    if (laterEvents.length > 0 && input.eventsCapped) return refuse('SUPERSEDED');
 
-    const xpBack = r.xp + r.unlocked.reduce((s, u) => s + u.xpReward, 0);
+    const after = laterEvents.length > 0 ? replayWithout(r, laterEvents, input) : null;
+    const kept = new Set(after?.kept.map((k) => k.slug) ?? []);
+    const keptEvents = new Set(after?.kept.map((k) => k.eventId) ?? []);
+    const relocked = r.unlocked.filter((u) => !kept.has(u.slug));
+
+    const xpBack = r.xp + relocked.reduce((s, u) => s + u.xpReward, 0);
     return {
       ok: true,
       plan: {
@@ -181,10 +233,10 @@ export function planUndo(input: UndoInput): UndoDecision {
         questStatus: kind === 'quest' ? r.priorStatus : undefined,
         reopenSteps: r.closedSteps,
         ownEventId: r.xpEventId,
-        achievementEventIds: r.achievementEventIds,
+        achievementEventIds: r.achievementEventIds.filter((id) => !keptEvents.has(id)),
         xpBack: Math.max(0, Math.min(xpBack, input.totalXP)),
-        streak: { currentStreak: r.priorStreak, multiplier: r.priorMultiplier },
-        relock: r.unlocked.map(({ slug, achievementId }) => ({ slug, achievementId })),
+        streak: after ? after.streak : { currentStreak: r.priorStreak, multiplier: r.priorMultiplier },
+        relock: relocked.map(({ slug, achievementId }) => ({ slug, achievementId })),
         deleteTickId,
         restoreStale:
           kind === 'round' && r.replacedStale
@@ -194,6 +246,7 @@ export function planUndo(input: UndoInput): UndoDecision {
                 xpAwarded: r.replacedStale.xpAwarded,
               }
             : null,
+        rewriteReceipts: after?.rewrites ?? [],
       },
     };
   }
@@ -216,6 +269,86 @@ export function planUndo(input: UndoInput): UndoDecision {
       relock: [],
       deleteTickId,
       restoreStale: null,
+      rewriteReceipts: [],
     },
   };
+}
+
+interface Replay {
+  streak: { currentStreak: number; multiplier: number };
+  /** Trophies of the undone receipt that a later completion earns on its own, and the bonus event that goes with each. */
+  kept: Array<{ slug: string; eventId: string }>;
+  rewrites: Array<{ entryId: string; receipt: CompletionReceipt }>;
+}
+
+/**
+ * History as it would have gone without the completion in `r`: the streak
+ * after every later event, each later receipt's corrected "before", and which
+ * of `r`'s trophies a later completion would have unlocked anyway.
+ */
+function replayWithout(
+  r: CompletionReceipt,
+  laterEvents: Array<{ id: string; createdAt: Date; reason?: string }>,
+  input: UndoInput,
+): Replay {
+  const clock = input.clock ?? { tzOffsetMin: 0 };
+  const laterByEvent = new Map((input.later ?? []).map((l) => [l.receipt.xpEventId, l]));
+  let state = { currentStreak: r.priorStreak, multiplier: r.priorMultiplier };
+  let last: Date | null = input.lastBefore ?? null;
+
+  const priorOf = new Map<string, { currentStreak: number; multiplier: number }>();
+  const streakAfter = new Map<string, number>();
+  for (const e of laterEvents) {
+    const l = laterByEvent.get(e.id);
+    if (l) priorOf.set(l.entryId, state);
+    if (e.reason !== undefined && STREAK_REASONS.includes(e.reason)) {
+      const res = updateStreak({
+        currentStreak: state.currentStreak,
+        lastActivityDate: last,
+        today: e.createdAt,
+        completedQuestToday: true,
+        tzOffsetMin: clock.tzOffsetMin,
+        workingHours: clock.workingHours,
+      });
+      state = { currentStreak: res.newStreak, multiplier: res.newMultiplier };
+    }
+    if (l) streakAfter.set(l.entryId, state.currentStreak);
+    last = e.createdAt;
+  }
+
+  // Which of r's trophies a later completion earns by itself. Only one whose
+  // bonus event is known can stay: its XP has to stay with it.
+  const eventOf = new Map(Object.entries(input.achievementEventSlugs ?? {}).map(([id, slug]) => [slug, id]));
+  const later = (input.later ?? []).filter((l) => priorOf.has(l.entryId));
+  const moved = new Map<string, Array<{ unlocked: CompletionReceipt['unlocked'][number]; eventId: string }>>();
+  const kept: Replay['kept'] = [];
+  for (const u of r.unlocked) {
+    const eventId = eventOf.get(u.slug);
+    const def = ACHIEVEMENTS.find((a) => a.slug === u.slug);
+    if (!eventId || !r.achievementEventIds.includes(eventId) || !def) continue;
+    const earner = later.find((l) => def.check({ ...l.context, currentStreak: streakAfter.get(l.entryId) ?? 0 }));
+    if (!earner) continue;
+    kept.push({ slug: u.slug, eventId });
+    moved.set(earner.entryId, [...(moved.get(earner.entryId) ?? []), { unlocked: u, eventId }]);
+  }
+
+  const rewrites: Replay['rewrites'] = [];
+  for (const l of later) {
+    const prior = priorOf.get(l.entryId)!;
+    const gained = moved.get(l.entryId) ?? [];
+    const same =
+      prior.currentStreak === l.receipt.priorStreak && prior.multiplier === l.receipt.priorMultiplier && gained.length === 0;
+    if (same) continue;
+    rewrites.push({
+      entryId: l.entryId,
+      receipt: {
+        ...l.receipt,
+        priorStreak: prior.currentStreak,
+        priorMultiplier: prior.multiplier,
+        unlocked: [...l.receipt.unlocked, ...gained.map((g) => g.unlocked)],
+        achievementEventIds: [...l.receipt.achievementEventIds, ...gained.map((g) => g.eventId)],
+      },
+    });
+  }
+  return { streak: state, kept, rewrites };
 }

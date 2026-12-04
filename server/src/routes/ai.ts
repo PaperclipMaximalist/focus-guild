@@ -47,6 +47,8 @@ async function stateFor(userId: string) {
   const active = pickActive(rows);
   return {
     providers: publicProviders(),
+    /** Whether this server can seal a key at all; the page says so before anyone pastes one. */
+    canStore: sealingSecret() !== null,
     connections: rows.map((r) => publicConnection(r, active?.id ?? null)),
     /** The server has a Claude key of its own, used when nothing is connected. */
     builtIn: AI_ENABLED ? describeConnection({ provider: 'anthropic', model: AI_MODEL }) : null,
@@ -78,7 +80,7 @@ ai.post('/connections', async (c) => {
     baseUrl = norm.url;
   }
   const secret = sealingSecret();
-  if (!secret) return c.json(bad('This server has nothing to seal keys with. Set AI_KEYS_SECRET on it.', 'AI_KEYS_SECRET_MISSING'), 503);
+  if (!secret) return c.json(bad('This server cannot keep AI keys safely yet, so nothing was saved. Ask whoever runs the Guild to set it up.', 'AI_KEYS_SECRET_MISSING'), 503);
 
   // Asking what the provider offers is the check: a wrong key fails here and is never stored.
   let models: string[];

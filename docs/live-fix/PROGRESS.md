@@ -1,0 +1,68 @@
+# Overnight checklist: where it stands
+
+This file is the single source of truth for the overnight run that started on
+2026-12-03. Every restart reads it first and updates it at every milestone.
+Keep it short and true.
+
+## What the owner asked (their words)
+
+2026-12-03: "The site is still confusing and bugging out, multiple different
+quest types aren't available, stuff isn't connecting properly as well, their
+are a lot of these bugs, also make the robot glowy, and have detail, stop with
+the overly simplistic designs, make it cooler, maybe think about the sprites in
+arknights, how they have complex character designs chibified down but still
+with style, these are plain and boring. 1. debug quests not showing 2. debug
+deploying process and stuff not saving, 3. fix these ugly and uncreative
+mascots, 4. the website as of now is still a bit confusing to use, navigate and
+use the site through a possible human worker/students time line for a random
+maybe busy day try using it, and see what wastes time, feels confusing etc. fix
+through 5 iterations then deploy fixed version."
+
+Later the same day: "continue til the entire checklist is done, start back up
+by yourself if the token limit is reached, make sure progress continues
+throughout the night for 3 more token resets."
+
+So: deploying the fixed version is asked for, after five walk-and-fix rounds.
+
+## The checklist
+
+- [x] 1. Quests not showing: diagnosed (round 1, 88 findings: `round1-findings.json`, decisions: `round1-decisions.md`).
+- [x] 2. Deploy process: healthy (GitHub shows Vercel and Railway deployed 4c265c7; live `/health` reports it). The redesign never showed because it was never pushed.
+- [ ] Round 1 fixes (wave 1, twelve fixers): RUNNING since 2026-12-03 21:15. Then: read reports, look in pictures, run all tests, commit.
+- [ ] Round 2: walk a busy day again (worker on a phone, student on a laptop, a newcomer, navigation), decide, fix (navigation and names, fixed-time "busy" entries, days off, the timer across devices, quest search), commit.
+- [ ] Round 3: walk, fix, commit.
+- [ ] Round 4: walk, fix, commit.
+- [ ] Round 5: walk, fix, commit.
+- [ ] 3. The robot: CHOSEN 2026-12-03 22:00: the guild courier, working name Tock (four concepts each had two critique rounds; the owner had not picked). Source and pictures: `design/mascots/tock/` (`courier.js` draws it as one SVG string: face, pose hero/cheer/stamp, rings [0..1 x3], light, headOnly; `notes.md` says how it is built and what moves; the other three finals are in `alternatives/`). STILL TO DO, after fix wave 1 is committed (MascotDock.tsx is in a fixer's hands until then): build it into the app in place of the duck (a component with moods mapped to its faces, the head-only mark below 48px, the three day rings fed by real numbers on Today, the stamp pose on a completion, reduced motion), check in pictures.
+- [ ] Final checks: server tests, client tests, typecheck, lint, production build, the data migration tried on a throwaway database.
+- [ ] Deploy: fast-forward `main` to `live-fix` and push; confirm `/health` reports the new commit and the live site loads; update DEPLOY.md, WORKLOG.md, PLAN.md and the memory notes.
+- [ ] Afterwards (secondary): publish the design-directions gallery (Clear, Starlight, Daybreak, Carriage mockups are finished) with the robot, for the owner's choice of look.
+
+## How to carry on after a restart
+
+1. Read this file, then `round1-decisions.md`. Look at `git log --oneline -8` and `git status --short` in this worktree.
+2. Check whether background work is still alive: look at the newest files under
+   `C:/Users/User/.claude/projects/C--Users-User-projects-focus-guild/29b67bec-f6a0-4878-92d3-8ead24e217dd/subagents/workflows/<run id>/`.
+   A stopped workflow is resumed with the Workflow tool: `scriptPath` + `resumeFromRunId` (finished agents come back from cache).
+   - Fix wave 1: run `wf_7392778f-509`, script `.../workflows/scripts/live-fix-wave-1-wf_7392778f-509.js`.
+   - Robot: run `wf_d207a63f-c32`, script `.../workflows/scripts/mascot-chibi-robot-wf_d207a63f-c32.js`; pictures in scratchpad `d3/mascot2/<courier|knight|conductor|engineer>/out/`.
+3. Check the test stack answers: API `http://127.0.0.1:3096/health`, client `http://127.0.0.1:5196/`. If not, start them again (from this worktree):
+   - database: `cd ci/throwaway && node db.mjs ../../server/prisma/migrations 54342`
+   - API (reloads on change): `cd server && env -u CLERK_SECRET_KEY LOCAL_PG_URL=postgresql://postgres@127.0.0.1:54342/postgres PORT=3096 CLIENT_URL=http://127.0.0.1:5196 npx tsx watch --clear-screen=false --import "$(node -p 'require("url").pathToFileURL("../ci/throwaway/preload.mjs").href')" src/index.ts`
+   - client: `cd client && VITE_API_URL=http://127.0.0.1:3096 VITE_CLERK_PUBLISHABLE_KEY= npx vite --port 5196 --strictPort --host 127.0.0.1`
+   A fresh database is empty: testers make their own members with `?member=<id>`.
+4. Carry on from the first unticked item above. Tick items here as they are done, with the commit.
+
+## Rules for this run
+
+- Work only in this worktree (`.claude/worktrees/live-fix`, branch `live-fix`, from live `main` 4c265c7). Never touch the other worktrees or the main checkout's uncommitted files.
+- Fixers and testers are subagents run with the Workflow tool: one package of files each, no git, pictures required. The director reads every report, looks at the result, runs the tests, and commits by explicit path.
+- The only push allowed is the final one: `live-fix` to `origin main`, after all five rounds and the final checks pass. Nothing else is pushed, and no other branch is merged in.
+- The Guildhall redesign (`guild-ui` branch) is NOT part of this deploy.
+- The scratchpad for this run: `C:/Users/User/AppData/Local/Temp/claude/e7ec494adb6af773/29b67bec-f6a0-4878-92d3-8ead24e217dd/scratchpad/` (`live/` for the site, `d3/` for designs and the robot).
+
+## Log
+
+- 2026-12-03 16:30 audit round 1 launched; 19:40 back: 88 findings.
+- 2026-12-03 21:15 fix wave 1 and the robot's critique rounds launched (after a usage-limit pause).
+- 2026-12-03 22:00 robot rounds finished; the courier (Tock) chosen and saved to design/mascots/tock/.

@@ -5,6 +5,7 @@ import { db } from '../db/client.js';
 import { memberDay, tzOf } from '../lib/memberDay.js';
 import { todaysCheckIn } from '../lib/memberDayStore.js';
 import { getUserConfig } from '../lib/userConfig.js';
+import { settingsWithCheckIn } from './schedule.js';
 
 export const checkin = new Hono();
 
@@ -17,11 +18,11 @@ const CheckInSchema = z.object({
 // POST /checkin — record today's energy level and available hours
 checkin.post('/', async (c) => {
   const user = c.get('user');
-  const body = await c.req.json();
+  const body = await c.req.json().catch(() => null);
   const parsed = CheckInSchema.safeParse(body);
   if (!parsed.success) {
     return c.json(
-      { success: false, error: { code: 'VALIDATION_ERROR', message: parsed.error.message } },
+      { success: false, error: { code: 'VALIDATION_ERROR', message: 'The fuel check could not be read. Pick your energy and free time, then save again.' } },
       400,
     );
   }
@@ -37,9 +38,16 @@ checkin.post('/', async (c) => {
     create: { userId: user.id, date: day.key, energyLevel, availableMinutes },
     update: { energyLevel, availableMinutes, createdAt: new Date() },
   });
+  // One value for "the time I have today" (SV7, SD4, WD3, NV4): the free
+  // hours set the Route's "Time available" slider, from now and never past
+  // the end of the member's day, so the plan, the slider and this answer agree.
+  // The client re-plans after a save (planInputsChanged).
+  const settings = settingsWithCheckIn(user, availableMinutes, tzOf(c));
+  await db.user.update({ where: { id: user.id }, data: { schedulerSettings: settings as object } });
   void logActivity(user.id, 'checkin', `Checked in: energy ${energyLevel}` + (availableMinutes != null ? `, ${availableMinutes} min available` : ''));
 
-  return c.json({ success: true, data: record });
+  // `availableUntil`: when today's work now stops, the slider's value.
+  return c.json({ success: true, data: { ...record, availableUntil: settings.availableUntil } });
 });
 
 // GET /checkin/today — fetch today's check-in if it exists (auth via middleware)

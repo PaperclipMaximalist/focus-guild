@@ -12,6 +12,7 @@ import { startShell } from './native/shell'
 import { applyDevInsets } from './native/insets'
 import { startDemoAuth, startDemoDriver } from './demo'
 import { setCurrentClerkId } from './lib/api'
+import { reloadOnStaleChunks } from './lib/chunkReload'
 
 const PUBLISHABLE_KEY = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY as string | undefined
 
@@ -41,6 +42,11 @@ const Root = PUBLISHABLE_KEY && !isNativeApp ? (
 ) : (
   <App />
 )
+
+// After a deploy, an open tab whose page code has been replaced reloads onto
+// the new version instead of going blank (lib/chunkReload.ts). The app ships
+// its code inside itself, so it never meets a replaced file.
+if (!isNativeApp) reloadOnStaleChunks()
 
 // Development only: ?inset=47,34 draws the page as a notched iPhone would.
 if (import.meta.env.DEV) applyDevInsets()

@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AnimatePresence } from 'framer-motion';
 import { Link } from 'react-router-dom';
 import { useQuestStore } from '../store/useQuestStore';
 import { useUserStore } from '../store/useUserStore';
 import { useCheckInStore } from '../store/useCheckInStore';
+import { useScheduleStore } from '../store/useScheduleStore';
 import { StatsRow } from '../components/StatsRow';
 import { QuestCard } from '../components/QuestCard';
 import { CompletedSection } from '../components/CompletedSection';
@@ -24,15 +25,19 @@ import { UpNextCard } from '../components/UpNextCard';
 import { AvailableTime } from '../components/AvailableTime';
 import { QuickAddBar } from '../components/QuickAddBar';
 import { WelcomeGuide } from '../components/WelcomeGuide';
+import { OldFeedLinkNotice } from '../components/OldFeedLinkNotice';
 import { welcomeHidden } from '../lib/welcome';
-import { api } from '../lib/api';
-import { type Quest } from '../lib/api';
+import { api, type Quest } from '../lib/api';
 import type { LucideIcon } from 'lucide-react';
-import { BatteryMedium, ChevronDown, ChevronRight, Dices, LifeBuoy, Plus } from 'lucide-react';
+import { BatteryMedium, ChevronDown, ChevronRight, Dices, LifeBuoy, Plus, RotateCcw, Route, TriangleAlert } from 'lucide-react';
 import { QUEST_MODAL_OPEN, takePendingNewQuest } from '../lib/questEditor';
+import { missedStops, spellMinutes, todayLists } from './todayPlan';
 
 /** How many quests Today lists before "show more": the Bible's hard rule is five. */
 const TOP_N = 5;
+
+/** The clock Today's late and missed marks are read against; ticks each minute. */
+const CLOCK_MS = 60_000;
 
 /** A slim, tappable line for something that wants attention but isn't an alarm. */
 function NoticeRow({ to, icon: Icon, title, sub, tone }: { to: string; icon: LucideIcon; title: string; sub: string; tone?: string }) {
@@ -48,8 +53,69 @@ function NoticeRow({ to, icon: Icon, title, sub, tone }: { to: string; icon: Luc
   );
 }
 
+/** The same line as NoticeRow, for an action on this page rather than a link. */
+function NoticeButton({ onClick, icon: Icon, title, sub, tone, busy }: { onClick: () => void; icon: LucideIcon; title: string; sub: string; tone?: string; busy?: boolean }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={busy}
+      aria-busy={busy || undefined}
+      className="flex w-full items-center gap-3 px-3.5 py-3 text-left transition-colors hover:bg-white/[0.025] disabled:opacity-70"
+    >
+      <Icon size={18} className="shrink-0" style={{ color: tone ?? 'var(--color-primary)' }} aria-hidden />
+      <span className="min-w-0 flex-1">
+        <span className="block text-sm font-semibold">{title}</span>
+        <span className="block truncate text-xs text-(--color-muted)">{sub}</span>
+      </span>
+      <ChevronRight size={16} className="shrink-0 text-(--color-muted)" aria-hidden />
+    </button>
+  );
+}
+
+/** Rows in the shape of quest rows, while the first load of the list runs. */
+function ListSkeleton() {
+  return (
+    <div className="panel rows overflow-hidden" aria-busy="true" aria-label="Loading your quests">
+      {[0, 1, 2].map((i) => (
+        <div key={i} className="flex items-start gap-3 px-3.5 py-3">
+          <div className="skeleton h-[22px] w-[22px] shrink-0 rounded-full" />
+          <div className="min-w-0 flex-1">
+            <div className="skeleton h-4" style={{ width: `${70 - i * 15}%` }} />
+            <div className="skeleton mt-2 h-3 w-24" />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Wide enough for the two-column layout (Tailwind's lg). */
+const WIDE = '(min-width: 1024px)';
+function subscribeWide(cb: () => void) {
+  const mq = window.matchMedia(WIDE);
+  mq.addEventListener('change', cb);
+  return () => mq.removeEventListener('change', cb);
+}
+const readWide = () => window.matchMedia(WIDE).matches;
+
+/** Today shows the old-plan-link notice once: hidden for good when put away. */
+const feedNoticeKey = (userId: string) => `fg:old-feed-notice-hidden:${userId}`;
+function feedNoticeHidden(userId: string): boolean {
+  try {
+    return localStorage.getItem(feedNoticeKey(userId)) === '1';
+  } catch {
+    return false;
+  }
+}
+
 export default function Today() {
-  const { quests, completed, load, loadCompleted, loadRecurring, removeWithUndo } = useQuestStore();
+  const { quests, completed, recurring, loaded, loading, error, load, loadCompleted, loadRecurring, removeWithUndo } =
+    useQuestStore();
+  const schedule = useScheduleStore((s) => s.schedule);
+  const blockQuests = useScheduleStore((s) => s.blockQuests);
+  const generatedAt = useScheduleStore((s) => s.generatedAt);
+  const replan = useScheduleStore((s) => s.replan);
   const complete = useCompleteQuest();
   const { user } = useUserStore();
   const { today: checkIn, load: loadCheckIn } = useCheckInStore();
@@ -65,15 +131,20 @@ export default function Today() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Quest | null>(null);
   const [spinOpen, setSpinOpen] = useState(false);
-  const [overdueCount, setOverdueCount] = useState(0);
   const [detailQuest, setDetailQuest] = useState<Quest | null>(null);
   const [showAll, setShowAll] = useState(false);
   const [guideHidden, setGuideHidden] = useState(welcomeHidden);
   const [scene, setScene] = useState(isSceneEnabled());
+  const [now, setNow] = useState(() => Date.now());
+  const [refitting, setRefitting] = useState(false);
+  const [refitFailed, setRefitFailed] = useState(false);
+  const [feedSeenAt, setFeedSeenAt] = useState<string | null>(null);
+  const wide = useSyncExternalStore(subscribeWide, readWide, () => true);
+  const jotRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => subscribeScene(() => setScene(isSceneEnabled())), []);
-
   useEffect(() => {
-    api.quests.rescue().then((r) => { setOverdueCount(r.length); reportOverdue(r.length); }).catch(() => {});
+    const id = setInterval(() => setNow(Date.now()), CLOCK_MS);
+    return () => clearInterval(id);
   }, []);
 
   // Global keyboard shortcuts fire custom events; wire them here.
@@ -105,6 +176,53 @@ export default function Today() {
     loadCheckIn();
   }, [load, loadCompleted, loadRecurring, loadCheckIn]);
 
+  // A calendar still asking with a plan link from before November: say so here, where the member looks (once).
+  const userId = user?.id ?? null;
+  useEffect(() => {
+    if (!userId || feedNoticeHidden(userId)) return;
+    let live = true;
+    api.integrations
+      .get()
+      .then((s) => live && setFeedSeenAt(s.oldFeedLinkSeenAt))
+      .catch(() => {
+        // Not worth an error of its own: Connections shows the same notice.
+      });
+    return () => {
+      live = false;
+    };
+  }, [userId]);
+  const hideFeedNotice = () => {
+    setFeedSeenAt(null);
+    try {
+      if (userId) localStorage.setItem(feedNoticeKey(userId), '1');
+    } catch {
+      // No storage: hidden for this visit.
+    }
+  };
+
+  const lists = useMemo(() => todayLists(quests, schedule, blockQuests, now), [quests, schedule, blockQuests, now]);
+  const { late, today, putOff } = lists;
+  const current = late.length + today.length;
+
+  // The scene's signal (calm, or amber with stragglers) follows the list here.
+  useEffect(() => {
+    if (loaded) reportOverdue(late.length);
+  }, [loaded, late.length]);
+
+  // Stops from earlier today that were neither done nor re-planned since.
+  const missed = useMemo(() => {
+    const done = new Set([...completed.map((q) => q.id), ...recurring.filter((q) => q.doneToday).map((q) => q.id)]);
+    return missedStops(schedule, blockQuests, done, generatedAt, now);
+  }, [schedule, blockQuests, completed, recurring, generatedAt, now]);
+
+  const refit = async () => {
+    setRefitting(true);
+    setRefitFailed(false);
+    await replan();
+    setRefitting(false);
+    if (useScheduleStore.getState().error) setRefitFailed(true);
+  };
+
   const handleComplete = async (id: string) => {
     await complete(id);
   };
@@ -121,31 +239,64 @@ export default function Today() {
   const hour = new Date().getHours();
   const greeting = hour < 5 ? 'Still up' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
   const dateLabel = new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
-  // The list here is the short one: what ranks highest right now. The whole
-  // backlog lives on the Quests page.
-  const shown = showAll ? quests : quests.slice(0, TOP_N);
-  // A member who has never finished anything: no zero-filled numbers, and a
-  // guide in place of three prompts that did not say which came first.
+  // The list here is the short one, in the plan's order. The whole backlog lives on the Quests page.
+  const shown = showAll ? today : today.slice(0, TOP_N);
+  // A member who has never finished anything: no zero-filled numbers.
   const fresh = (user?.totalXP ?? 0) === 0 && completed.length === 0;
-  const showGuide = fresh && !guideHidden;
+  // Known to have quests (open ones or routines); until the list has loaded, nobody is known to have none.
+  const hasQuests = loaded && (quests.length > 0 || recurring.length > 0);
+  // The guide is for a member with nothing yet: once there is a quest, the page itself is the guide.
+  const showGuide = loaded && !hasQuests && fresh && !guideHidden;
+  // On a phone the big scene steps aside, below the day's quests, once there are quests: the first screen is for what to do.
+  const sceneOnTop = scene && (wide || (loaded && !hasQuests));
+  const sceneBelow = scene && !wide && hasQuests;
+
+  // The first jot hides the guide and the box inside it; keep the member typing in the box that takes its place.
+  const guideWasUp = useRef(showGuide);
+  useEffect(() => {
+    if (guideWasUp.current && !showGuide) {
+      const active = document.activeElement;
+      if (!active || active === document.body) jotRef.current?.querySelector('input')?.focus();
+    }
+    guideWasUp.current = showGuide;
+  }, [showGuide]);
+
+  const failedFirstLoad = !loaded && !!error && !loading;
 
   const masthead = (
     <>
       <p className="section-label">{dateLabel}</p>
       <h1 className="page-title mt-1">{greeting}</h1>
       <p className="mt-1.5 text-[13px] text-(--color-muted)">
-        {quests.length === 0
-          ? 'Nothing on the list yet'
-          : `${quests.length} active ${quests.length === 1 ? 'quest' : 'quests'}`}
+        {!loaded
+          ? failedFirstLoad
+            ? 'Couldn’t load your quests'
+            : 'Loading your quests…'
+          : current === 0
+            ? putOff.length > 0
+              ? 'Nothing left for today'
+              : 'Nothing on the list yet'
+            : `${current} active ${current === 1 ? 'quest' : 'quests'}${late.length > 0 ? ` · ${late.length} late` : ''}`}
         {completionsToday > 0 && ` · ${completionsToday} done today`}
       </p>
     </>
   );
 
+  const loadProblem = (
+    <div className="panel px-5 py-8 text-center" role="alert">
+      <TriangleAlert size={22} className="mx-auto mb-2" style={{ color: 'var(--color-fire)' }} aria-hidden />
+      <p className="font-semibold">Couldn’t load your quests</p>
+      <p className="mt-1 text-sm text-(--color-muted)">{error ?? 'Check your connection and try again.'}</p>
+      <button type="button" onClick={() => void load()} className="btn-primary mt-4">
+        <RotateCcw size={15} aria-hidden /> Try again
+      </button>
+    </div>
+  );
+
   return (
     <>
       <div className="page page-wide">
-        {scene ? (
+        {sceneOnTop ? (
           <SceneWindow>{masthead}</SceneWindow>
         ) : (
           <header>{masthead}</header>
@@ -153,71 +304,50 @@ export default function Today() {
 
         <div className="mt-5 grid gap-8 lg:grid-cols-[minmax(0,1fr)_288px]">
           <div className="min-w-0">
-            {showGuide ? (
-              <>
-                <WelcomeGuide
-                  hasQuests={quests.length > 0}
-                  checkedIn={!!checkIn}
-                  onHide={() => setGuideHidden(true)}
-                  jot={<QuickAddBar />}
+            {/* What should I do right now? The plan answers first, always. */}
+            <UpNextCard onCompleteQuest={handleComplete} />
+
+            {missed.count > 0 && (
+              <div className="panel rows mt-3">
+                <NoticeButton
+                  onClick={() => void refit()}
+                  busy={refitting}
+                  icon={Route}
+                  tone="var(--color-gold)"
+                  title={`You missed ${missed.count} ${missed.count === 1 ? 'stop' : 'stops'} (${spellMinutes(missed.minutes)})`}
+                  sub={
+                    refitting
+                      ? 'Fitting them back in…'
+                      : refitFailed
+                        ? 'Couldn’t re-plan just now. Tap to try again'
+                        : 'Fit them back in: re-plan the rest of today'
+                  }
                 />
-                {/* Only once a plan has a stop to show: step 3 already says where the route is. */}
-                <div className="mt-3 empty:hidden">
-                  <UpNextCard onCompleteQuest={handleComplete} hideWhenEmpty />
-                </div>
-              </>
-            ) : (
-              <>
-                {/* What should I do right now? The scheduler answers on arrival. */}
-                <UpNextCard onCompleteQuest={handleComplete} />
-                <AvailableTime className="mt-3" />
-
-                {(!checkIn || overdueCount > 0) && (
-                  <div className="panel rows mt-3">
-                    {!checkIn && (
-                      <NoticeRow
-                        to="/checkin"
-                        icon={BatteryMedium}
-                        title="Fuel check"
-                        sub="Your energy and free time set how far today’s route goes"
-                      />
-                    )}
-                    {overdueCount > 0 && (
-                      <NoticeRow
-                        to="/rescue"
-                        icon={LifeBuoy}
-                        tone="var(--color-fire)"
-                        title={`${overdueCount} ${overdueCount === 1 ? 'straggler' : 'stragglers'}`}
-                        sub="Quests past their deadline. Round them up"
-                      />
-                    )}
-                  </div>
-                )}
-
-                {/* Zero-friction capture: "Write report 2h by fri #work !high" */}
-                <QuickAddBar />
-              </>
+              </div>
             )}
 
-            <EndOfDayReflection completionsToday={completionsToday} />
+            {!showGuide && <AvailableTime className="mt-3" />}
 
-            <section className="mt-7">
-              <div className="mb-2.5 flex items-center gap-2">
-                <h2 className="section-label flex-1">Top quests</h2>
-                {quests.length > 1 && (
-                  <button type="button" onClick={() => setSpinOpen(true)} className="btn-quiet h-8 min-h-0 px-2.5 text-xs">
-                    <Dices size={14} aria-hidden /> Dealer’s choice
-                  </button>
-                )}
-                <Link to="/quests" className="btn-quiet h-8 min-h-0 px-2.5 text-xs">
-                  All quests <ChevronRight size={14} aria-hidden />
-                </Link>
+            {feedSeenAt && (
+              <div className="mt-3">
+                <OldFeedLinkNotice seenAt={feedSeenAt} away onDismiss={hideFeedNotice} />
               </div>
+            )}
 
-              {quests.length > 0 ? (
+            {/* What slipped: past its deadline, most overdue first. */}
+            {loaded && late.length > 0 && (
+              <section className="mt-5" aria-labelledby="late-title">
+                <div className="mb-2.5 flex items-center gap-2">
+                  <h2 id="late-title" className="section-label flex flex-1 items-center gap-1.5" style={{ color: 'var(--color-fire)' }}>
+                    <LifeBuoy size={13} strokeWidth={2.25} aria-hidden /> Late ({late.length})
+                  </h2>
+                  <Link to="/rescue" className="btn-quiet h-8 min-h-0 px-2.5 text-xs">
+                    Round them up <ChevronRight size={14} aria-hidden />
+                  </Link>
+                </div>
                 <div className="panel rows overflow-hidden">
                   <AnimatePresence initial={false}>
-                    {shown.map((q) => (
+                    {late.map((q) => (
                       <div key={q.id} data-quest-id={q.id}>
                         <QuestCard
                           quest={q}
@@ -230,28 +360,122 @@ export default function Today() {
                       </div>
                     ))}
                   </AnimatePresence>
-                  {quests.length > TOP_N && (
-                    <button
-                      type="button"
-                      onClick={() => setShowAll((v) => !v)}
-                      className="flex w-full items-center justify-center gap-1.5 px-3.5 py-2.5 text-[13px] font-semibold text-(--color-muted) transition-colors hover:bg-white/[0.025] hover:text-(--color-text)"
-                    >
-                      {showAll ? 'Show fewer' : `Show ${quests.length - TOP_N} more`}
-                      <ChevronDown size={14} className={showAll ? 'rotate-180' : ''} aria-hidden />
-                    </button>
-                  )}
                 </div>
-              ) : (
-                <div className="panel px-5 py-10 text-center">
-                  <div className="line-spot mb-3" aria-hidden />
-                  <p className="font-semibold">No active quests</p>
-                  <p className="mt-1 text-sm text-(--color-muted)">Type one in the box above, or add one with every detail.</p>
-                  <button type="button" onClick={openNew} className="btn-primary mt-4">
-                    <Plus size={16} strokeWidth={2.5} aria-hidden /> New quest
+              </section>
+            )}
+
+            {!checkIn && !showGuide && loaded && (
+              <div className="panel rows mt-3">
+                <NoticeRow
+                  to="/checkin"
+                  icon={BatteryMedium}
+                  title="Fuel check"
+                  sub="Your energy and free time set how far today’s route goes"
+                />
+              </div>
+            )}
+
+            {showGuide ? (
+              <div className="mt-3 first:mt-0">
+                <WelcomeGuide
+                  hasQuests={hasQuests}
+                  checkedIn={!!checkIn}
+                  onHide={() => setGuideHidden(true)}
+                  jot={<QuickAddBar />}
+                />
+              </div>
+            ) : (
+              // Zero-friction capture: "Write report 2h by fri #work !high"
+              <div ref={jotRef}>
+                <QuickAddBar />
+              </div>
+            )}
+
+            <EndOfDayReflection completionsToday={completionsToday} />
+
+            <section className="mt-7">
+              <div className="mb-2.5 flex items-center gap-2">
+                <h2 className="section-label flex-1">Top quests</h2>
+                {current > 1 && (
+                  <button type="button" onClick={() => setSpinOpen(true)} className="btn-quiet h-8 min-h-0 px-2.5 text-xs">
+                    <Dices size={14} aria-hidden /> Dealer’s choice
                   </button>
-                </div>
+                )}
+                <Link to="/quests" className="btn-quiet h-8 min-h-0 px-2.5 text-xs">
+                  All quests <ChevronRight size={14} aria-hidden />
+                </Link>
+              </div>
+
+              {/* A list is never called empty until it has loaded. */}
+              {!loaded ? (
+                failedFirstLoad ? loadProblem : <ListSkeleton />
+              ) : (
+                <>
+                  {error && (
+                    // A refresh failed: what is shown is what was loaded before.
+                    <div className="panel rows mb-3" role="status">
+                      <NoticeButton
+                        onClick={() => void load()}
+                        icon={TriangleAlert}
+                        tone="var(--color-fire)"
+                        title="Couldn’t refresh your quests"
+                        sub={`${error} Tap to try again`}
+                      />
+                    </div>
+                  )}
+                  {today.length > 0 ? (
+                    <div className="panel rows overflow-hidden">
+                      <AnimatePresence initial={false}>
+                        {shown.map((q) => (
+                          <div key={q.id} data-quest-id={q.id}>
+                            <QuestCard
+                              quest={q}
+                              onComplete={() => handleComplete(q.id)}
+                              onEdit={() => openEdit(q)}
+                              onOpen={() => setDetailQuest(q)}
+                              onDelete={() => removeWithUndo(q.id)}
+                              onStepsChanged={load}
+                            />
+                          </div>
+                        ))}
+                      </AnimatePresence>
+                      {today.length > TOP_N && (
+                        <button
+                          type="button"
+                          onClick={() => setShowAll((v) => !v)}
+                          className="flex w-full items-center justify-center gap-1.5 px-3.5 py-2.5 text-[13px] font-semibold text-(--color-muted) transition-colors hover:bg-white/[0.025] hover:text-(--color-text)"
+                        >
+                          {showAll ? 'Show fewer' : `Show ${today.length - TOP_N} more`}
+                          <ChevronDown size={14} className={showAll ? 'rotate-180' : ''} aria-hidden />
+                        </button>
+                      )}
+                    </div>
+                  ) : late.length > 0 ? (
+                    <p className="panel px-3.5 py-3 text-sm text-(--color-muted)">Nothing else on the list: the late ones above come first.</p>
+                  ) : showGuide ? null : (
+                    <div className="panel px-5 py-10 text-center">
+                      <div className="line-spot mb-3" aria-hidden />
+                      <p className="font-semibold">{putOff.length > 0 ? 'Nothing left for today' : 'No active quests'}</p>
+                      <p className="mt-1 text-sm text-(--color-muted)">Type one in the box above, or add one with every detail.</p>
+                      <button type="button" onClick={openNew} className="btn-primary mt-4">
+                        <Plus size={16} strokeWidth={2.5} aria-hidden /> New quest
+                      </button>
+                    </div>
+                  )}
+                  {putOff.length > 0 && (
+                    <Link to="/quests" className="btn-quiet mt-2 h-9 min-h-0 px-3 text-xs">
+                      {putOff.length} put off until tomorrow <ChevronRight size={14} aria-hidden />
+                    </Link>
+                  )}
+                </>
               )}
             </section>
+
+            {sceneBelow && (
+              <div className="mt-7">
+                <SceneWindow />
+              </div>
+            )}
 
             <DailySection onEdit={openEdit} />
 

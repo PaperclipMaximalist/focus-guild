@@ -107,6 +107,23 @@ describe('GET /ai', () => {
   });
 });
 
+describe('canStore', () => {
+  it('tells the page whether keys can be kept, before anything is pasted', async () => {
+    expect((await call('GET', '')).json.data!['canStore']).toBe(true);
+    const saved = { a: process.env['AI_KEYS_SECRET'], c: process.env['CLERK_SECRET_KEY'], d: process.env['DATABASE_URL'] };
+    delete process.env['AI_KEYS_SECRET'];
+    delete process.env['CLERK_SECRET_KEY'];
+    delete process.env['DATABASE_URL'];
+    try {
+      expect((await call('GET', '')).json.data!['canStore']).toBe(false);
+    } finally {
+      process.env['AI_KEYS_SECRET'] = saved.a!;
+      if (saved.c !== undefined) process.env['CLERK_SECRET_KEY'] = saved.c;
+      if (saved.d !== undefined) process.env['DATABASE_URL'] = saved.d;
+    }
+  });
+});
+
 describe('connecting', () => {
   it('checks the key with the provider, stores it sealed, and never sends it back', async () => {
     const r = await call('POST', '/connections', { provider: 'openai', apiKey: `  ${KEY}  ` });

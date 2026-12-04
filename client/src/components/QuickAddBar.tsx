@@ -4,16 +4,20 @@
  *   "Write report 2h by fri #work !high" ⏎
  *
  * Lives at the top of Today. Parses as you type and shows chips for what
- * it recognized (duration / deadline / priority / tags), so there's no
- * mystery about what Enter will create. The created quest auto-slots into
- * the schedule via useQuestStore.add's insert hook.
+ * it recognized (length / deadline / priority / routine / hour log / tags),
+ * so there's no mystery about what Enter will create, and names what it could
+ * not read. The category guessed from the first word is a chip that can be
+ * tapped to change. The created quest auto-slots into the schedule via
+ * useQuestStore.add's insert hook; the notice says where it went.
  */
 
 import { useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useQuestStore } from '../store/useQuestStore';
+import { useScheduleStore } from '../store/useScheduleStore';
 import { useToastStore } from './toastStore';
-import { parseQuickAdd, questFields } from '../lib/quickAdd';
+import { CATEGORY_NAMES, CATEGORY_ORDER, QUICK_EXAMPLES, parseQuickAdd, questFields, type Category } from '../lib/quickAdd';
+import { addedNotice, plannedStart } from '../lib/questForm';
 import { sfxClick } from '../lib/sfx';
 import { findDuplicate } from '../lib/duplicates';
 import { formatDeadline } from '../lib/formatters';
@@ -27,9 +31,12 @@ export function QuickAddBar() {
   const pushToast = useToastStore((s) => s.push);
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
+  /** A category picked by tapping the chip; it outranks the guess until the box is cleared. */
+  const [pickedCategory, setPickedCategory] = useState<Category | null>(null);
 
   const parsed = useMemo(() => parseQuickAdd(text), [text]);
   const ready = parsed.title.length > 0;
+  const category = pickedCategory ?? parsed.category;
 
   // Already on the list: an active quest, or failing that a round. It never blocks adding.
   const dupQuest = useMemo(() => findDuplicate(parsed.title, quests), [parsed.title, quests]);
@@ -39,12 +46,20 @@ export function QuickAddBar() {
     ? `Already on your list: “${dup.title}”${dupQuest ? (dupQuest.deadline ? ` · ${formatDeadline(dupQuest.deadline)}` : '') : ' · a round'}`
     : null;
 
+  /** Tap the category chip: the next category round. */
+  const nextCategory = () => {
+    const now = category ?? 'deep_work';
+    setPickedCategory(CATEGORY_ORDER[(CATEGORY_ORDER.indexOf(now) + 1) % CATEGORY_ORDER.length]!);
+  };
+
   const submit = async () => {
     if (!ready || busy) return;
     setBusy(true);
     try {
-      const created = await add(questFields(parsed));
+      const fields = { ...questFields(parsed), ...(pickedCategory ? { category: pickedCategory } : {}) };
+      const created = await add(fields);
       sfxClick();
+      const kind = parsed.openEnded ? 'log' : parsed.isRecurring ? 'routine' : 'todo';
       if (dup) {
         pushToast({
           icon: Swords,
@@ -61,14 +76,16 @@ export function QuickAddBar() {
           },
         });
       } else {
+        const planned = kind === 'todo' ? plannedStart(useScheduleStore.getState().schedule, created.id) : null;
         pushToast({
           icon: Swords,
-          title: `Quest added: ${parsed.title}`,
-          sub: parsed.chips.map((c) => c.label).join(' · ') || 'Slotted into your feed.',
+          title: addedNotice({ kind, planned }),
+          sub: parsed.title,
           variant: 'xp',
         });
       }
       setText('');
+      setPickedCategory(null);
     } catch {
       pushToast({ icon: TriangleAlert, title: 'Could not add that quest', sub: 'Your text is still in the box. Try again.', variant: 'error' });
     } finally {
@@ -76,17 +93,22 @@ export function QuickAddBar() {
     }
   };
 
+  const showPreview = text.trim() && (parsed.chips.length > 0 || parsed.warnings.length > 0 || parsed.unread.length > 0 || dupNote);
+
   return (
     <div className="mt-3 rounded-(--radius-card) border border-(--color-border-strong) bg-(--color-bg) py-2 pl-3.5 pr-2 transition-colors focus-within:border-(--color-primary)">
       <div className="flex items-center gap-2.5">
         <Plus size={18} className="shrink-0 text-(--color-muted)" aria-hidden />
         <input
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => {
+            setText(e.target.value);
+            if (!e.target.value.trim()) setPickedCategory(null);
+          }}
           onKeyDown={(e) => { if (e.key === 'Enter') void submit(); }}
-          placeholder="Jot a quest… 2h by fri !high"
+          placeholder={`Jot a quest… ${QUICK_EXAMPLES[0]}`}
           aria-label="Jot down a quest"
-          aria-describedby={text.trim() ? 'quick-add-preview' : undefined}
+          aria-describedby={text.trim() ? 'quick-add-preview' : 'quick-add-help'}
           className="h-9 min-w-0 flex-1 bg-transparent text-[16px] outline-none placeholder:text-(--color-muted)"
           style={{ color: 'var(--color-text)' }}
           enterKeyHint="done"
@@ -105,9 +127,15 @@ export function QuickAddBar() {
         </button>
       </div>
 
+      {!text.trim() && (
+        <p id="quick-add-help" className="mt-1 pl-7 text-[11px]" style={{ color: 'var(--color-muted)' }}>
+          Try: {QUICK_EXAMPLES.slice(1).join(' · ')}
+        </p>
+      )}
+
       {/* Live parse preview */}
       <AnimatePresence>
-        {text.trim() && (parsed.chips.length > 0 || parsed.warnings.length > 0 || dupNote) && (
+        {showPreview && (
           <motion.div
             initial={{ height: 0, opacity: 0 }}
             animate={{ height: 'auto', opacity: 1 }}
@@ -118,19 +146,40 @@ export function QuickAddBar() {
               <span className="text-[11px]" style={{ color: 'var(--color-muted)' }}>
                 {parsed.title || '(no title yet)'}
               </span>
-              {parsed.chips.map((c, i) => (
-                <span
-                  key={i}
-                  className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold"
-                  style={{ background: 'color-mix(in srgb, var(--color-primary) 14%, transparent)', color: 'var(--color-primary)' }}
-                >
-                  <c.icon size={11} aria-hidden /> {c.label}
-                </span>
-              ))}
+              {parsed.chips.map((c, i) => {
+                const look = { background: 'color-mix(in srgb, var(--color-primary) 14%, transparent)', color: 'var(--color-primary)' };
+                if (c.key === 'category' && category) {
+                  return (
+                    // The whole 44px row is the target; the chip inside looks like the others.
+                    <button
+                      key={i}
+                      type="button"
+                      onClick={nextCategory}
+                      className="-my-3 inline-flex min-h-11 items-center"
+                      aria-label={`Category: ${CATEGORY_NAMES[category]}${pickedCategory ? '' : ', guessed'}. Tap to change`}
+                      title="Tap to change the category"
+                    >
+                      <span className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold underline decoration-dotted underline-offset-2" style={look}>
+                        <c.icon size={11} aria-hidden /> {CATEGORY_NAMES[category]}
+                      </span>
+                    </button>
+                  );
+                }
+                return (
+                  <span key={i} className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold" style={look}>
+                    <c.icon size={11} aria-hidden /> {c.label}
+                  </span>
+                );
+              })}
             </div>
             {dupNote && (
               <p className="mt-1 pl-7 text-[0.65rem]" style={{ color: 'var(--color-gold)' }}>
                 {dupNote}
+              </p>
+            )}
+            {parsed.unread.length > 0 && (
+              <p className="mt-1 pl-7 text-[0.65rem]" style={{ color: 'var(--color-gold)' }}>
+                Not understood: {parsed.unread.map((u) => `“${u}”`).join(', ')} (left in the title)
               </p>
             )}
             {parsed.warnings.map((w) => (

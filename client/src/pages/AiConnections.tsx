@@ -20,7 +20,8 @@
 
 import { useEffect, useId, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { aiApi, type AiConnection, type AiProvider, type AiState, type AiTestResult } from '../lib/api';
+import { aiApi, errorText, type AiConnection, type AiProvider, type AiState, type AiTestResult } from '../lib/api';
+import { canStoreKeys, plainMessage } from './connectionText';
 import { MANIFEST_FONT } from '../lib/manifest';
 import { sfxClick } from '../lib/sfx';
 import { useArmed } from '../lib/useArmed';
@@ -28,7 +29,7 @@ import { useToastStore } from '../components/toastStore';
 import { ArrowLeft, Bot, ChevronDown, ExternalLink, ShieldCheck, Trash2, TriangleAlert } from 'lucide-react';
 import { ASK_DAYS, forgetConsents } from '../lib/aiConsent';
 
-const said = (err: unknown) => String(err).replace(/^\w*Error:\s*/, '').replace(/^[A-Z_]+:\s*/, '');
+const said = (err: unknown) => errorText(err);
 
 export default function AiConnections() {
   const [state, setState] = useState<AiState | null>(null);
@@ -60,6 +61,7 @@ export default function AiConnections() {
     }
   };
 
+  const canStore = state ? canStoreKeys(state) : true;
   const connected = (id: string) => state?.connections.find((c) => c.provider === id) ?? null;
 
   return (
@@ -70,8 +72,8 @@ export default function AiConnections() {
         </Link>
         <h1 className="page-title">Your AI</h1>
         <p className="mt-1.5 text-sm text-(--color-muted)">
-          Plug in an AI you have an account with. The Guild uses it to break a quest into steps, to answer Ask the
-          Guild, and to turn your notes into a quest list.
+          Plug in an AI you have an account with. The Guild uses it to break a quest into steps, answer Ask the
+          Guild and turn your notes into quests.
         </p>
       </header>
 
@@ -96,12 +98,23 @@ export default function AiConnections() {
             )}
           </p>
 
+          {!canStore && !state.connections.length && (
+            <p role="status" className="panel flex items-start gap-2 px-4 py-3 text-sm">
+              <TriangleAlert size={15} aria-hidden className="mt-0.5 shrink-0 text-(--color-gold)" />
+              <span>
+                Connecting your own AI is not available right now, so there is no need to get a key yet. It is not
+                something you did. Everything else in the Guild works.
+              </span>
+            </p>
+          )}
+
           <ul className="panel rows overflow-hidden">
             {state.providers.map((p) => (
               <ProviderRow
                 key={p.id}
                 provider={p}
                 connection={connected(p.id)}
+                canStore={canStore}
                 open={openId === p.id}
                 onToggle={() => setOpenId((id) => (id === p.id ? null : p.id))}
                 models={models[p.id]}
@@ -115,15 +128,14 @@ export default function AiConnections() {
 
           <div className="flex flex-col gap-1.5 text-[13px] leading-snug text-(--color-muted)">
             <p>
-              A key is checked with its provider, sealed before it is stored, and never shown again. Each request the
-              Guild makes is billed by the provider to your account: breaking a quest into steps costs a fraction of a
-              cent, Ask the Guild a little more because it reads your recent history.
+              Your key is checked with its provider, stored sealed, and never shown again. The provider bills your
+              account for each request: breaking a quest into steps costs a fraction of a cent, Ask the Guild a little
+              more.
             </p>
             <p>
               What is sent: the quest you are breaking down, or your notes, or (for Ask the Guild) your question,
               permafile, unfinished expedition items and the last {ASK_DAYS} days of your activity log. Nothing is sent
-              until you press the button that asks, and the first time for each button the Guild names who will
-              receive it and asks.
+              until you press a button, and the first time for each button the Guild says who gets it and asks.
             </p>
           </div>
 
@@ -156,10 +168,11 @@ function AskAgain() {
 }
 
 function ProviderRow({
-  provider: p, connection, open, onToggle, models, test, onState, onModels, onTest,
+  provider: p, connection, canStore, open, onToggle, models, test, onState, onModels, onTest,
 }: {
   provider: AiProvider;
   connection: AiConnection | null;
+  canStore: boolean;
   open: boolean;
   onToggle: () => void;
   models: string[] | undefined;
@@ -200,7 +213,7 @@ function ProviderRow({
           {connection ? (
             <Connected provider={p} connection={connection} models={models} test={test} onState={onState} onModels={onModels} onTest={onTest} />
           ) : (
-            <Connect provider={p} onState={onState} onModels={onModels} onTest={onTest} />
+            <Connect provider={p} canStore={canStore} onState={onState} onModels={onModels} onTest={onTest} />
           )}
         </div>
       )}
@@ -210,8 +223,8 @@ function ProviderRow({
 
 /** Not connected yet: where to get a key, and a place to put it. */
 function Connect({
-  provider: p, onState, onModels, onTest,
-}: { provider: AiProvider; onState: (s: AiState) => void; onModels: (list: string[]) => void; onTest: () => void }) {
+  provider: p, canStore, onState, onModels, onTest,
+}: { provider: AiProvider; canStore: boolean; onState: (s: AiState) => void; onModels: (list: string[]) => void; onTest: () => void }) {
   const pushToast = useToastStore((s) => s.push);
   const keyId = useId();
   const urlId = useId();
@@ -220,7 +233,7 @@ function Connect({
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
 
-  const ready = key.trim().length >= 8 && (!p.needsBaseUrl || baseUrl.trim().length >= 8);
+  const ready = canStore && key.trim().length >= 8 && (!p.needsBaseUrl || baseUrl.trim().length >= 8);
 
   const connect = async () => {
     if (!ready || busy) return;
@@ -244,16 +257,22 @@ function Connect({
 
   return (
     <div className="flex flex-col gap-3 text-sm">
+      {!canStore && (
+        <p role="status" className="leading-relaxed" style={{ color: 'var(--color-gold)' }}>
+          Connecting your own AI is not available right now. Nothing here needs fixing on your side, so there is no
+          need to get a key yet. Try again later.
+        </p>
+      )}
       <p className="leading-relaxed text-(--color-muted)">{p.note}</p>
       <p className="leading-relaxed text-(--color-muted)">
-        The Guild sends a request to this provider only when you press an AI button, and asks the first time for each one.
+        The Guild only sends a request when you press an AI button, and asks you first.
       </p>
-      {p.keyUrl && (
+      {canStore && p.keyUrl && (
         <a href={p.keyUrl} target="_blank" rel="noopener noreferrer" className="btn-quiet self-start">
           Get a key from {p.company} <ExternalLink size={14} aria-hidden />
         </a>
       )}
-      {p.needsBaseUrl && (
+      {canStore && p.needsBaseUrl && (
         <div>
           <label htmlFor={urlId} className="mb-1.5 block text-[13px] font-semibold">Address of its API</label>
           <input
@@ -270,7 +289,7 @@ function Connect({
           />
         </div>
       )}
-      <div>
+      {canStore && <div>
         <label htmlFor={keyId} className="mb-1.5 block text-[13px] font-semibold">API key</label>
         <div className="flex flex-col gap-2 sm:flex-row">
           <input
@@ -292,7 +311,7 @@ function Connect({
             {busy ? 'Checking the key…' : 'Connect'}
           </button>
         </div>
-      </div>
+      </div>}
       {problem && (
         <p role="alert" className="flex items-start gap-1.5 text-[13px] leading-snug" style={{ color: 'var(--color-gold)' }}>
           <TriangleAlert size={14} aria-hidden className="mt-0.5 shrink-0" />
@@ -415,7 +434,7 @@ function TestLine({ test, connection }: { test: AiTestResult | 'running' | undef
       </p>
     );
   }
-  const problem = test ? test.error : connection.lastError;
+  const problem = plainMessage(test ? test.error : connection.lastError);
   if (!problem) return null;
   return (
     <p role="alert" className="flex items-start gap-1.5 text-[13px] leading-snug" style={{ color: 'var(--color-gold)' }}>

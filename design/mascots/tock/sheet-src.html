@@ -1,0 +1,36 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Guild courier - sheet</title><style>
+body{margin:0;background:#0F0A2A;color:#CFC6F5;font:12px/1.4 "Segoe UI",Arial,sans-serif;width:1400px}
+.wrap{padding:28px 32px}
+h1{font-size:18px;margin:0 0 4px;color:#fff;font-weight:600}
+.sub{opacity:.7;margin-bottom:18px}
+.row{display:flex;gap:20px;align-items:flex-start;margin-bottom:22px;flex-wrap:wrap}
+.cell{display:flex;flex-direction:column;align-items:center;gap:6px}
+.lab{font-size:11px;opacity:.75;text-align:center}
+.box{background:#150F38;border-radius:12px;display:flex;align-items:center;justify-content:center}
+.box svg{display:block}
+.sec{font-size:11px;letter-spacing:.12em;text-transform:uppercase;opacity:.55;margin:4px 0 10px}
+.chips{display:grid;grid-template-columns:repeat(2,1fr);gap:8px 16px;width:420px}
+.chip{display:flex;gap:10px;align-items:center}.chip i{width:34px;height:34px;border-radius:8px;flex:none;border:1px solid #ffffff22}
+.chip b{color:#fff;font-weight:600;display:block;font-size:12px}.chip span{font-size:11px;opacity:.75}
+.icon{width:96px;height:96px;border-radius:22px;background:radial-gradient(circle at 50% 35%,#3A2C8E,#150F38 70%);display:flex;align-items:center;justify-content:center;overflow:hidden;box-shadow:inset 0 0 0 1.5px #ffffff22}
+.sil .nosil{display:none}.sil *{fill:#000!important;stroke:#000!important;fill-opacity:1!important;opacity:1!important;filter:none!important}
+</style></head><body><div class="wrap" id="w"></div>
+<script src="courier.js"></script><script>
+let n=0;const S=(o,w,h)=>{const s=Courier(Object.assign({pid:'s'+(n++)},o));return s.replace('<svg ',`<svg width="${w}" height="${h||w}" `)};
+const box=(inner,w,h,bg,lab)=>`<div class="cell"><div class="box" style="width:${w}px;height:${h||w}px;${bg?'background:'+bg:''}">${inner}</div>${lab?`<div class="lab">${lab}</div>`:''}</div>`;
+const faces=['idle','happy','delighted','proud','focused','sleepy','worried','wink'];
+const pal=[['#120D36','Indigo night','main dark: belt, harness, soles, shade'],['#2F2479','Courier indigo','main: poncho, hood, satchel, seal block'],['#251C55','Suit','undersuit, torso; legs and shorts one step lighter'],['#EFEBFD','Lavender white','secondary: boots, slips, trim; one step down (#D9D1F7) on gloves, gauntlets, plates'],['#E9B24F','Guild brass','metal: collar, ear hub and mic boom, ribbed upper arms, elbows, seal rim, buckles'],['#FF3DA8','Seal magenta','emissive 1: ears, face glow, seal face, lining, piping'],['#79E4FF','Ring blue-white','emissive 2: rings, halo, boot soles'],['#A68DFF','Ring violet','ring 2 only (focus minutes)'],['#FFC4E6','LED pink','the face marks themselves (white catch-lights on top)'],['#5B2340','Lacquer maroon','the seal knob and handle only (a nod to the reference bodies)'],['#0B0722','Ink','line: heavy on the silhouette, thin inside']];
+let h=`<h1>The guild courier</h1><div class="sub">Focus Guild mascot - model sheet. Robot operator in street gear who runs quests across the hall: hands them out, stamps them sealed, keeps the time.</div>`;
+h+=`<div class="row">`+box(S({face:'idle'},420),420,420,'','hero, 420 px')+
+ `<div class="cell" style="align-items:flex-start"><div class="sec">Palette</div><div class="chips">${pal.map(p=>`<div class="chip"><i style="background:${p[0]}"></i><div><b>${p[1]} ${p[0]}</b><span>${p[2]}</span></div></div>`).join('')}</div>
+ <div class="sec" style="margin-top:18px">Holds on any ground</div><div class="row" style="gap:14px;margin:0">`+
+ box(S({face:'happy',light:true},200),200,200,'#FFFFFF','white (light-ground build)')+box(S({face:'idle'},200),200,200,'#3A1A3F','plum #3A1A3F')+box(`<div class="sil" style="line-height:0">${S({sil:true},200)}</div>`,200,200,'#E9E6F2','silhouette')+`</div></div></div>`;
+h+=`<div class="sec">Faces (the LED marks change; dome, ears and glow stay)</div><div class="row" style="gap:6px;flex-wrap:nowrap">`+faces.map(f=>box(S({face:f,headOnly:true},160,148),160,160,'',f==='sleepy'?'sleepy / charging':f==='wink'?'cheeky wink':f)).join('')+`</div>`;
+h+=`<div class="row"><div><div class="sec">Poses</div><div class="row" style="margin:0">`+box(S({pose:'cheer',face:'delighted',rings:[1,1,1]},300),300,300,'','cheer: all three rings closed, burst')+box(S({pose:'stamp',face:'focused',rings:[1,0.8,0.55]},300),300,300,'','stamp: the moment of impact')+`</div></div>`+
+ `<div><div class="sec">The day rings (1 quests sealed, 2 focus minutes, 3 rounds)</div><div style="display:flex;flex-direction:column;gap:10px">`+
+ box(S({ringsOnly:true,rings:[0,0,0]},330,100),360,110,'','empty')+box(S({ringsOnly:true,rings:[0.72,0.45,0.2]},330,100),360,110,'','part: 72 / 45 / 20 %')+box(S({ringsOnly:true,rings:[1,1,1]},330,100),360,110,'','all three closed')+`</div></div></div>`;
+h+=`<div class="sec">Small sizes</div><div class="row" style="align-items:flex-end">`+[256,128,96,64].map(z=>box(S({},z),z,z,'',z+' px')).join('')+
+ box(S({headOnly:true,simple:true},48,44),56,56,'','head 48')+box(S({headOnly:true,simple:true},32,29),40,40,'','head 32')+
+ `<div class="cell"><div class="icon">${S({headOnly:true,simple:true},84,72)}</div><div class="lab">app icon 96</div></div></div>`;
+document.getElementById('w').innerHTML=h;
+</script></body></html>

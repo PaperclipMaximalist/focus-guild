@@ -15,25 +15,25 @@ const ROWS: Array<{ to: string; icon: LucideIcon; title: string; sub: string }> 
     to: '/advanced/quickstart',
     icon: Rocket,
     title: 'Quickstart',
-    sub: 'Connect Google Calendar, and bring in a whole list of quests at once',
+    sub: 'Connect Google Calendar, and add many quests at once',
   },
   {
     to: '/advanced/ai',
     icon: Bot,
     title: 'Your AI',
-    sub: 'Plug in Claude, ChatGPT, Gemini or another AI with your own API key',
+    sub: 'Use your own Claude, ChatGPT, Gemini or other AI account',
   },
   {
     to: '/connections',
     icon: Plug,
     title: 'Connections',
-    sub: 'Outlook, iCloud and other calendars, and an inbox for Teams, phone shortcuts and other apps',
+    sub: 'Outlook and iCloud calendars, your plan in another calendar, and an inbox for other apps',
   },
   {
     to: '/advanced/records',
     icon: ScrollText,
     title: 'Records and AI',
-    sub: 'Activity log, permafile, Ask the Guild, AI bundle',
+    sub: 'Activity log, permafile, Ask the Guild and the AI bundle',
   },
 ];
 
@@ -45,7 +45,7 @@ export default function Advanced() {
           <ArrowLeft size={14} aria-hidden /> Settings
         </Link>
         <h1 className="page-title">Advanced</h1>
-        <p className="mt-1.5 text-sm text-(--color-muted)">Set these up once. The Guild works without any of them.</p>
+        <p className="mt-1.5 text-sm text-(--color-muted)">Set these up once. The Guild works without them.</p>
       </header>
 
       <nav className="panel rows overflow-hidden" aria-label="Advanced">

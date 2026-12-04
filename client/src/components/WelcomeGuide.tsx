@@ -6,8 +6,10 @@
  * empty route, a prompt to do a "fuel check", a quick-add box and a panel of
  * zeros, with nothing saying which came first or what the words meant.
  *
- * Shown until the member earns their first XP (their first completed quest
- * or logged hour), or until they hide it. Each step explains its own word.
+ * Shown only while the member has nothing at all (no quests, no routines, no
+ * XP), or until they hide it; Today decides. Once there is a quest, the page
+ * itself leads: what is next, what is late, the box, the day's quests. Each
+ * step explains its own word.
  */
 
 import { Link } from 'react-router-dom';

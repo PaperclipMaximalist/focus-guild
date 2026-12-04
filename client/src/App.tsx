@@ -1,10 +1,12 @@
 import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { MotionConfig } from 'framer-motion';
 import { BrowserRouter, Routes, Route, useLocation } from 'react-router-dom';
-import { SignedIn, SignedOut, SignIn, useAuth, useUser } from '@clerk/clerk-react';
+import { SignedIn, SignedOut, SignIn, useAuth, useClerk, useUser } from '@clerk/clerk-react';
 import { PenLine, Route as RouteIcon, Trophy } from 'lucide-react';
 import { useUserStore } from './store/useUserStore';
-import { setAuthTokenGetter, setCurrentClerkId } from './lib/api';
+import { onSessionEnded, setAuthTokenGetter, setCurrentClerkId } from './lib/api';
+import { startPageLifecycle } from './lib/webResume';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { clearDeletedNotice, readDeletedNotice } from './lib/accountDeletion';
 import { isNativeApp } from './native/platform';
 import { useNativeAuth } from './native/auth';
@@ -87,18 +89,56 @@ export default function App() {
 function AuthBridge({ children }: { children: React.ReactNode }) {
   const { getToken, isLoaded: authLoaded } = useAuth();
   const { user: clerkUser, isLoaded: userLoaded } = useUser();
+  // The server refused even a fresh token (lib/api.ts): the sign-in is over.
+  // Starts false: a new sign-in mounts this afresh, and its token getter clears the old end.
+  const [ended, setEnded] = useState(false);
 
   useEffect(() => {
-    setAuthTokenGetter(() => getToken());
+    // `fresh`: after a 401, ask Clerk for a new token instead of its cached one.
+    setAuthTokenGetter((opts) => getToken(opts?.fresh ? { skipCache: true } : undefined));
     return () => setAuthTokenGetter(null);
   }, [getToken]);
+
+  useEffect(() => onSessionEnded(() => setEnded(true)), []);
 
   useEffect(() => {
     if (clerkUser?.id) setCurrentClerkId(clerkUser.id);
   }, [clerkUser?.id]);
 
   if (!authLoaded || !userLoaded) return <OpeningGuild />;
+  if (ended) return <SessionEnded />;
   return <>{children}</>;
+}
+
+/** The sign-in ended (expired, or signed out elsewhere): say so, and offer the way back in. */
+function SessionEnded() {
+  const { signOut } = useClerk();
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    document.title = 'Sign in again · Focus Guild';
+  }, []);
+  return (
+    <main className="grid min-h-screen place-items-center p-6">
+      <div className="panel w-full max-w-sm p-6 text-center">
+        <div role="alert">
+          <h1 className="text-xl font-bold">Your sign-in ended</h1>
+          <p className="mt-2 text-sm text-(--color-muted)">Your quests are safe. Sign in again to carry on.</p>
+        </div>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => {
+            setBusy(true);
+            // Signing out clears the dead session; the sign-in page follows.
+            void signOut().catch(() => window.location.reload());
+          }}
+          className="btn-primary mt-5 w-full"
+        >
+          Sign in again
+        </button>
+      </div>
+    </main>
+  );
 }
 
 function OpeningGuild() {
@@ -219,26 +259,39 @@ function AuthenticatedApp() {
   const init = useUserStore((s) => s.init);
   const user = useUserStore((s) => s.user);
   const error = useUserStore((s) => s.error);
+  const signedIn = Boolean(user);
+  // The first load's automatic tries so far (CannotReach); kept here because
+  // each try takes that screen away until it fails again.
+  const [bootTries, setBootTries] = useState(0);
 
   useEffect(() => {
     init();
   }, [init]);
 
-  if (error) return <CannotReach error={error} onRetry={() => init()} />;
+  // Back on the tab, back online, a new day: lists refetch by themselves. And
+  // deletes waiting on Undo are sent if the page is hidden or closed.
+  useEffect(() => {
+    if (!signedIn) return;
+    return startPageLifecycle({ refresh: !isNativeApp });
+  }, [signedIn]);
 
-  if (!user) {
+  if (error) {
     return (
-      // The shape of the page that is about to appear, so nothing jumps when it does.
-      // No top bar yet, so in the app it keeps clear of the status bar itself.
-      <div className="page edge:pt-[calc(1.25rem+var(--safe-top))]" aria-busy="true" aria-label="Loading">
-        <div className="skeleton h-4 w-32" />
-        <div className="skeleton mt-2 h-9 w-48" />
-        <div className="skeleton mt-6 h-24" />
-        <div className="skeleton mt-3 h-12" />
-        <div className="skeleton mt-8 h-64" />
-      </div>
+      <CannotReach
+        autoTries={bootTries}
+        onAutoRetry={() => {
+          setBootTries((n) => n + 1);
+          void init();
+        }}
+        onRetry={() => {
+          setBootTries(0);
+          void init();
+        }}
+      />
     );
   }
+
+  if (!user) return <FirstLoad />;
 
   return (
     // reducedMotion="user": with the system's reduce-motion setting on, framer-motion skips movement and keeps fades.
@@ -247,6 +300,7 @@ function AuthenticatedApp() {
       <RankThemeController />
       <Shell>
         <main id="main" tabIndex={-1} className="outline-none">
+        <RouteBoundary>
         <Routes>
           <Route path="/" element={<Today />} />
           <Route path="/feed" element={<GuildFeed />} />
@@ -270,6 +324,7 @@ function AuthenticatedApp() {
           <Route path="/advanced/quickstart" element={<TrackerRoute><Quickstart /></TrackerRoute>} />
           <Route path="/advanced/ai" element={<TrackerRoute><AiConnections /></TrackerRoute>} />
         </Routes>
+        </RouteBoundary>
         </main>
         {/* Asks before the member's text goes to an AI provider (lib/aiConsent.ts). After main, so it sits above a quest's sheet. */}
         <AiConsentHost />
@@ -286,11 +341,59 @@ function AuthenticatedApp() {
   );
 }
 
-/** The whole-app stop when the first load fails: says so, is announced, and offers the one way on. */
-function CannotReach({ error, onRetry }: { error: string; onRetry: () => void }) {
+/** After this long on the first load, say the server may be waking up. */
+const SLOW_FIRST_LOAD_MS = 4000;
+
+/** The shape of the page that is about to appear, so nothing jumps when it does; and a word if it is slow. */
+function FirstLoad() {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setSlow(true), SLOW_FIRST_LOAD_MS);
+    return () => clearTimeout(t);
+  }, []);
+  return (
+    // No top bar yet, so in the app it keeps clear of the status bar itself.
+    <div className="page edge:pt-[calc(1.25rem+var(--safe-top))]" aria-busy="true" aria-label="Loading">
+      <p role="status" className="min-h-5 text-sm text-(--color-muted)">
+        {slow ? 'Waking the server. This can take a few seconds.' : ''}
+      </p>
+      <div className="skeleton mt-2 h-4 w-32" />
+      <div className="skeleton mt-2 h-9 w-48" />
+      <div className="skeleton mt-6 h-24" />
+      <div className="skeleton mt-3 h-12" />
+      <div className="skeleton mt-8 h-64" />
+    </div>
+  );
+}
+
+/** The first load's own tries after a failure: seconds before each. Then it waits for Try again. */
+const BOOT_RETRY_S = [2, 4, 8];
+
+/**
+ * The whole-app stop when the first load fails: says so, is announced, tries
+ * again by itself a few times (a cold server wakes in seconds), and offers
+ * Try again. A sign-in that ended has its own screen (SessionEnded).
+ */
+function CannotReach({ autoTries, onAutoRetry, onRetry }: { autoTries: number; onAutoRetry: () => void; onRetry: () => void }) {
+  const wait = BOOT_RETRY_S[autoTries];
+  const [left, setLeft] = useState<number | null>(wait ?? null);
+  const autoRetry = useRef(onAutoRetry);
+  useEffect(() => {
+    autoRetry.current = onAutoRetry;
+  });
   useEffect(() => {
     document.title = 'Can’t reach the Guild · Focus Guild';
   }, []);
+  // Count down to the next automatic try while there are tries left.
+  useEffect(() => {
+    if (wait == null) return;
+    const tick = setInterval(() => setLeft((s) => (s == null ? s : Math.max(0, s - 1))), 1000);
+    const fire = setTimeout(() => autoRetry.current(), wait * 1000);
+    return () => {
+      clearInterval(tick);
+      clearTimeout(fire);
+    };
+  }, [wait]);
   return (
     <main className="grid min-h-screen place-items-center p-6">
       <div className="panel w-full max-w-sm p-6 text-center">
@@ -300,14 +403,21 @@ function CannotReach({ error, onRetry }: { error: string; onRetry: () => void })
             Your quests are safe. This is usually a dropped connection, or the server waking up.
           </p>
         </div>
-        <button type="button" onClick={onRetry} className="btn-primary mt-5 w-full">
+        <p role="status" className="mt-3 min-h-5 text-sm text-(--color-muted)">
+          {left != null ? `Trying again in ${left} s.` : ''}
+        </p>
+        <button type="button" onClick={onRetry} className="btn-primary mt-4 w-full">
           Try again
         </button>
-        {/* The raw error is for whoever is debugging, not the headline. */}
-        <p className="mt-4 break-words font-mono text-[11px] text-(--color-muted)">{error}</p>
       </div>
     </main>
   );
+}
+
+/** A page that throws leaves the shell standing and offers Reload; moving to another page clears it. */
+function RouteBoundary({ children }: { children: React.ReactNode }) {
+  const { pathname } = useLocation();
+  return <ErrorBoundary resetKey={pathname}>{children}</ErrorBoundary>;
 }
 
 const PAGE_NAMES: Record<string, string> = {

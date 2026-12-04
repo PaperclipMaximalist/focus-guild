@@ -11,6 +11,8 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, type PlanInsights as Insights } from '../lib/api';
 import { useToastStore } from './toastStore';
+import { insightKind } from './insightKind';
+import { errorText } from '../lib/api';
 import { Clock, Hourglass, LifeBuoy, Lightbulb, X } from 'lucide-react';
 
 const DISMISS_KEY = 'fg.feed.hoursSuggestionDismissed';
@@ -46,7 +48,7 @@ export function PlanInsights({ insights, onChanged }: { insights: Insights | nul
       pushToast({ title: 'Working hours updated', sub: `${fmt(s.startHour)}–${fmt(s.endHour)} · replanning`, icon: Clock, variant: 'xp' });
       onChanged();
     } catch (err) {
-      pushToast({ title: 'Could not update hours', sub: String(err), icon: X, variant: 'error' });
+      pushToast({ title: 'Could not update hours', sub: errorText(err), icon: X, variant: 'error' });
     } finally {
       setBusy(false);
     }
@@ -61,8 +63,7 @@ export function PlanInsights({ insights, onChanged }: { insights: Insights | nul
     setDismissed(suggestionKey);
   };
 
-  const iconFor = (note: string) =>
-    /overdue/i.test(note) ? LifeBuoy : /weeks|no time this week/i.test(note) ? Hourglass : /estimates/i.test(note) ? Clock : Lightbulb;
+  const ICONS = { overdue: LifeBuoy, backlog: Hourglass, estimates: Clock, other: Lightbulb } as const;
 
   return (
     <section className="mb-3 flex flex-col gap-2" aria-label="About this plan">
@@ -92,8 +93,9 @@ export function PlanInsights({ insights, onChanged }: { insights: Insights | nul
       )}
 
       {insights.notes.map((note) => {
-        const Icon = iconFor(note);
-        const overdue = /overdue/i.test(note);
+        const kind = insightKind(note, insights);
+        const Icon = ICONS[kind];
+        const overdue = kind === 'overdue';
         return (
           <div
             key={note}

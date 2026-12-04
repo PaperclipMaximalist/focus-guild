@@ -5,13 +5,24 @@
  * (Edit → QuestModal, Complete, Delete).
  *
  * The steps are the same dropdown list a quest's row opens (SubQuestList):
- * three tiers, ticked and added in place. What this sheet adds is "Break
- * down", which asks the AI for steps and files the ones you keep.
+ * three tiers, ticked, timed and added in place. Tapping a step's name shows
+ * that step in this same sheet (with Back to its quest), where it can be
+ * started, completed, edited (an editor opens over the sheet) or deleted.
+ *
+ * "Break down" asks the AI for steps and files the ones you keep. With no AI
+ * connected the button says so and links to the page that connects one.
+ *
+ * "Not today" puts the quest off until tomorrow; its toast has Undo, and a
+ * quest already put off shows "Bring back" instead. The store re-plans after
+ * either (planInputsChanged).
  */
 
 import { useEffect, useId, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { aiFeatures, api, type Quest, type XPEventDTO } from '../lib/api';
+import { ApiRequestError, aiApi, aiFeatures, api, errorText, type Quest, type XPEventDTO } from '../lib/api';
+import { isPutOff } from '../lib/questState';
+import { planInputsChanged } from '../lib/planEvents';
 import { isConsentDeclined } from '../lib/aiConsent';
 import { useQuestStore } from '../store/useQuestStore';
 import { useTimerStore } from '../store/useTimerStore';
@@ -20,8 +31,10 @@ import { useCompleteQuest } from '../lib/useCompleteQuest';
 import { useToastStore } from './toastStore';
 import { formatDeadline, formatDeadlineExact, formatMinutes } from '../lib/formatters';
 import { SubQuestList } from './SubQuestList';
+import { findStep, stepAsQuest } from './stepTree';
+import { QuestModal } from './QuestModal';
 import { useDialog } from '../lib/useDialog';
-import { CalendarClock, Check, Pencil, Play, Timer, Trash2, TriangleAlert, WandSparkles, X } from 'lucide-react';
+import { ArrowLeft, CalendarClock, Check, Pencil, Play, Timer, Trash2, TriangleAlert, Undo2, WandSparkles, X } from 'lucide-react';
 
 interface Props {
   open: boolean;
@@ -34,6 +47,8 @@ interface Props {
    * quietly with an XP toast.
    */
   onComplete?: (id: string) => Promise<unknown> | void;
+  /** Open on one of the quest's steps (from a step's row in a list); Back leads to the quest. */
+  step?: Quest | null;
 }
 
 const CATEGORY_LABEL: Record<string, string> = {
@@ -43,11 +58,11 @@ const CATEGORY_LABEL: Record<string, string> = {
   creative: 'Creative',
 };
 
-export function QuestDetail({ open, quest, onClose, onEdit, onComplete }: Props) {
-  const { removeWithUndo, notToday, load: loadQuests } = useQuestStore();
+export function QuestDetail({ open, quest: parentQuest, onClose, onEdit, onComplete, step: initialStep = null }: Props) {
+  const { removeWithUndo, notToday, bringBack, load: loadQuests } = useQuestStore();
   const complete = useCompleteQuest();
   const titleId = useId();
-  const boxRef = useDialog(open && !!quest, onClose);
+  const boxRef = useDialog(open && !!parentQuest, onClose);
   const pushToast = useToastStore((s) => s.push);
   const startTimer = useTimerStore((s) => s.start);
   const showTimer = useTimerStore((s) => s.show);
@@ -63,6 +78,25 @@ export function QuestDetail({ open, quest, onClose, onEdit, onComplete }: Props)
   const [aiSuggestions, setAiSuggestions] = useState<
     Array<{ title: string; estimatedMinutes: number; rationale: string; keep: boolean }>
   >([]);
+  /** Null until known; false when no AI is connected, so Break down says so before it is pressed. */
+  const [aiReady, setAiReady] = useState<boolean | null>(null);
+  /** Steps opened from this sheet, deepest last; the sheet shows the last one. */
+  const [trail, setTrail] = useState<Quest[]>([]);
+  /** The step being edited in the editor over this sheet. */
+  const [editingStep, setEditingStep] = useState<Quest | null>(null);
+
+  // A new quest (or a step picked from a list) starts the sheet afresh.
+  const sheetKey = open && parentQuest ? `${parentQuest.id}:${initialStep?.id ?? ''}` : null;
+  const [prevSheetKey, setPrevSheetKey] = useState<string | null>(null);
+  if (prevSheetKey !== sheetKey) {
+    setPrevSheetKey(sheetKey);
+    setTrail(sheetKey && initialStep ? [initialStep] : []);
+    setAiSuggestions([]);
+    setAiError(null);
+  }
+  const quest: Quest | null = trail.length > 0 ? trail[trail.length - 1]! : parentQuest;
+  const isStep = trail.length > 0;
+  const backTo = trail.length > 1 ? trail[trail.length - 2]! : parentQuest;
 
   // Load the XP history on open; the steps load themselves. "Loading…" is set
   // while rendering, keyed on which quest is open, so a reopen shows it again.
@@ -72,6 +106,19 @@ export function QuestDetail({ open, quest, onClose, onEdit, onComplete }: Props)
     setPrevOpenId(openId);
     if (openId) setLoading(true);
   }
+
+  // Whether an AI is connected, read each time the sheet opens (it may have changed since).
+  useEffect(() => {
+    if (!open) return;
+    let live = true;
+    aiApi
+      .get()
+      .then((s) => live && setAiReady(s.inUse != null))
+      .catch(() => live && setAiReady(null));
+    return () => {
+      live = false;
+    };
+  }, [open]);
   useEffect(() => {
     if (!openId) return;
     api.quests
@@ -81,13 +128,31 @@ export function QuestDetail({ open, quest, onClose, onEdit, onComplete }: Props)
       .finally(() => setLoading(false));
   }, [openId]);
 
-  if (!quest) return null;
+  if (!quest || !parentQuest) return null;
+
+  /** Reads a step shown here again from its quest's tree, after it was edited or its steps changed. */
+  const refreshTrail = async () => {
+    if (trail.length === 0) return;
+    try {
+      const { subQuests } = await api.quests.subquests(parentQuest.id);
+      setTrail((prev) => prev.flatMap((t) => {
+        const node = findStep(subQuests, t.id);
+        return node ? [stepAsQuest(node)] : [];
+      }));
+    } catch {
+      // Keep what is showing; the next open reads it again.
+    }
+  };
 
   const stepsChanged = () => {
     // Counts on the quest lists, and what the steps have earned.
-    loadQuests();
+    void loadQuests();
+    void refreshTrail();
     api.quests.xpEvents(quest.id).then(setXpEvents).catch(() => {});
   };
+
+  const openStep = (s: Quest) => setTrail((prev) => [...prev, s]);
+  const goBack = () => setTrail((prev) => prev.slice(0, -1));
 
   const askAi = async () => {
     if (!quest || aiBusy) return;
@@ -101,11 +166,11 @@ export function QuestDetail({ open, quest, onClose, onEdit, onComplete }: Props)
     } catch (e) {
       // Not now: nothing was sent, and nothing needs saying.
       if (isConsentDeclined(e)) return;
-      const msg = String(e);
-      if (msg.includes('AI_NOT_CONFIGURED')) {
-        setAiError('No AI is connected. Connect one in Settings, under Advanced, then Your AI.');
+      if (e instanceof ApiRequestError && e.code === 'AI_NOT_CONFIGURED') {
+        // The button turns into the link that connects one.
+        setAiReady(false);
       } else {
-        setAiError(msg);
+        setAiError(`${errorText(e)} No steps were added.`);
       }
     } finally {
       setAiBusy(false);
@@ -136,36 +201,72 @@ export function QuestDetail({ open, quest, onClose, onEdit, onComplete }: Props)
       );
       setAiSuggestions([]);
       setStepsKey((k) => k + 1);
-      loadQuests();
+      void loadQuests();
+      planInputsChanged('steps');
       pushToast({
         icon: WandSparkles,
-        title: `+${created.length} sub-quests`,
-        sub: 'AI-decomposed',
+        title: `${created.length} ${created.length === 1 ? 'step' : 'steps'} added`,
+        sub: `Under ${quest.title}`,
         variant: 'xp',
       });
+    } catch (e) {
+      // Some may have been made before one failed: show what is there now.
+      setStepsKey((k) => k + 1);
+      pushToast({ icon: TriangleAlert, title: "Couldn't add all the steps", sub: errorText(e), variant: 'error' });
     } finally {
       setSavingSub(false);
     }
   };
 
   const handleDeleteParent = () => {
+    if (isStep) {
+      // A step: off its quest's list, back to the quest it belongs to.
+      removeWithUndo(quest.id, { onUndo: () => setStepsKey((k) => k + 1) });
+      goBack();
+      setStepsKey((k) => k + 1);
+      return;
+    }
     removeWithUndo(quest.id);
     onClose();
   };
 
-  // Held until the member's tomorrow; the planner leaves it alone until then.
-  const handleNotToday = async () => {
+  const handleBringBack = async (id: string, title: string) => {
     try {
-      await notToday(quest.id);
-      pushToast({ icon: CalendarClock, title: 'Not today', sub: `${quest.title} is back tomorrow`, variant: 'xp' });
+      await bringBack(id);
+      pushToast({ icon: Undo2, title: 'Back for today', sub: `${title} is on today's list again`, variant: 'xp' });
+    } catch (e) {
+      pushToast({ icon: TriangleAlert, title: "Couldn't bring it back", sub: errorText(e), variant: 'error' });
+    }
+  };
+
+  // Held until the member's tomorrow; the store re-plans without it.
+  const handleNotToday = async () => {
+    const { id, title } = quest;
+    try {
+      await notToday(id);
+      pushToast({
+        icon: CalendarClock,
+        title: 'Not today',
+        sub: `${title} is back tomorrow`,
+        variant: 'xp',
+        action: { label: 'Undo', run: () => void handleBringBack(id, title) },
+      });
       onClose();
     } catch (e) {
-      pushToast({ icon: TriangleAlert, title: 'Could not move it to tomorrow', sub: String(e), variant: 'error' });
+      pushToast({ icon: TriangleAlert, title: "Couldn't put it off", sub: errorText(e), variant: 'error' });
     }
   };
 
   const handleComplete = async () => {
     try {
+      if (isStep) {
+        // The same completion path as a quest (XP, Undo); then back to the quest.
+        await complete(quest.id, { sub: 'Step complete' });
+        goBack();
+        setStepsKey((k) => k + 1);
+        void loadQuests();
+        return;
+      }
       if (onComplete) {
         onClose();
         await onComplete(quest.id);
@@ -230,6 +331,14 @@ export function QuestDetail({ open, quest, onClose, onEdit, onComplete }: Props)
               borderColor: 'var(--color-border)',
             }}
           >
+            {/* A step shows where it belongs, and the way back to it. */}
+            {isStep && backTo && (
+              <button type="button" onClick={goBack} className="btn-quiet mb-3 h-8 min-h-0 max-w-full px-2.5 text-xs">
+                <ArrowLeft size={14} aria-hidden />
+                <span className="truncate normal-case tracking-normal">Back to {backTo.title}</span>
+              </button>
+            )}
+
             {/* Header */}
             <div className="flex items-start justify-between gap-3 mb-3">
               <div className="flex-1 min-w-0">
@@ -251,6 +360,8 @@ export function QuestDetail({ open, quest, onClose, onEdit, onComplete }: Props)
                   {quest.title}
                 </h2>
                 <p className="text-xs mt-1" style={{ color: 'var(--color-muted)' }}>
+                  {isStep && 'Step · '}
+                  {isPutOff(quest) && 'Back tomorrow · '}
                   {formatMinutes(quest.rolledUpMinutes ?? quest.estimatedMinutes)}
                   {` · ${deadlineLine}`}
                   {quest.category && ` · ${CATEGORY_LABEL[quest.category] ?? quest.category}`}
@@ -272,7 +383,14 @@ export function QuestDetail({ open, quest, onClose, onEdit, onComplete }: Props)
               <Pill label="Impact" value={`${quest.impact}/10`} />
               <Pill label="Mental load" value={`${quest.mentalLoad}/10`} />
               {/* How the planner ranks it: deadline, impact and load together, out of 10. */}
-              <Pill label="Priority" value={(quest.priorityScore ?? 0).toFixed(1)} />
+              <Pill
+                label="Priority"
+                value={
+                  quest.priorityScore != null
+                    ? quest.priorityScore.toFixed(1)
+                    : quest.priorityTier === 'HIGH' ? 'High' : quest.priorityTier === 'LOW' ? 'Low' : 'Normal'
+                }
+              />
               {totalXP > 0 && <Pill label="XP earned" value={totalXP.toString()} />}
             </div>
 
@@ -300,19 +418,35 @@ export function QuestDetail({ open, quest, onClose, onEdit, onComplete }: Props)
                 >
                   Steps
                 </h3>
-                <button
-                  onClick={askAi}
-                  disabled={aiBusy}
-                  title="Break down with AI"
-                  className="min-h-9 text-xs rounded-md px-2.5 py-1 font-semibold transition-opacity disabled:opacity-40"
-                  style={{
-                    background: 'color-mix(in srgb, var(--color-gold) 15%, transparent)',
-                    color: 'var(--color-gold)',
-                    border: '1px solid color-mix(in srgb, var(--color-gold) 40%, transparent)',
-                  }}
-                >
-                  {aiBusy ? '…' : <span className="inline-flex items-center gap-1.5"><WandSparkles size={12} aria-hidden /> Break down</span>}
-                </button>
+                {aiReady === false ? (
+                  <Link
+                    to="/advanced/ai"
+                    onClick={onClose}
+                    className="inline-flex min-h-9 items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold"
+                    style={{
+                      background: 'color-mix(in srgb, var(--color-gold) 15%, transparent)',
+                      color: 'var(--color-gold)',
+                      border: '1px solid color-mix(in srgb, var(--color-gold) 40%, transparent)',
+                    }}
+                  >
+                    <WandSparkles size={12} aria-hidden /> Break down: connect an AI first
+                  </Link>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={askAi}
+                    disabled={aiBusy}
+                    title="Break down with AI"
+                    className="min-h-9 text-xs rounded-md px-2.5 py-1 font-semibold transition-opacity disabled:opacity-40"
+                    style={{
+                      background: 'color-mix(in srgb, var(--color-gold) 15%, transparent)',
+                      color: 'var(--color-gold)',
+                      border: '1px solid color-mix(in srgb, var(--color-gold) 40%, transparent)',
+                    }}
+                  >
+                    {aiBusy ? '…' : <span className="inline-flex items-center gap-1.5"><WandSparkles size={12} aria-hidden /> Break down</span>}
+                  </button>
+                )}
               </div>
 
               {/* AI suggestions preview */}
@@ -403,7 +537,7 @@ export function QuestDetail({ open, quest, onClose, onEdit, onComplete }: Props)
                 </div>
               )}
 
-              <SubQuestList quest={quest} reloadKey={stepsKey} onChanged={stepsChanged} />
+              <SubQuestList quest={quest} reloadKey={stepsKey} onChanged={stepsChanged} onOpenStep={openStep} />
             </section>
 
             {/* XP history */}
@@ -469,12 +603,18 @@ export function QuestDetail({ open, quest, onClose, onEdit, onComplete }: Props)
                 </button>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                {!quest.isRecurring && (
-                  <button type="button" onClick={handleNotToday} className="btn-quiet">
-                    <CalendarClock size={15} aria-hidden /> Not today
-                  </button>
+                {!quest.isRecurring && !isStep && quest.status !== 'COMPLETE' && (
+                  isPutOff(quest) ? (
+                    <button type="button" onClick={() => void handleBringBack(quest.id, quest.title)} className="btn-quiet">
+                      <Undo2 size={15} aria-hidden /> Bring back
+                    </button>
+                  ) : (
+                    <button type="button" onClick={handleNotToday} className="btn-quiet">
+                      <CalendarClock size={15} aria-hidden /> Not today
+                    </button>
+                  )
                 )}
-                <button type="button" onClick={onEdit} className="btn-quiet">
+                <button type="button" onClick={isStep ? () => setEditingStep(quest) : onEdit} className="btn-quiet">
                   <Pencil size={15} aria-hidden /> Edit
                 </button>
                 <button
@@ -489,6 +629,19 @@ export function QuestDetail({ open, quest, onClose, onEdit, onComplete }: Props)
             </div>
           </motion.div>
         </motion.div>
+      )}
+      {/* A step's editor opens over the sheet, so closing it comes back here. */}
+      {editingStep && (
+        <QuestModal
+          key="step-editor"
+          open
+          editing={editingStep}
+          onClose={() => {
+            setEditingStep(null);
+            setStepsKey((k) => k + 1);
+            void refreshTrail();
+          }}
+        />
       )}
     </AnimatePresence>
   );

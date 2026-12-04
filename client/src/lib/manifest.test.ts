@@ -290,3 +290,35 @@ describe('the guide and the example', () => {
     expect(r.rows.every((x) => x.warnings.length === 0 && !x.skipped)).toBe(true);
   });
 });
+
+describe('the line grammar it shares with the jot box', () => {
+  it('makes "log …" an hour log, the way track:hours does', () => {
+    const r = parse('Log piano practice #music');
+    expect(r.quests).toEqual([{ title: 'piano practice', tags: ['music'], trackHours: true }]);
+    expect(r.rows[0]!.chips.filter((c) => c.label === 'hour log')).toHaveLength(1);
+    expect(r.counts.hourLogs).toBe(1);
+  });
+
+  it('guesses no category: an import makes what the line says', () => {
+    expect(parse('Call the dentist').quests).toEqual([{ title: 'Call the dentist' }]);
+  });
+
+  it('imports a weekly routine as a daily one and says so, since the import takes no rule', () => {
+    const r = parse('Water plants every mon,thu');
+    expect(r.quests).toEqual([{ title: 'Water plants', isRecurring: true }]);
+    expect(r.rows[0]!.warnings[0]).toMatch(/every day/);
+    expect(r.rows[0]!.chips.map((c) => c.label)).toContain('daily');
+  });
+
+  it('reads words for lengths and priority, and leaves out "in one go" with a note', () => {
+    const r = parse('Mock exam an hour and a half urgent in one go');
+    expect(r.quests).toEqual([{ title: 'Mock exam', estimatedMinutes: 90, priorityTier: 'HIGH' }]);
+    expect(r.rows[0]!.warnings[0]).toMatch(/in one go/i);
+  });
+
+  it('notes words it did not understand', () => {
+    const r = parse('Plan trip !someday');
+    expect(r.quests).toEqual([{ title: 'Plan trip !someday' }]);
+    expect(r.rows[0]!.warnings[0]).toMatch(/!someday/);
+  });
+});

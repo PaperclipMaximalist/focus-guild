@@ -3,10 +3,11 @@ import type { LucideIcon } from 'lucide-react';
 
 export type ToastVariant = 'xp' | 'streak' | 'badge' | 'levelup' | 'error';
 
-interface Toast {
+export interface Toast {
   id: number;
   title: string;
-  sub: string;
+  /** A second, quieter line. Empty or missing: the notice is one line. */
+  sub?: string;
   icon: LucideIcon;
   variant: ToastVariant;
   /** A single inline action, e.g. Undo. Tapping it also dismisses the toast. */
@@ -23,19 +24,70 @@ let nextId = 1;
 
 /** How long a toast with an action (Undo) stays up; the undo window outlasts it. */
 export const TOAST_ACTION_MS = 8000;
+/** Errors stay long enough to read. */
+export const TOAST_ERROR_MS = 6000;
+export const TOAST_MS = 3500;
+/**
+ * At most this many notices at once. More than two stacked toasts cover the
+ * list being worked on (WD10); a third pushes out the oldest.
+ */
+export const MAX_TOASTS = 2;
 
-export const useToastStore = create<ToastStore>((set) => ({
-  toasts: [],
-  push: (t) => {
-    const id = nextId++;
-    set((s) => ({ toasts: [...s.toasts, { id, ...t }] }));
-    // Actionable toasts linger longer: three seconds is too short to reach an
-    // Undo with a thumb, or by tabbing to it. Errors stay long enough to read.
-    setTimeout(
-      () => set((s) => ({ toasts: s.toasts.filter((x) => x.id !== id) })),
-      t.action ? TOAST_ACTION_MS : t.variant === 'error' ? 6000 : 3500,
-    );
-    return id;
-  },
-  dismiss: (id) => set((s) => ({ toasts: s.toasts.filter((x) => x.id !== id) })),
-}));
+const timers = new Map<number, ReturnType<typeof setTimeout>>();
+
+const lifetime = (t: Omit<Toast, 'id'>) => (t.action ? TOAST_ACTION_MS : t.variant === 'error' ? TOAST_ERROR_MS : TOAST_MS);
+
+/**
+ * Which toast gives way when a new one would make too many: the oldest one
+ * with nothing to tap, so an Undo is not lost to a passing "Saved"; if every
+ * toast has an action, the oldest.
+ */
+export function evictionIndex(toasts: readonly Pick<Toast, 'action'>[]): number {
+  const plain = toasts.findIndex((t) => !t.action);
+  return plain === -1 ? 0 : plain;
+}
+
+export const useToastStore = create<ToastStore>((set, get) => {
+  const drop = (id: number) => {
+    const timer = timers.get(id);
+    if (timer) clearTimeout(timer);
+    timers.delete(id);
+    set((s) => ({ toasts: s.toasts.filter((x) => x.id !== id) }));
+  };
+  const arm = (id: number, ms: number) => {
+    const old = timers.get(id);
+    if (old) clearTimeout(old);
+    timers.set(id, setTimeout(() => drop(id), ms));
+  };
+
+  return {
+    toasts: [],
+    push: (t) => {
+      // The same news again while it shows (a double tap, a retried save):
+      // keep the one notice and give it its time again, rather than stack a twin.
+      // A toast with an action is never merged: each Undo undoes its own thing.
+      if (!t.action) {
+        const twin = get().toasts.find(
+          (x) => !x.action && x.title === t.title && (x.sub ?? '') === (t.sub ?? '') && x.variant === t.variant,
+        );
+        if (twin) {
+          arm(twin.id, lifetime(t));
+          return twin.id;
+        }
+      }
+      const id = nextId++;
+      let toasts = [...get().toasts, { id, ...t }];
+      while (toasts.length > MAX_TOASTS) {
+        const gone = toasts[evictionIndex(toasts.slice(0, -1))]!;
+        const timer = timers.get(gone.id);
+        if (timer) clearTimeout(timer);
+        timers.delete(gone.id);
+        toasts = toasts.filter((x) => x.id !== gone.id);
+      }
+      set({ toasts });
+      arm(id, lifetime(t));
+      return id;
+    },
+    dismiss: drop,
+  };
+});

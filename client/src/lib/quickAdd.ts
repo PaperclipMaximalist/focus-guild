@@ -1,39 +1,60 @@
 /**
- * Natural-language quick-add parser.
+ * Natural-language quick-add parser: the one-line box on Today, and (through
+ * `lib/manifest.ts`) every line of an import.
  *
  *   "Write report 2h by fri #work !high"
  *     → { title: "Write report", estimatedMinutes: 120,
  *         deadline: next Friday 17:00, priorityTier: 'HIGH', tags: ['work'] }
  *
- * Grammar (order-independent; matched tokens are stripped from the title).
+ * Grammar (order-independent; matched words are taken out of the title).
  * Only the title is required: everything left out keeps the quest editor's
  * default, listed in `PARAMETERS` below.
  *
- *   duration  — 2h, 1.5h, 90m, 45min, 1h30m, 2 hours, 30 minutes
- *   deadline  — by | due, then a day and an optional time:
- *                 today | tonight | tomorrow | tmr | mon…sun (next occurrence)
+ *   length    — 2h, 1.5h, 90m, 45 min, 1h30m, 2 hours, 90 minutes,
+ *               an hour, half an hour, an hour and a half, a quarter of an hour
+ *   deadline  — by | due | before, then a day and an optional time, or the day
+ *               alone at the start or the end of the line:
+ *                 today | tonight | tomorrow | tmr | yesterday | mon…sun (next one)
  *                 2026-10-15 | oct 15 | 15 oct | oct 15 2027
  *                 … 9pm | 9:30pm | 21:00   (17:00 when no time is given)
- *   priority  — !high / !h · !med / !m · !low / !l
+ *               "for 2pm" (as in "slides for 2pm meeting") sets 2pm today and
+ *               stays in the title.
+ *   priority  — !high / !h · !med / !m · !low / !l · urgent · asap · high priority
+ *   routine   — daily · every day · weekdays · every mon,thu · every 3 days ·
+ *               every other day · weekly · every 2 weeks on thu, with an
+ *               optional time ("every day 7am": planned around 7)
+ *   hour log  — "log …" at the start, "log hours", track:hours
+ *   one go    — in one go · in one sitting · nosplit · "once" at the end
  *   tags      — #word (repeatable)
  *   settings  — key:value, one per setting (see `PARAMETERS`):
- *                 load: impact: cat: hour: min: max: tedious: setup: urgency: repeat:
+ *                 load: impact: cat: hour: min: max: tedious: setup: urgency: repeat: track:
+ *
+ * The category is guessed from the first word when none is given (call,
+ * email, reply → comms; book, pay, file, pick up → admin), unless the caller
+ * turns that off.
  *
  * A value that can't be read is never guessed at: the token is dropped, the
- * default applies, and `warnings` says so. The import preview shows them.
+ * default applies, and `warnings` says so. Words that look like part of the
+ * grammar but could not be read stay in the title and are listed in `unread`.
  *
  * Pure + timezone-local; `now` injectable for tests.
  */
 import type { LucideIcon } from 'lucide-react';
 
 import type { PriorityTier } from './api';
-import { CalendarDays, Clock, Flame, Leaf, Minus, Repeat, SlidersHorizontal, Tag } from 'lucide-react';
+import type { RepeatRule } from './repeat';
+import { CalendarDays, Clock, Flame, Hourglass, Leaf, Minus, Repeat, SlidersHorizontal, Tag, Timer } from 'lucide-react';
+
+/** What a chip stands for, where a screen needs to find one (the box makes the category chip a button). */
+export type ChipKey = 'length' | 'deadline' | 'priority' | 'tags' | 'repeat' | 'log' | 'oneGo' | 'category' | 'setting';
 
 export interface QuickAddParse {
   title: string;
   estimatedMinutes?: number;
   /** ISO string, or undefined when no deadline phrase found. */
   deadline?: string;
+  /** The deadline is already behind `now`. */
+  pastDeadline?: boolean;
   priorityTier?: PriorityTier;
   tags: string[];
   /** 1..10, as stored (the editor's five levels are 2, 4, 6, 8, 10). */
@@ -41,6 +62,8 @@ export interface QuickAddParse {
   /** 1..10 */
   impact?: number;
   category?: Category;
+  /** The category came from the first word, not from `cat:`. */
+  categoryGuessed?: boolean;
   /** 0..23 */
   preferredHour?: number;
   minChunkMin?: number;
@@ -51,10 +74,23 @@ export interface QuickAddParse {
   setupCost?: number;
   urgencyMult?: number;
   isRecurring?: boolean;
+  /** For a routine: how often it comes round. null (or absent) = every day. */
+  repeat?: RepeatRule | null;
+  /** Done in one sitting, never split into pieces. */
+  oneSitting?: boolean;
+  /** An hour log: no estimate, time is written down as it is spent. */
+  openEnded?: boolean;
   /** Human-readable chips describing what was recognized (for live preview). */
-  chips: Array<{ icon: LucideIcon; label: string }>;
+  chips: Array<{ icon: LucideIcon; label: string; key?: ChipKey }>;
   /** What was typed but could not be used, in words for the person who typed it. */
   warnings: string[];
+  /** Words that look like part of the grammar but were not understood; they stay in the title. */
+  unread: string[];
+}
+
+export interface QuickAddOptions {
+  /** Guess the category from the first word (default true). The importer turns it off. */
+  guessCategory?: boolean;
 }
 
 export type Category = 'deep_work' | 'comms' | 'admin' | 'creative';
@@ -77,6 +113,9 @@ export const PARAMETERS: Array<{ token: string; means: string; values: string; f
   { token: 'repeat:daily', means: 'Daily routine', values: 'daily', fallback: 'one-off' },
 ];
 
+/** Real lines for the box's placeholder and the help line under it. */
+export const QUICK_EXAMPLES = ['call Sam tomorrow 9am', 'essay 2h by fri !high', 'gym 45m every mon,thu', 'log piano'] as const;
+
 /** The same reference as plain text, to keep beside a list or hand to whoever writes it. */
 export const FORMAT_GUIDE = [
   'Focus Guild quest list: one quest per line. Only the title is required.',
@@ -97,12 +136,19 @@ const WEEKDAYS: Record<string, number> = {
   fri: 5, friday: 5,
   sat: 6, saturday: 6,
 };
+const SHORT_DAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 const MONTH_NAMES = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 const MONTH = 'jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?';
-const DAY_WORD = 'today|tonight|tomorrow|tmr|sun(?:day)?|mon(?:day)?|tue(?:s|sday)?|wed(?:nesday)?|thu(?:r|rs|rsday)?|fri(?:day)?|sat(?:urday)?';
+const WEEKDAY = 'sun(?:day)?|mon(?:day)?|tue(?:s|sday)?|wed(?:nesday)?|thu(?:r|rs|rsday)?|fri(?:day)?|sat(?:urday)?';
+const DAY_WORD = `today|tonight|tomorrow|tmr|yesterday|${WEEKDAY}`;
 /** What may follow a token: the input is padded, so there is always something. */
 const EDGE = '(?=[\\s.,!?])';
+/** A time that cannot be a plain number: "9pm", "9 am", "21:00", "9:30pm". */
+const CLOCK = '\\d{1,2}:\\d{2}\\s*(?:am|pm)?|\\d{1,2}\\s*(?:am|pm)';
+/** One weekday, plural allowed ("mondays"), not the start of a longer word. */
+const WD_ONE = `(?:${WEEKDAY})s?(?![a-z])`;
+const DAY_LIST = `${WD_ONE}(?:(?:\\s*[,/&+]\\s*|\\s+and\\s+|\\s+)${WD_ONE})*`;
 
 const LOAD_WORDS: Record<string, number> = { easy: 1, mild: 2, medium: 3, med: 3, hard: 4, brutal: 5 };
 const LOAD_NAMES = ['', 'easy', 'mild', 'medium', 'hard', 'brutal'];
@@ -112,10 +158,16 @@ const CATEGORY_WORDS: Record<string, Category> = {
   admin: 'admin',
   creative: 'creative',
 };
-const CATEGORY_NAMES: Record<Category, string> = { deep_work: 'deep work', comms: 'comms', admin: 'admin', creative: 'creative' };
+export const CATEGORY_NAMES: Record<Category, string> = { deep_work: 'deep work', comms: 'comms', admin: 'admin', creative: 'creative' };
+export const CATEGORY_ORDER: Category[] = ['deep_work', 'comms', 'admin', 'creative'];
+
+/** First words that say what kind of work a line is. */
+const GUESS_COMMS = new Set(['call', 'phone', 'ring', 'email', 'e-mail', 'reply', 'respond', 'message', 'text', 'ping', 'dm']);
+const GUESS_ADMIN = new Set(['book', 'pay', 'file', 'expense', 'expenses', 'renew', 'buy']);
+const GUESS_ADMIN_PAIRS = new Set(['pick up', 'drop off']);
 
 /** Spellings of each setting's key. */
-const KEYS: Record<string, 'load' | 'impact' | 'cat' | 'hour' | 'min' | 'max' | 'tedious' | 'setup' | 'urgency' | 'repeat' | 'priority'> = {
+const KEYS: Record<string, 'load' | 'impact' | 'cat' | 'hour' | 'min' | 'max' | 'tedious' | 'setup' | 'urgency' | 'repeat' | 'priority' | 'track'> = {
   load: 'load', effort: 'load',
   impact: 'impact',
   cat: 'cat', category: 'cat',
@@ -127,12 +179,23 @@ const KEYS: Record<string, 'load' | 'impact' | 'cat' | 'hour' | 'min' | 'max' | 
   urgency: 'urgency', urg: 'urgency',
   repeat: 'repeat', every: 'repeat', recurring: 'repeat',
   pri: 'priority', priority: 'priority',
+  track: 'track', log: 'track',
+};
+
+const NUMBER_WORDS: Record<string, number> = {
+  a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8,
+  ten: 10, fifteen: 15, twenty: 20, thirty: 30, forty: 40, 'forty-five': 45, fifty: 50, sixty: 60, ninety: 90,
 };
 
 function fmtDuration(min: number): string {
   if (min % 60 === 0) return `${min / 60}h`;
   if (min > 60) return `${Math.floor(min / 60)}h ${min % 60}m`;
   return `${min}m`;
+}
+
+/** "Every day 7am" and the like: today's date as the server keys a routine's start. */
+function dayKey(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
 /** "9pm", "9:30pm", "21:00" → hour and minute. A bare "9" is a number, not a time, unless `bare`. */
@@ -158,20 +221,35 @@ function readMinutes(s: string): number | null {
   return Math.round(m[2] && /^h/i.test(m[2]) ? n * 60 : n);
 }
 
-interface When {
-  /** Characters of `rest` the phrase took. */
-  length: number;
-  date: Date | null;
-  timed: boolean;
+/** "mon", "Thursdays" → 0..6. */
+function weekdayNumber(word: string): number | undefined {
+  const w = word.toLowerCase();
+  return WEEKDAYS[w] ?? WEEKDAYS[w.replace(/s$/, '')];
 }
 
-/** The day (and time) at the start of `rest`, or null when it isn't one. */
-function readWhen(rest: string, now: Date): When | null {
-  let day: Date | null = null;
-  let used = 0;
-  let word = '';
-  let dated = false;
+/** "mon, thu and sat" → [1, 4, 6], or null when any piece is not a weekday. */
+function readDayList(s: string): number[] | null {
+  const parts = s.split(/\s*[,/&+]\s*|\s+and\s+|\s+/i).filter(Boolean);
+  const days: number[] = [];
+  for (const p of parts) {
+    const d = weekdayNumber(p);
+    if (d === undefined) return null;
+    if (!days.includes(d)) days.push(d);
+  }
+  return days.length ? days.sort((a, b) => a - b) : null;
+}
 
+interface DayRead {
+  length: number;
+  day: Date | null;
+  /** A calendar date was written (it may not exist: feb 30). */
+  dated: boolean;
+  /** The day word, lower case ("fri", "today"), or '' for a date. */
+  word: string;
+}
+
+/** A day at the start of `rest`, at 17:00, or null when it isn't one. */
+function readDay(rest: string, now: Date): DayRead | null {
   const exact = (y: number, mo: number, d: number) => {
     const at = new Date(y, mo, d, 17, 0, 0, 0);
     // The 30th of February is not the 2nd of March.
@@ -187,38 +265,66 @@ function readWhen(rest: string, now: Date): When | null {
   const monthOf = (s: string) => MONTH_NAMES.indexOf(s.slice(0, 3).toLowerCase());
 
   let m: RegExpExecArray | null;
-  if ((m = new RegExp(`^(\\d{4})-(\\d{1,2})-(\\d{1,2})(?=[\\sT.,!?])`, 'i').exec(rest))) {
-    day = exact(parseInt(m[1]!, 10), parseInt(m[2]!, 10) - 1, parseInt(m[3]!, 10));
-    dated = true;
-  } else if ((m = new RegExp(`^(${MONTH})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(\\d{4}))?${EDGE}`, 'i').exec(rest))) {
-    day = coming(monthOf(m[1]!), parseInt(m[2]!, 10), m[3]);
-    dated = true;
-  } else if ((m = new RegExp(`^(\\d{1,2})(?:st|nd|rd|th)?\\s+(${MONTH})\\.?(?:,?\\s+(\\d{4}))?${EDGE}`, 'i').exec(rest))) {
-    day = coming(monthOf(m[2]!), parseInt(m[1]!, 10), m[3]);
-    dated = true;
-  } else if ((m = new RegExp(`^(${DAY_WORD})${EDGE}`, 'i').exec(rest))) {
-    word = m[1]!.toLowerCase();
-    day = new Date(now);
+  if ((m = /^(\d{4})-(\d{1,2})-(\d{1,2})(?=[\sT.,!?])/i.exec(rest))) {
+    return { length: m[0].length, day: exact(parseInt(m[1]!, 10), parseInt(m[2]!, 10) - 1, parseInt(m[3]!, 10)), dated: true, word: '' };
+  }
+  if ((m = new RegExp(`^(${MONTH})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(\\d{4}))?${EDGE}`, 'i').exec(rest))) {
+    return { length: m[0].length, day: coming(monthOf(m[1]!), parseInt(m[2]!, 10), m[3]), dated: true, word: '' };
+  }
+  if ((m = new RegExp(`^(\\d{1,2})(?:st|nd|rd|th)?\\s+(${MONTH})\\.?(?:,?\\s+(\\d{4}))?${EDGE}`, 'i').exec(rest))) {
+    return { length: m[0].length, day: coming(monthOf(m[2]!), parseInt(m[1]!, 10), m[3]), dated: true, word: '' };
+  }
+  if ((m = new RegExp(`^(${DAY_WORD})${EDGE}`, 'i').exec(rest))) {
+    const word = m[1]!.toLowerCase();
+    const day = new Date(now);
     day.setHours(17, 0, 0, 0);
     if (word === 'tonight') {
       day.setHours(21, 0, 0, 0);
     } else if (word === 'tomorrow' || word === 'tmr') {
       day.setDate(day.getDate() + 1);
+    } else if (word === 'yesterday') {
+      day.setDate(day.getDate() - 1);
     } else if (word !== 'today') {
       let delta = (WEEKDAYS[word]! - day.getDay() + 7) % 7;
       if (delta === 0) delta = 7; // "by fri" on a Friday = NEXT Friday
       day.setDate(day.getDate() + delta);
     }
+    return { length: m[0].length, day, dated: false, word };
   }
-  if (m) used = m[0].length;
+  return null;
+}
+
+interface When {
+  /** Characters of `rest` the phrase took. */
+  length: number;
+  date: Date | null;
+  timed: boolean;
+  /** A day was named (not just a time). */
+  hasDay: boolean;
+}
+
+/** The day and time at the start of `rest` ("fri 9pm", "5pm today", "9pm"), or null when it isn't one. */
+function readWhen(rest: string, now: Date): When | null {
+  let d = readDay(rest, now);
+  let used = d?.length ?? 0;
 
   // An optional time after the day ("fri 9pm", "2026-10-15T21:00", "oct 15 at 9:30pm"), or a time alone.
   const t = new RegExp(`^(?:T|\\s+(?:(?:at|@)\\s*)?)?(\\d{1,2}(?::\\d{2})?\\s*(?:am|pm)?)${EDGE}`, 'i').exec(rest.slice(used));
   const clock = t ? readClock(t[1]!) : null;
-  if (!m && !clock) return null;
   if (clock) used += t![0].length;
-  if (dated && !day) return { length: used, date: null, timed: false };
+  if (!d && clock) {
+    // A day after the time: "5pm today", "9am on fri".
+    const gap = /^\s+(?:on\s+)?/i.exec(rest.slice(used));
+    const after = gap ? readDay(rest.slice(used + gap[0].length), now) : null;
+    if (after && !after.dated) {
+      d = after;
+      used += gap![0].length + after.length;
+    }
+  }
+  if (!d && !clock) return null;
+  if (d?.dated && !d.day) return { length: used, date: null, timed: false, hasDay: true };
 
+  let day = d?.day ?? null;
   if (clock) {
     if (!day) {
       // "by 9pm": today, or tomorrow once that hour has gone.
@@ -228,25 +334,115 @@ function readWhen(rest: string, now: Date): When | null {
     } else {
       day.setHours(clock.hour, clock.minute, 0, 0);
     }
-  } else if (word === 'today' && day!.getTime() <= now.getTime()) {
+  } else if (d?.word === 'today' && day!.getTime() <= now.getTime()) {
     // keep today 17:00; if that's already past, end of today (23:00)
     day!.setHours(23, 0, 0, 0);
   }
-  return { length: used, date: day, timed: clock !== null };
+  return { length: used, date: day, timed: clock !== null, hasDay: d !== null };
 }
 
-export function parseQuickAdd(input: string, now: Date = new Date()): QuickAddParse {
+/** Weekday abbreviations that are also words or names: "Sun Li", "the sat", "SAT prep". */
+const AMBIGUOUS_DAY = /^(sun|sat|wed)$/i;
+const ARTICLE = /^(the|a|an|my|your|our|their|in|of|to|under|for)$/i;
+const isCapitalised = (w: string | undefined) => !!w && /^[A-Z][a-z]/.test(w);
+
+/**
+ * A day with no "by" in front, at the start or the end of what is left of the
+ * line ("expense report fri", "tomorrow 9am call the bank"). In the middle of
+ * a line a day word is too often part of the title to be taken.
+ */
+function readBareWhen(text: string, now: Date): { start: number; length: number; when: When; typed: string } | null {
+  const words = [...text.matchAll(/\S+/g)];
+  for (let i = 0; i < words.length; i += 1) {
+    const at = words[i]!.index!;
+    const when = readWhen(text.slice(at), now);
+    if (!when || !when.hasDay) continue;
+    const after = text.slice(at + when.length);
+    const first = i === 0;
+    const last = after.trim() === '';
+    if (!first && !last) continue;
+    const token = words[i]![0].replace(/[.,!?]+$/, '');
+    if (AMBIGUOUS_DAY.test(token)) {
+      // "SAT", "WED": an acronym. "Sun Li": a name. "the sat": a noun.
+      if (token === token.toUpperCase()) continue;
+      const prev = words[i - 1]?.[0];
+      const next = words[i + 1]?.[0];
+      if (isCapitalised(token) && (isCapitalised(prev) || isCapitalised(next))) continue;
+      if (prev && ARTICLE.test(prev)) continue;
+    }
+    let start = at;
+    // "on fri", "next mon", "this thu": the little word goes too.
+    const lead = i > 0 ? words[i - 1]! : null;
+    if (lead && /^(on|next|this)$/i.test(lead[0])) start = lead.index!;
+    return { start, length: at + when.length - start, when, typed: text.slice(start, at + when.length).trim() };
+  }
+  return null;
+}
+
+/** A routine's rule from a `repeat:` value: "daily", "weekly", "mon,thu", "3d", "2w:thu". */
+function readRepeatValue(v: string, now: Date): RepeatRule | null | 'off' | undefined {
+  if (/^(daily|day|everyday|yes|true|1d)$/.test(v)) return null;
+  if (/^(no|none|never|false|off)$/.test(v)) return 'off';
+  if (/^(weekly|week|1w)$/.test(v)) return { kind: 'weekly', days: [now.getDay()] };
+  if (v === 'weekdays') return { kind: 'weekly', days: [1, 2, 3, 4, 5] };
+  if (v === 'weekends') return { kind: 'weekly', days: [0, 6] };
+  let m = /^(\d+)(?:d|days?)?$/.exec(v);
+  if (m) return intervalRule(parseInt(m[1]!, 10), now);
+  m = /^(\d+)w(?:eeks?)?(?::(.+))?$/.exec(v);
+  if (m) {
+    const days = m[2] ? readDayList(m[2]) : [now.getDay()];
+    return days ? weeklyRule(days, parseInt(m[1]!, 10), now) : undefined;
+  }
+  const days = readDayList(v);
+  return days ? weeklyRule(days, 1, now) : undefined;
+}
+
+function intervalRule(every: number, now: Date): RepeatRule | null | undefined {
+  if (every === 1) return null;
+  if (every < 2 || every > 90) return undefined;
+  return { kind: 'interval', every, from: dayKey(now) };
+}
+
+function weeklyRule(days: number[], every: number, now: Date): RepeatRule | null | undefined {
+  if (every < 1 || every > 4) return undefined;
+  if (every === 1) return days.length === 7 ? null : { kind: 'weekly', days };
+  return { kind: 'weekly', days, every, from: dayKey(now) };
+}
+
+function describeRule(rule: RepeatRule | null): string {
+  if (!rule) return 'daily';
+  if (rule.kind === 'interval') return `every ${rule.every} days`;
+  const weekdays = rule.days.length === 5 && [1, 2, 3, 4, 5].every((d) => rule.days.includes(d));
+  const weekend = rule.days.length === 2 && rule.days.includes(0) && rule.days.includes(6);
+  const days = weekdays ? 'weekday' : weekend ? 'weekend' : [...rule.days].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7)).map((d) => SHORT_DAY[d]).join(', ');
+  return (rule.every ?? 1) > 1 ? `every ${rule.every} weeks: ${days}` : `every ${days}`;
+}
+
+export function parseQuickAdd(input: string, now: Date = new Date(), options: QuickAddOptions = {}): QuickAddParse {
   let text = ` ${input} `; // pad so \s-anchored patterns hit at string edges
   const chips: QuickAddParse['chips'] = [];
   const warnings: string[] = [];
-  const out: QuickAddParse = { title: '', tags: [], chips, warnings };
+  const unread: string[] = [];
+  const out: QuickAddParse = { title: '', tags: [], chips, warnings, unread };
   const cut = (start: number, length: number) => {
     text = `${text.slice(0, start)} ${text.slice(start + length)}`;
   };
-
-  // ── deadline ── (first, so "by fri 9pm" and "due:2026-10-15" are whole before anything else reads them)
-  const lead = /\s(?:by|due)(?:\s+|:\s*)/gi;
   let timed = false;
+  let deadlineTyped = '';
+  /** A time that set the deadline but stays in the title ("for 2pm meeting"). */
+  let keptClock = '';
+  const setDeadline = (when: When, typed: string) => {
+    if (!when.date) {
+      warnings.push(`"${typed}" isn't a real date, so no deadline was set`);
+      return;
+    }
+    out.deadline = when.date.toISOString();
+    timed = when.timed;
+    deadlineTyped = typed;
+  };
+
+  // ── deadline after by / due / before ── (first, so "by fri 9pm" and "due:2026-10-15" are whole before anything else reads them)
+  const lead = /\s(?:by|due|before)(?:\s+|:\s*)/gi;
   for (let m = lead.exec(text); m; m = lead.exec(text)) {
     const from = m.index + m[0].length;
     const when = readWhen(text.slice(from), now);
@@ -262,34 +458,98 @@ export function parseQuickAdd(input: string, now: Date = new Date()): QuickAddPa
     }
     const typed = text.slice(from, from + when.length).trim();
     cut(m.index, m[0].length + when.length);
-    if (!when.date) {
-      warnings.push(`"${typed}" isn't a real date, so no deadline was set`);
-    } else {
-      out.deadline = when.date.toISOString();
-      timed = when.timed;
-      if (when.date.getTime() < now.getTime()) warnings.push(`The deadline "${typed}" has already passed`);
-    }
+    setDeadline(when, typed);
     break;
   }
 
-  // ── duration ──
-  const dur = new RegExp(`\\s(\\d+(?:[.,]\\d+)?)\\s*h(?:ours?|rs?)?(?:\\s*(\\d{1,2})\\s*m(?:in(?:ute)?s?)?)?${EDGE}`, 'i').exec(text);
-  const durM = new RegExp(`\\s(\\d+)\\s*m(?:in(?:ute)?s?)?${EDGE}`, 'i').exec(text);
-  if (dur) {
-    const min = parseFloat(dur[1]!.replace(',', '.')) * 60 + (dur[2] ? parseInt(dur[2], 10) : 0);
-    out.estimatedMinutes = Math.max(5, Math.round(min));
-    cut(dur.index, dur[0].length);
-  } else if (durM) {
-    out.estimatedMinutes = Math.max(5, parseInt(durM[1]!, 10));
-    cut(durM.index, durM[0].length);
+  // ── routine ── before the bare days, so "every mon" is a rhythm and not a deadline.
+  const AT = `(?:\\s+(?:at\\s+|@\\s*)?(${CLOCK}))?`;
+  const routines: Array<{ re: RegExp; rule: (m: RegExpExecArray) => RepeatRule | null | undefined; adjective?: boolean }> = [
+    { re: new RegExp(`\\severy\\s+(\\d+)\\s+weeks?(?:\\s+on\\s+(${DAY_LIST}))?${AT}${EDGE}`, 'i'), rule: (m) => { const days = m[2] ? readDayList(m[2]) : [now.getDay()]; return days ? weeklyRule(days, parseInt(m[1]!, 10), now) : undefined; } },
+    { re: new RegExp(`\\severy\\s+other\\s+week(?:\\s+on\\s+(${DAY_LIST}))?${AT}${EDGE}`, 'i'), rule: (m) => weeklyRule(m[1] ? readDayList(m[1]) ?? [now.getDay()] : [now.getDay()], 2, now) },
+    { re: new RegExp(`\\severy\\s+other\\s+day${AT}${EDGE}`, 'i'), rule: () => intervalRule(2, now) },
+    { re: new RegExp(`\\severy\\s+(\\d+)\\s+days?${AT}${EDGE}`, 'i'), rule: (m) => intervalRule(parseInt(m[1]!, 10), now) },
+    { re: new RegExp(`\\s(?:every\\s+weekday|(?:on\\s+)?weekdays)${AT}${EDGE}`, 'i'), rule: () => ({ kind: 'weekly', days: [1, 2, 3, 4, 5] }) },
+    { re: new RegExp(`\\s(?:every\\s+weekend|(?:on\\s+)?weekends)${AT}${EDGE}`, 'i'), rule: () => ({ kind: 'weekly', days: [0, 6] }) },
+    { re: new RegExp(`\\s(?:every\\s+(?:single\\s+)?day|everyday|daily)${AT}${EDGE}`, 'i'), rule: () => null, adjective: true },
+    { re: new RegExp(`\\s(?:every\\s+week|weekly)(?:\\s+on\\s+(${DAY_LIST}))?${AT}${EDGE}`, 'i'), rule: (m) => weeklyRule(m[1] ? readDayList(m[1]) ?? [now.getDay()] : [now.getDay()], 1, now), adjective: true },
+    { re: new RegExp(`\\severy\\s+(${DAY_LIST})${AT}${EDGE}`, 'i'), rule: (m) => { const days = readDayList(m[1]!); return days ? weeklyRule(days, 1, now) : undefined; } },
+  ];
+  for (const r of routines) {
+    const m = r.re.exec(text);
+    if (!m) continue;
+    const rule = r.rule(m);
+    const typed = m[0].trim();
+    if (rule === undefined) {
+      warnings.push(`"${typed}" isn't a rhythm a routine can have (every 2 to 90 days, or every 1 to 4 weeks), so it stayed a one-off`);
+      cut(m.index, m[0].length);
+      break;
+    }
+    out.isRecurring = true;
+    out.repeat = rule;
+    const time = m[m.length - 1];
+    const clock = time ? readClock(time) : null;
+    if (clock) out.preferredHour = clock.hour;
+    // "Daily journaling": the word is part of the name as well as the rhythm.
+    const firstWord = text.slice(0, m.index).trim() === '';
+    if (!(r.adjective && firstWord && /^\s?\S+$/.test(m[0]))) cut(m.index, m[0].length);
+    break;
+  }
+
+  // ── hour log ── "log piano" at the start, "log hours" / "track hours" anywhere.
+  const logPhrase = /\s(?:log|track)\s+(?:hours|time)(?=[\s.,!?])/i.exec(text);
+  if (logPhrase) {
+    out.openEnded = true;
+    cut(logPhrase.index, logPhrase[0].length);
+  } else {
+    const leading = /^\s+(log)\s+(?!(?:in|into|out|off|on|onto|the|a)\b)(?=\S)/i.exec(text);
+    if (leading) {
+      out.openEnded = true;
+      cut(0, leading[0].length);
+    }
+  }
+
+  // ── in one go ──
+  const oneGo = /\s(?:in\s+one\s+(?:go|sitting)|one\s+sitting|no\s?split)(?=[\s.,!?])/i.exec(text) ?? /\sonce(?=[.,!?]?\s*$)/i.exec(text);
+  if (oneGo) {
+    out.oneSitting = true;
+    cut(oneGo.index, oneGo[0].length);
+  }
+
+  // ── duration ── written as numbers ("2h", "90 min", "1h30m") or words ("half an hour", "an hour").
+  const FOR = '(?:\\s+for)?';
+  const durations: Array<{ re: RegExp; minutes: (m: RegExpExecArray) => number }> = [
+    { re: new RegExp(`${FOR}\\s(?:an?|one)\\s+hour\\s+and\\s+a\\s+half${EDGE}`, 'i'), minutes: () => 90 },
+    { re: new RegExp(`${FOR}\\s(\\d+|an?|one|two|three|four)\\s+and\\s+a\\s+half\\s+hours?${EDGE}`, 'i'), minutes: (m) => ((NUMBER_WORDS[m[1]!.toLowerCase()] ?? parseInt(m[1]!, 10)) * 60) + 30 },
+    { re: new RegExp(`${FOR}\\s(?:half\\s+an?\\s+hour|half\\s+hour|half-hour)${EDGE}`, 'i'), minutes: () => 30 },
+    { re: new RegExp(`${FOR}\\s(?:a\\s+)?quarter\\s+(?:of\\s+)?(?:an?\\s+)?hour${EDGE}`, 'i'), minutes: () => 15 },
+    { re: new RegExp(`${FOR}\\s(\\d+(?:[.,]\\d+)?)\\s*h(?:ours?|rs?)?(?:\\s*(\\d{1,2})\\s*m(?:in(?:ute)?s?)?|(\\d{1,2})(?=[\\s.,!?]))?${EDGE}`, 'i'), minutes: (m) => parseFloat(m[1]!.replace(',', '.')) * 60 + (m[2] ? parseInt(m[2], 10) : m[3] ? parseInt(m[3], 10) : 0) },
+    { re: new RegExp(`${FOR}\\s(an?|one|two|three|four|five|six|seven|eight)\\s+hours?${EDGE}`, 'i'), minutes: (m) => NUMBER_WORDS[m[1]!.toLowerCase()]! * 60 },
+    { re: new RegExp(`${FOR}\\s(\\d+)\\s*m(?:in(?:ute)?s?)?${EDGE}`, 'i'), minutes: (m) => parseInt(m[1]!, 10) },
+    { re: new RegExp(`${FOR}\\s(ten|fifteen|twenty|thirty|forty-five|forty|fifty|sixty|ninety)\\s+min(?:ute)?s${EDGE}`, 'i'), minutes: (m) => NUMBER_WORDS[m[1]!.toLowerCase()]! },
+  ];
+  for (const d of durations) {
+    const m = d.re.exec(text);
+    if (!m) continue;
+    const min = Math.round(d.minutes(m));
+    cut(m.index, m[0].length);
+    if (min < 1) warnings.push(`"${m[0].trim()}" isn't a length of time, so the default (30m) was kept`);
+    else out.estimatedMinutes = Math.max(5, min);
+    break;
   }
 
   // ── priority ──
-  const pri = new RegExp(`\\s!(high|medium|med|low|h|m|l)${EDGE}`, 'i').exec(text);
+  const pri = new RegExp(`\\s!(high|medium|med|low|urgent|asap|h|m|l)${EDGE}`, 'i').exec(text);
   if (pri) {
-    const p = pri[1]!.toLowerCase()[0];
-    out.priorityTier = p === 'h' ? 'HIGH' : p === 'l' ? 'LOW' : 'MED';
+    const p = pri[1]!.toLowerCase();
+    out.priorityTier = p === 'urgent' || p === 'asap' || p[0] === 'h' ? 'HIGH' : p[0] === 'l' ? 'LOW' : 'MED';
     cut(pri.index, pri[0].length);
+  } else {
+    const word = /\s(urgent|asap|(?:high|top)\s+priority|low\s+priority)(?=[\s.,!?:])/i.exec(text);
+    if (word) {
+      out.priorityTier = /^low/i.test(word[1]!) ? 'LOW' : 'HIGH';
+      cut(word.index, word[0].length + (text[word.index + word[0].length] === ':' ? 1 : 0));
+    }
   }
 
   // ── settings ── key:value. Read right to left, so cutting one out doesn't
@@ -336,9 +596,19 @@ export function parseQuickAdd(input: string, now: Date = new Date()): QuickAddPa
       if (Number.isFinite(num) && num >= 0.5 && num <= 3) out.urgencyMult = num;
       else bad('between 0.5 and 3');
     } else if (key === 'repeat') {
-      if (/^(daily|day|yes|true)$/.test(v)) out.isRecurring = true;
-      else if (/^(no|none|never|false)$/.test(v)) out.isRecurring = false;
-      else bad('"daily" (the only repeat there is)');
+      const rule = readRepeatValue(v, now);
+      if (rule === 'off') {
+        out.isRecurring = false;
+        delete out.repeat;
+      } else if (rule === undefined) {
+        bad('a repeat such as daily, weekly, mon,thu, 3d (every 3 days) or 2w:thu (every 2 weeks)');
+      } else {
+        out.isRecurring = true;
+        out.repeat = rule;
+      }
+    } else if (key === 'track') {
+      if (/^(hours?|time|yes|true)$/.test(v)) out.openEnded = true;
+      else bad('"track:hours"');
     } else if (!pri) {
       const p = v[0];
       if (/^(high|h|medium|med|m|low|l)$/.test(v)) out.priorityTier = p === 'h' ? 'HIGH' : p === 'l' ? 'LOW' : 'MED';
@@ -359,8 +629,94 @@ export function parseQuickAdd(input: string, now: Date = new Date()): QuickAddPa
   }
   if (out.tags.length > 0) text = text.replace(/\s#[\w-]+/g, ' ');
 
+  // ── "for 2pm meeting": the meeting's time is the deadline, and stays part of the name ──
+  if (!out.deadline) {
+    const forClock = new RegExp(`\\sfor\\s+(${CLOCK})${EDGE}`, 'i').exec(text);
+    const clock = forClock ? readClock(forClock[1]!) : null;
+    if (forClock && clock) {
+      const when = readWhen(forClock[1]!.replace(/\s+/g, '') + ' ', now);
+      if (when?.date) {
+        setDeadline(when, forClock[1]!);
+        keptClock = forClock[1]!;
+      }
+    }
+  }
+
+  // ── a day with no "by": at the start or the end of what is left ──
+  if (!out.deadline) {
+    const bare = readBareWhen(text, now);
+    if (bare) {
+      cut(bare.start, bare.length);
+      setDeadline(bare.when, bare.typed);
+    }
+  }
+
+  // ── what kind of quest it is decides what it can carry ──
+  if (out.openEnded) {
+    if (out.estimatedMinutes !== undefined) {
+      warnings.push(`An hour log has no estimate, so "${fmtDuration(out.estimatedMinutes)}" was left out`);
+      delete out.estimatedMinutes;
+    }
+    if (out.deadline) {
+      warnings.push(`An hour log has no deadline, so "${deadlineTyped}" was left out`);
+      delete out.deadline;
+    }
+    if (out.isRecurring) {
+      warnings.push("An hour log can't also be a routine, so the repeat was left out");
+      delete out.isRecurring;
+      delete out.repeat;
+    }
+    if (out.oneSitting) {
+      warnings.push('An hour log is never planned, so "in one go" was left out');
+      delete out.oneSitting;
+    }
+  } else if (out.isRecurring) {
+    if (out.deadline) {
+      if (timed && out.preferredHour === undefined) {
+        // "standup every mon 9am" is a time of day, not a deadline.
+        out.preferredHour = new Date(out.deadline).getHours();
+      } else {
+        warnings.push(`A routine has no deadline, so "${deadlineTyped}" was left out`);
+      }
+      delete out.deadline;
+    }
+    if (out.oneSitting) {
+      warnings.push('A routine is always planned as one block, so "in one go" was left out');
+      delete out.oneSitting;
+    }
+  }
+  if (out.deadline && new Date(out.deadline).getTime() < now.getTime()) {
+    out.pastDeadline = true;
+    warnings.push(`The deadline "${deadlineTyped}" has already passed`);
+  }
+
+  out.title = text.replace(/\s+/g, ' ').trim();
+
+  // ── the category, guessed from the first word when none was given ──
+  if (out.category === undefined && options.guessCategory !== false) {
+    const [first = '', second = ''] = out.title.toLowerCase().split(' ').map((w) => w.replace(/[.,!?:]+$/, ''));
+    const guess = GUESS_COMMS.has(first) ? 'comms' : GUESS_ADMIN.has(first) || GUESS_ADMIN_PAIRS.has(`${first} ${second}`) ? 'admin' : undefined;
+    // A word alone is a title ("Call"), not a kind of work.
+    if (guess && out.title.includes(' ')) {
+      out.category = guess;
+      out.categoryGuessed = true;
+    }
+  }
+
+  // ── words that look like the grammar but were not understood: they stay, and are named ──
+  const left = ` ${out.title} `;
+  const seen = (s: string) => {
+    if (!unread.includes(s)) unread.push(s);
+  };
+  for (const m of left.matchAll(/(?<=\s)!\S+/g)) seen(m[0]);
+  for (const m of left.matchAll(new RegExp(`(?<=\\s)(${CLOCK})(?=[\\s.,!?])`, 'gi'))) if (m[0] !== keptClock) seen(m[0]);
+  // Day words, written small (a capital "Sun" or "Friday" is too often a name), not the ones that are also words.
+  for (const m of left.matchAll(/(?<=\s)(today|tonight|tomorrow|tmr|yesterday|monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|tues|thu|thur|thurs|fri)(?=[\s.,!?])/g)) seen(m[0]);
+  for (const m of left.matchAll(/(?<=\s)every\s+(?:\d+\s*\S*|other\s+\S+|fortnight|month\S*|year\S*)/gi)) seen(m[0].trim());
+
   // ── chips: one per thing recognised, read off the result so they cannot disagree with it ──
-  if (out.estimatedMinutes) chips.push({ icon: Clock, label: fmtDuration(out.estimatedMinutes) });
+  if (out.openEnded) chips.push({ icon: Hourglass, label: 'hour log', key: 'log' });
+  if (out.estimatedMinutes) chips.push({ icon: Clock, label: fmtDuration(out.estimatedMinutes), key: 'length' });
   if (out.deadline) {
     const d = new Date(out.deadline);
     chips.push({
@@ -372,27 +728,28 @@ export function parseQuickAdd(input: string, now: Date = new Date()): QuickAddPa
         ...(d.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {}),
         ...(timed ? { hour: 'numeric', minute: '2-digit' } : {}),
       }),
+      key: 'deadline',
     });
   }
   if (out.priorityTier) {
-    chips.push({ icon: out.priorityTier === 'HIGH' ? Flame : out.priorityTier === 'LOW' ? Leaf : Minus, label: out.priorityTier.toLowerCase() });
+    chips.push({ icon: out.priorityTier === 'HIGH' ? Flame : out.priorityTier === 'LOW' ? Leaf : Minus, label: out.priorityTier.toLowerCase(), key: 'priority' });
   }
-  if (out.tags.length > 0) chips.push({ icon: Tag, label: out.tags.map((t) => `#${t}`).join(' ') });
-  if (out.isRecurring) chips.push({ icon: Repeat, label: 'daily' });
-  const settings = [
-    out.mentalLoad !== undefined && `load ${LOAD_NAMES[out.mentalLoad / 2]}`,
-    out.impact !== undefined && `impact ${out.impact}`,
-    out.category !== undefined && CATEGORY_NAMES[out.category],
-    out.preferredHour !== undefined && `around ${String(out.preferredHour).padStart(2, '0')}:00`,
-    out.minChunkMin !== undefined && `sessions from ${fmtDuration(out.minChunkMin)}`,
-    out.maxChunkMin !== undefined && `sessions up to ${fmtDuration(out.maxChunkMin)}`,
-    out.tediousness !== undefined && `tedious ${Math.round(out.tediousness * 100)}%`,
-    out.setupCost !== undefined && `setup ${Math.round(out.setupCost * 100)}%`,
-    out.urgencyMult !== undefined && `urgency ${out.urgencyMult}×`,
-  ].filter((s): s is string => typeof s === 'string');
-  for (const label of settings) chips.push({ icon: SlidersHorizontal, label });
+  if (out.tags.length > 0) chips.push({ icon: Tag, label: out.tags.map((t) => `#${t}`).join(' '), key: 'tags' });
+  if (out.isRecurring) chips.push({ icon: Repeat, label: describeRule(out.repeat ?? null), key: 'repeat' });
+  if (out.oneSitting) chips.push({ icon: Timer, label: 'in one go', key: 'oneGo' });
+  const settings: Array<[string | false, ChipKey]> = [
+    [out.mentalLoad !== undefined && `load ${LOAD_NAMES[out.mentalLoad / 2]}`, 'setting'],
+    [out.impact !== undefined && `impact ${out.impact}`, 'setting'],
+    [out.category !== undefined && CATEGORY_NAMES[out.category], 'category'],
+    [out.preferredHour !== undefined && `around ${String(out.preferredHour).padStart(2, '0')}:00`, 'setting'],
+    [out.minChunkMin !== undefined && `sessions from ${fmtDuration(out.minChunkMin)}`, 'setting'],
+    [out.maxChunkMin !== undefined && `sessions up to ${fmtDuration(out.maxChunkMin)}`, 'setting'],
+    [out.tediousness !== undefined && `tedious ${Math.round(out.tediousness * 100)}%`, 'setting'],
+    [out.setupCost !== undefined && `setup ${Math.round(out.setupCost * 100)}%`, 'setting'],
+    [out.urgencyMult !== undefined && `urgency ${out.urgencyMult}×`, 'setting'],
+  ];
+  for (const [label, key] of settings) if (typeof label === 'string') chips.push({ icon: SlidersHorizontal, label, key });
 
-  out.title = text.replace(/\s+/g, ' ').trim();
   return out;
 }
 
@@ -418,5 +775,9 @@ export function questFields(p: QuickAddParse) {
     ...(p.setupCost !== undefined ? { setupCost: p.setupCost } : {}),
     ...(p.urgencyMult !== undefined ? { urgencyMult: p.urgencyMult } : {}),
     ...(p.isRecurring ? { isRecurring: true } : {}),
+    // No rule means every day, which is what the server does when none is sent.
+    ...(p.isRecurring && p.repeat ? { repeat: p.repeat } : {}),
+    ...(p.oneSitting ? { oneSitting: true } : {}),
+    ...(p.openEnded ? { openEnded: true } : {}),
   };
 }

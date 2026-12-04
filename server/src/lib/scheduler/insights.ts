@@ -119,6 +119,27 @@ export interface HoursSuggestion {
   reason: string;
 }
 
+/**
+ * One insight with what it is about, so the client can act on it by kind
+ * rather than by matching words in the sentence (NV8: the Route linked
+ * "Stragglers" only when the text said "overdue", and the server's text said
+ * "past their deadlines", so the link never showed).
+ *
+ *   overdue        quests past their deadline, not in the plan (`count` of them): link to Stragglers (/rescue)
+ *   working_hours  the working hours leave no time: link to Settings
+ *   routines       routines take half the day or more
+ *   backlog        undated quests that will take weeks (`count`: weeks, or absent when they get no time)
+ *   calibration    estimates are being stretched (or shrunk) from finished quests
+ */
+export type InsightKind = 'overdue' | 'working_hours' | 'routines' | 'backlog' | 'calibration';
+
+export interface InsightItem {
+  kind: InsightKind;
+  /** The same sentence as in `notes`. */
+  text: string;
+  count?: number;
+}
+
 export interface PlanInsights {
   overdue: Array<{ id: string; title: string; daysOverdue: number }>;
   /** Average minutes per plan day. */
@@ -128,6 +149,8 @@ export interface PlanInsights {
   calibration: Calibration | null;
   /** Ready-to-show sentences, most important first. */
   notes: string[];
+  /** The same sentences, in the same order, each with its kind (and a count where it has one). */
+  items: InsightItem[];
 }
 
 export interface InsightInput {
@@ -206,12 +229,13 @@ export function computeInsights(input: InsightInput): PlanInsights {
   const tz = config.tzOffsetMin ?? 0;
   const today = userMidnightUtc(now, tz);
   const days = config.horizonDays;
-  const notes: string[] = [];
+  const items: InsightItem[] = [];
+  const say = (kind: InsightKind, text: string, count?: number) => items.push({ kind, text, ...(count !== undefined ? { count } : {}) });
 
   // Hours nothing can be planned in. Settings refuses them now, but a saved
   // "18:00–18:00" from before would still give an empty plan with no reason.
   if (windowHours(config.workingHours) <= 0)
-    notes.push('Your working hours start and end at the same time, so nothing can be planned. Change them in Settings.');
+    say('working_hours', 'Your working hours start and end at the same time, so nothing can be planned. Change them in Settings.');
 
   // Overdue: the planner can't schedule past a deadline, so these vanish.
   const overdue = quests
@@ -219,10 +243,12 @@ export function computeInsights(input: InsightInput): PlanInsights {
     .map((q) => ({ id: q.id, title: q.title, daysOverdue: Math.max(0, Math.floor((now - q.deadline!.getTime()) / DAY)) }))
     .sort((a, b) => b.daysOverdue - a.daysOverdue);
   if (overdue.length) {
-    notes.push(
+    say(
+      'overdue',
       overdue.length === 1
         ? `"${overdue[0]!.title}" is past its deadline and isn't in the plan. Give it a new date in Stragglers.`
         : `${overdue.length} quests are past their deadlines and aren't in the plan. Give them new dates in Stragglers.`,
+      overdue.length,
     );
   }
 
@@ -248,7 +274,8 @@ export function computeInsights(input: InsightInput): PlanInsights {
     quests: Math.round(questMin / days),
   };
   if (capacity.working > 0 && capacity.routines >= capacity.working * 0.5) {
-    notes.push(
+    say(
+      'routines',
       `Daily routines take ${hours(capacity.routines)} of your ${hours(capacity.working)} day, leaving about ${hours(capacity.quests)} for quests.`,
     );
   }
@@ -261,22 +288,25 @@ export function computeInsights(input: InsightInput): PlanInsights {
   const weeksToClear = plannedThisWeekMin > 0 ? Math.ceil(undatedMin / plannedThisWeekMin) : null;
   const backlog = undatedMin > 0 ? { undatedMin, plannedThisWeekMin, weeksToClear } : null;
   if (backlog && undatedMin >= 10 * 60 && (weeksToClear === null || weeksToClear >= 3)) {
-    notes.push(
+    say(
+      'backlog',
       weeksToClear === null
         ? `${hours(undatedMin)} of undated quests have no time this week. Give the important ones a date, or let some go.`
         : `At this pace your ${hours(undatedMin)} of undated quests take about ${weeksToClear} weeks. Give the important ones a date, or let some go.`,
+      weeksToClear ?? undefined,
     );
   }
 
   const hoursSuggestion = suggestWorkingHours(calendarBlocks, config, now);
 
   if (calibration && calibration.global !== 1) {
-    notes.push(
+    say(
+      'calibration',
       calibration.global > 1
         ? `Quests have been running to about ${calibration.global}× your estimates (from ${calibration.sample} finished), so the plan allows for that.`
         : `Even your slower quests take about ${calibration.global}× your estimates (from ${calibration.sample} finished): you're faster than you think.`,
     );
   }
 
-  return { overdue, capacity, backlog, hoursSuggestion, calibration, notes };
+  return { overdue, capacity, backlog, hoursSuggestion, calibration, notes: items.map((i) => i.text), items };
 }

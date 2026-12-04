@@ -1,0 +1,164 @@
+/**
+ * The Route's decisions, as plain functions so they can be tested:
+ *
+ *   - whether opening the Route should re-plan (only when the plan is out of
+ *     date: from another day, or a stop ahead belongs to a quest that is
+ *     finished, gone or put off), never on every visit;
+ *   - which stop is next, and what to say when a re-plan moves it;
+ *   - how a past stop reads (Done or Missed), and which missed stops still
+ *     need fitting back in;
+ *   - the line that says what the time available now is.
+ */
+
+import type { AvailableTime, Quest, ScheduleBlock } from '../lib/api';
+
+type QuestLookup = Record<string, Pick<Quest, 'status' | 'title'> | undefined>;
+
+const MIN = 60_000;
+/** A next stop that moves less than this is not worth a word. */
+export const MOVE_WORTH_SAYING_MIN = 30;
+
+function startOfLocalDay(ms: number): number {
+  const d = new Date(ms);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+}
+
+function nextLocalMidnight(ms: number): number {
+  const d = new Date(startOfLocalDay(ms));
+  d.setDate(d.getDate() + 1);
+  return d.getTime();
+}
+
+const startMs = (b: Pick<ScheduleBlock, 'start'>) => Date.parse(b.start);
+const endMs = (b: Pick<ScheduleBlock, 'end'>) => Date.parse(b.end);
+
+export type OpenReplanReason = 'new-day' | 'finished' | 'gone' | 'put-off';
+
+/**
+ * Should opening the Route re-plan? Only when what is on screen is no longer
+ * true: the plan was made on another day, or a stop still ahead belongs to a
+ * quest that is finished, deleted, or put off until tomorrow. A finished
+ * quest's past stops do not count (they stay on the board as Done), so a
+ * plan is not rebuilt on every visit after the first tick.
+ */
+export function replanReasonOnOpen(input: {
+  schedule: ScheduleBlock[];
+  quests: QuestLookup;
+  generatedAt: string | null;
+  now: number;
+}): OpenReplanReason | null {
+  const { schedule, quests, generatedAt, now } = input;
+  if (schedule.length === 0) return null;
+  const made = generatedAt ? Date.parse(generatedAt) : NaN;
+  if (!Number.isFinite(made) || made < startOfLocalDay(now)) return 'new-day';
+  const tomorrow = nextLocalMidnight(now);
+  // With no quest rows at all (an answer without them) nothing can be called gone.
+  const known = Object.keys(quests).length > 0;
+  let reason: OpenReplanReason | null = null;
+  for (const b of schedule) {
+    if (b.type !== 'work' || !b.taskId || endMs(b) <= now) continue;
+    const q = quests[b.taskId];
+    if (!q) {
+      if (known) return 'gone';
+      continue;
+    }
+    if (q.status === 'COMPLETE') return 'finished';
+    // Put off: it may sit on tomorrow's board, just not on today's.
+    if (q.status === 'NOT_TODAY' && startMs(b) < tomorrow) reason = 'put-off';
+  }
+  return reason;
+}
+
+/** The stop to do now or next: the first quest block that has not ended. */
+export function nextStop(schedule: ScheduleBlock[], now: number): ScheduleBlock | null {
+  let best: ScheduleBlock | null = null;
+  for (const b of schedule) {
+    if (b.type !== 'work' || endMs(b) <= now) continue;
+    if (!best || startMs(b) < startMs(best)) best = b;
+  }
+  return best;
+}
+
+function clock(ms: number): string {
+  return new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+}
+
+/**
+ * What to say after a re-plan: "Plan updated", and when the next stop
+ * changed, which one it is now and when.
+ */
+export function replanNotice(
+  before: ScheduleBlock | null,
+  after: ScheduleBlock | null,
+  quests: QuestLookup,
+): string {
+  const title = (b: ScheduleBlock) => (b.taskId ? quests[b.taskId]?.title : undefined) ?? 'a quest';
+  if (!after) return before ? 'Plan updated. Nothing more is planned for now.' : 'Plan updated';
+  if (!before || before.taskId !== after.taskId) {
+    return `Plan updated. Next stop: ${title(after)} at ${clock(startMs(after))}.`;
+  }
+  if (Math.abs(startMs(after) - startMs(before)) >= MOVE_WORTH_SAYING_MIN * MIN) {
+    return `Plan updated. ${title(after)} moved from ${clock(startMs(before))} to ${clock(startMs(after))}.`;
+  }
+  return 'Plan updated';
+}
+
+export type PastOutcome = 'done' | 'missed';
+
+/**
+ * How a past quest stop reads: Done when its quest is finished, Missed when
+ * it is still open. Null for anything else (a round, a break, a stop that
+ * has not ended, a quest the plan no longer knows), which keeps the clock's
+ * word. A stop the member started a timer on is not called missed.
+ */
+export function pastOutcome(
+  block: ScheduleBlock,
+  quest: Pick<Quest, 'status'> | null | undefined,
+  now: number,
+  opts: { startedBlockId?: string | null; timingQuestId?: string | null } = {},
+): PastOutcome | null {
+  if (block.type !== 'work' || !block.taskId || endMs(block) > now || !quest) return null;
+  if (quest.status === 'COMPLETE') return 'done';
+  if (block.id === opts.startedBlockId || block.taskId === opts.timingQuestId) return null;
+  return 'missed';
+}
+
+/**
+ * Today's missed stops that the plan has not yet found a new time for: past,
+ * missed, and their quest still current with nothing planned ahead.
+ */
+export function missedStops(
+  schedule: ScheduleBlock[],
+  quests: QuestLookup,
+  now: number,
+  opts: { startedBlockId?: string | null; timingQuestId?: string | null } = {},
+): { count: number; minutes: number; blocks: ScheduleBlock[] } {
+  const today = startOfLocalDay(now);
+  const ahead = new Set(schedule.filter((b) => b.type === 'work' && b.taskId && endMs(b) > now).map((b) => b.taskId));
+  const blocks = schedule.filter((b) => {
+    if (startMs(b) < today || !b.taskId) return false;
+    const q = quests[b.taskId];
+    if (!q || q.status === 'NOT_TODAY') return false;
+    return pastOutcome(b, q, now, opts) === 'missed' && !ahead.has(b.taskId);
+  });
+  return { count: blocks.length, minutes: blocks.reduce((s, b) => s + b.durationMin, 0), blocks };
+}
+
+/** "4h", "1h 30m", "45m", "None". */
+export function spellMinutes(minutes: number): string {
+  if (minutes <= 0) return 'None';
+  const h = Math.floor(minutes / 60);
+  const m = Math.round(minutes % 60);
+  return [h ? `${h}h` : '', m ? `${m}m` : ''].filter(Boolean).join(' ');
+}
+
+/** "Plan updated: 4h until 9:00 PM", from the time available the plan was made with. */
+export function availableText(available: AvailableTime | null | undefined): string {
+  if (!available) return 'Plan updated';
+  if (available.minutes <= 0) return 'Plan updated: no time left today';
+  const until = available.until ? Date.parse(available.until) : NaN;
+  return Number.isFinite(until)
+    ? `Plan updated: ${spellMinutes(available.minutes)} until ${clock(until)}`
+    : `Plan updated: ${spellMinutes(available.minutes)} today`;
+}

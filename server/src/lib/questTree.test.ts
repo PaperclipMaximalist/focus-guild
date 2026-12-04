@@ -96,16 +96,50 @@ describe('rollupsByRoot — what a main quest card shows', () => {
     expect(rollup.doneMinutes).toBe(30);
   });
 
-  it('sums leaf minutes and ignores the parents own estimate', () => {
+  // This used to say the parent's own estimate never counts once it has
+  // steps, which made a 3 h quest with one 30 min step read (and plan) as
+  // 30 min (QT8). Now the larger of the two counts, at every tier.
+  it('steps that come to more than the quest replace its length', () => {
     const rows = [
-      q('main', null, 'ACTIVE', 999),
-      q('step-a', 'main', 'ACTIVE', 999),
+      q('main', null, 'ACTIVE', 30),
+      q('step-a', 'main', 'ACTIVE', 15),
       q('sub-a1', 'step-a', 'ACTIVE', 20),
       q('sub-a2', 'step-a', 'ACTIVE', 25),
       q('step-b', 'main', 'ACTIVE', 45),
     ];
-    // 20 + 25 under step-a, plus step-b's own 45. The 999s never count.
-    expect(rollupsByRoot(rows, ['main']).get('main')!.estimatedMinutes).toBe(90);
+    // step-a: its sub-steps' 45 beat its own 15; main: 45 + 45 beat its own 30.
+    expect(rollupsByRoot(rows, ['main']).get('main')).toMatchObject({
+      estimatedMinutes: 90,
+      ownMinutes: 30,
+      stepMinutes: 90,
+    });
+  });
+
+  it('keeps the quest’s own length when its steps come to less (QT8: Revise biology, Thesis)', () => {
+    // Revise biology 3 h: Flashcards 45 min (with Make cards 20 min), Past paper 1 h 30.
+    const biology = [
+      q('bio', null, 'ACTIVE', 180),
+      q('flash', 'bio', 'ACTIVE', 45),
+      q('cards', 'flash', 'ACTIVE', 20),
+      q('paper', 'bio', 'ACTIVE', 90),
+    ];
+    expect(rollupsByRoot(biology, ['bio']).get('bio')).toMatchObject({
+      estimatedMinutes: 180,
+      ownMinutes: 180,
+      stepMinutes: 135,
+    });
+    // Thesis 3 h → lit review 1 h → find 10 papers 30 min.
+    const thesis = [q('thesis', null, 'ACTIVE', 180), q('lit', 'thesis', 'ACTIVE', 60), q('find', 'lit', 'ACTIVE', 30)];
+    const tree = buildTree(thesis, 'thesis');
+    expect(tree[0]!.rollup).toMatchObject({ estimatedMinutes: 60, ownMinutes: 60, stepMinutes: 30 });
+    expect(rollupsByRoot(thesis, ['thesis']).get('thesis')!.estimatedMinutes).toBe(180);
+  });
+
+  it('a finished quest counts all of its minutes as done', () => {
+    const rows = [q('main', null, 'ACTIVE', 120), q('step', 'main', 'COMPLETE', 30)];
+    expect(rollupsByRoot(rows, ['main']).get('main')).toMatchObject({ estimatedMinutes: 120, doneMinutes: 30 });
+    const closed = rows.map((r) => ({ ...r, status: 'COMPLETE' }));
+    expect(rollupsByRoot(closed, ['main']).get('main')!.doneMinutes).toBe(120);
   });
 
   it('leaves a childless quest reading its own estimate and no steps', () => {
@@ -114,6 +148,8 @@ describe('rollupsByRoot — what a main quest card shows', () => {
       total: 0,
       childCount: 0,
       estimatedMinutes: 40,
+      ownMinutes: 40,
+      stepMinutes: 0,
     });
   });
 

@@ -10,21 +10,21 @@ const TINT: Record<ToastVariant, string> = {
   error:   'var(--color-fire)',
 };
 
-const BG: Record<ToastVariant, string> = {
-  xp:      'var(--color-surface2)',
-  streak:  'var(--color-surface2)',
-  badge:   'var(--color-surface2)',
-  levelup: 'var(--color-surface2)',
-  error:   'var(--color-surface2)',
-};
-
+/**
+ * Notices. On a phone: a compact bar just above the bottom navigation, the
+ * width of the screen, at most two at once (toastStore's MAX_TOASTS), so the
+ * list being worked on stays in view. On a wide screen: bottom right.
+ */
 export function ToastContainer() {
   const toasts = useToastStore((s) => s.toasts);
   const dismiss = useToastStore((s) => s.dismiss);
 
   return (
-    <div aria-live="polite" className="pointer-events-none fixed bottom-20 right-4 z-[500] flex flex-col items-end gap-2 lg:bottom-6 lg:right-6 edge:max-lg:bottom-[calc(5rem+var(--safe-bottom))]">
-      <AnimatePresence>
+    <div
+      aria-live="polite"
+      className="pointer-events-none fixed inset-x-3 bottom-[4.5rem] z-[500] mx-auto flex max-w-md flex-col items-stretch gap-1.5 lg:inset-x-auto lg:bottom-6 lg:right-6 lg:mx-0 lg:max-w-none lg:items-end lg:gap-2 edge:max-lg:bottom-[calc(4.5rem+var(--safe-bottom))]"
+    >
+      <AnimatePresence initial={false}>
         {toasts.map((t) => (
           <motion.div
             key={t.id}
@@ -34,13 +34,13 @@ export function ToastContainer() {
             exit={{ opacity: 0, scale: 0.97 }}
             transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
             role={t.variant === 'error' ? 'alert' : 'status'}
-            className="pointer-events-auto flex min-w-[220px] max-w-[320px] items-center gap-3 rounded-xl border border-(--color-border-strong) py-2.5 pl-3.5 pr-2.5 text-sm font-medium shadow-lg shadow-black/40"
-            style={{ background: BG[t.variant] }}
+            className="pointer-events-auto flex items-center gap-2.5 rounded-xl border border-(--color-border-strong) py-1.5 pl-3 pr-1.5 text-sm font-medium shadow-lg shadow-black/40 lg:min-w-[240px] lg:max-w-[360px] lg:gap-3 lg:py-2.5 lg:pl-3.5 lg:pr-2.5"
+            style={{ background: 'var(--color-surface2)' }}
           >
             <t.icon className="shrink-0" size={18} strokeWidth={2} aria-hidden style={{ color: TINT[t.variant] }} />
             <div className="min-w-0 flex-1 leading-tight">
-              <strong className="block">{t.title}</strong>
-              <span className="text-xs text-(--color-muted)">{t.sub}</span>
+              <strong className="block max-lg:truncate">{t.title}</strong>
+              {t.sub && <span className="block text-xs text-(--color-muted) max-lg:truncate">{t.sub}</span>}
             </div>
             {t.action && (
               <button
@@ -49,6 +49,8 @@ export function ToastContainer() {
                   t.action!.run();
                   dismiss(t.id);
                 }}
+                // The name says what it undoes, for a screen reader hearing two notices.
+                aria-label={`${t.action.label}: ${t.title}`}
                 className="btn-quiet shrink-0 px-3 text-xs font-bold"
               >
                 {t.action.label}

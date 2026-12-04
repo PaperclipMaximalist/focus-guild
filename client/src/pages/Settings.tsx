@@ -1,13 +1,17 @@
 /**
  * Settings — live tuning of the scheduler.
  *
- * GET /settings returns { defaults, overrides }. We seed every slider
- * from defaults, then overlay any user overrides. Save sends a partial
- * (only fields that differ from default).
+ * GET /settings returns { defaults, overrides }. We seed every control
+ * from defaults, then overlay the member's overrides. Every change saves to
+ * the account on its own after a short pause (PUT /settings with only the
+ * fields that differ from default), the bar says where that stands, and a
+ * saved change re-plans (planInputsChanged('settings')). Leaving the page
+ * sends a change still waiting; closing the tab with one asks first. The
+ * Experience section saves to this device only. Form logic: ./settingsForm.ts.
  *
  * Exposes exactly the knobs the planner actually reads:
  *   - workingHours + horizonDays + softMaxBlockMin (structure)
- *   - the 7 ScoreWeights (per-decision scoring)
+ *   - the 8 ScoreWeights (per-decision scoring)
  * The pre-revamp 9-weight set and break policy are gone — the new
  * constructor derives breaks from gaps and reads none of those fields.
  */
@@ -16,6 +20,7 @@ import { useCallback, useEffect, useState, useMemo, createContext, useContext, u
 import { Link } from 'react-router-dom';
 import {
   api,
+  errorText,
   type Chronotype,
   type SchedulerConfigShape,
   type ScoreWeights,
@@ -28,7 +33,7 @@ import {
 } from '../lib/sfx';
 import { isRankThemeEnabled, setRankThemeEnabled, subscribeTheme } from '../lib/theme';
 import { useMascotStore } from '../store/useMascotStore';
-import { ChevronDown, ChevronRight, LogOut, RotateCcw, SettingsIcon, Trash2, TriangleAlert, Wrench } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, LogOut, RotateCcw, Trash2, TriangleAlert, Wrench } from 'lucide-react';
 import { useClerk } from '@clerk/clerk-react';
 import { useArmed } from '../lib/useArmed';
 import { isSceneEnabled, setSceneEnabled } from '../lib/scene';
@@ -41,10 +46,30 @@ import { DeleteAccountDialog } from '../components/DeleteAccountDialog';
 import { deleteAccountFromWebsite } from '../lib/accountDeletion';
 import { LEGAL_PAGES, legalHref } from '../lib/legalLinks';
 import { rangeFill } from '../lib/rangeFill';
+import { planInputsChanged } from '../lib/planEvents';
+import {
+  checkWholeNumber,
+  createAutosaver,
+  diffFromDefault,
+  hoursAreEmpty,
+  knownOverrides,
+  mergeConfig,
+  normalizeOverrides,
+  box,
+  sameValue,
+  type PlannerOverrides,
+  type SaveState,
+} from './settingsForm';
 
 // Clerk is mounted only on the website, and only with a key (main.tsx). Its
 // hooks throw without it, so they run only in a component used when this is true.
 const CLERK_ON = Boolean(import.meta.env.VITE_CLERK_PUBLISHABLE_KEY) && !isNativeApp;
+
+/** The pause after the last change before it is sent, so a slider drag is one save. */
+const SAVE_PAUSE_MS = 600;
+
+/** What Reset puts back, in the words the page uses for each control. */
+const RESET_WHAT = 'working hours, sharpest time, planning horizon, longest block and the eight dials';
 
 const WEIGHT_INFO: Record<keyof ScoreWeights, { label: string; help: string }> = {
   energy: {
@@ -98,12 +123,35 @@ export default function Settings() {
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [defaults, setDefaults] = useState<SchedulerConfigShape | null>(null);
+  // The form: what the member sees. The autosaver knows what the server holds.
   const [overrides, setOverrides] = useState<Partial<SchedulerConfigShape>>({});
-  const [saving, setSaving] = useState(false);
+  const [saveState, setSaveState] = useState<SaveState>({ kind: 'idle' });
+  const [numberProblems, setNumberProblems] = useState<Partial<Record<'horizonDays' | 'softMaxBlockMin', string>>>({});
   const [resetting, setResetting] = useState(false);
   const { armed, fire } = useArmed();
   const [dialsOpen, setDialsOpen] = useState(false);
   const dialsId = useId();
+  // Outside React's render: whether the page is still open, and why the form
+  // cannot be saved as it stands (hours that leave no time, a bad number), if it cannot.
+  const [mounted] = useState(() => box(true));
+  const [unsavable] = useState(() => box<string | null>(null));
+
+  const [saver] = useState(() =>
+    createAutosaver<PlannerOverrides>({
+      initial: {},
+      save: async (v) => {
+        await api.settings.save(v);
+      },
+      same: sameValue,
+      delayMs: SAVE_PAUSE_MS,
+      onState: (s) => {
+        if (mounted.get()) setSaveState(s);
+        // A save sent on the way out that fails must not fail silently.
+        else if (s.kind === 'error') pushToast({ icon: TriangleAlert, title: 'Settings not saved', sub: s.message, variant: 'error' });
+      },
+      onSaved: () => planInputsChanged('settings'),
+          }),
+  );
 
   // State is only set once the request settles, so the first run can live in an effect.
   const load = useCallback(() => {
@@ -113,82 +161,87 @@ export default function Settings() {
         setDefaults(defaults);
         // Old persisted overrides may carry legacy keys (weights, breakPolicy)
         // — keep only the fields this UI knows so we never re-save dead knobs.
-        const { scoreWeights, workingHours, horizonDays, softMaxBlockMin, chronotype } =
-          (overrides ?? {}) as Partial<SchedulerConfigShape>;
-        setOverrides({
-          ...(scoreWeights ? { scoreWeights } : {}),
-          ...(workingHours ? { workingHours } : {}),
-          ...(horizonDays !== undefined ? { horizonDays } : {}),
-          ...(softMaxBlockMin !== undefined ? { softMaxBlockMin } : {}),
-          ...(chronotype ? { chronotype } : {}),
-        });
+        const known = knownOverrides(overrides);
+        setOverrides(known);
+        saver.reset(normalizeOverrides(defaults, known));
       })
-      .catch((e: unknown) => setLoadError(String(e)))
+      .catch((e: unknown) => setLoadError(errorText(e)))
       .finally(() => setLoaded(true));
-  }, []);
+  }, [saver]);
 
   useEffect(() => {
     load();
   }, [load]);
 
   // Merge defaults + overrides for display.
-  const current = useMemo<SchedulerConfigShape | null>(() => {
-    if (!defaults) return null;
-    return {
-      scoreWeights: { ...defaults.scoreWeights, ...(overrides.scoreWeights ?? {}) },
-      workingHours: { ...defaults.workingHours, ...(overrides.workingHours ?? {}) },
-      horizonDays: overrides.horizonDays ?? defaults.horizonDays,
-      softMaxBlockMin: overrides.softMaxBlockMin ?? defaults.softMaxBlockMin,
-      chronotype: overrides.chronotype ?? defaults.chronotype ?? 'standard',
+  const current = useMemo<SchedulerConfigShape | null>(
+    () => (defaults ? mergeConfig(defaults, overrides) : null),
+    [defaults, overrides],
+  );
+
+  const hoursProblem = current && hoursAreEmpty(current.workingHours)
+    ? 'Working hours are not saved: the day starts and ends at the same time.'
+    : null;
+  const numberProblem = numberProblems.horizonDays ?? numberProblems.softMaxBlockMin ?? null;
+
+  // Every change to the form goes to the autosaver; hours that leave no time are held back.
+  useEffect(() => {
+    if (!defaults || !current) return;
+    unsavable.set(hoursProblem ?? (numberProblem ? `Not saved: ${numberProblem}` : null));
+    if (hoursProblem) saver.cancel();
+    else saver.change(diffFromDefault(defaults, current));
+  }, [defaults, current, hoursProblem, numberProblem, saver, unsavable]);
+
+  // Leaving the page (another tab of the app): send a change still waiting, and
+  // say so if something could not be saved.
+  useEffect(() => {
+    mounted.set(true);
+    return () => {
+      mounted.set(false);
+      const why = unsavable.get();
+      if (why) pushToast({ icon: TriangleAlert, title: 'Some settings not saved', sub: why, variant: 'error' });
+      void saver.flush();
     };
-  }, [defaults, overrides]);
+  }, [saver, pushToast, mounted, unsavable]);
 
-  // Compute only the deltas from default so we don't store noise.
-  const diffFromDefault = (): Partial<SchedulerConfigShape> => {
-    if (!defaults || !current) return {};
-    const out: Partial<SchedulerConfigShape> = {};
-
-    const weightDiff: Partial<ScoreWeights> = {};
-    (Object.keys(current.scoreWeights) as Array<keyof ScoreWeights>).forEach((k) => {
-      if (current.scoreWeights[k] !== defaults.scoreWeights[k]) weightDiff[k] = current.scoreWeights[k];
-    });
-    if (Object.keys(weightDiff).length) out.scoreWeights = weightDiff as ScoreWeights;
-
-    const hoursDiff: Partial<WorkingHours> = {};
-    (Object.keys(current.workingHours) as Array<keyof WorkingHours>).forEach((k) => {
-      if (current.workingHours[k] !== defaults.workingHours[k]) hoursDiff[k] = current.workingHours[k];
-    });
-    if (Object.keys(hoursDiff).length) out.workingHours = hoursDiff as WorkingHours;
-
-    if (current.horizonDays !== defaults.horizonDays) out.horizonDays = current.horizonDays;
-    if (current.softMaxBlockMin !== defaults.softMaxBlockMin) out.softMaxBlockMin = current.softMaxBlockMin;
-    if (current.chronotype !== (defaults.chronotype ?? 'standard')) out.chronotype = current.chronotype;
-    return out;
-  };
-
-  const hasChanges = Object.keys(diffFromDefault()).length > 0;
-
-  const handleSave = async () => {
-    setSaving(true);
-    try {
-      const payload = diffFromDefault();
-      await api.settings.save(payload);
-      pushToast({ icon: SettingsIcon, title: 'Settings saved', sub: 'Next reflow will use them', variant: 'xp' });
-    } catch (e) {
-      pushToast({ icon: TriangleAlert, title: 'Settings not saved', sub: String(e), variant: 'error' });
-    } finally {
-      setSaving(false);
-    }
-  };
+  // Closing or reloading the tab: send it too, and let the browser ask first.
+  useEffect(() => {
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (!saver.dirty() && !unsavable.get()) return;
+      void saver.flush();
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [saver, unsavable]);
 
   const handleReset = async () => {
     setResetting(true);
+    // Nothing waiting may land after the reset.
+    saver.cancel();
+    await saver.flush();
     try {
       await api.settings.reset();
+      saver.reset({});
       setOverrides({});
-      pushToast({ icon: RotateCcw, title: 'Reset to defaults', sub: '', variant: 'xp' });
+      setNumberProblems({});
+      planInputsChanged('settings');
+      pushToast({
+        icon: RotateCcw,
+        title: 'Planner settings reset',
+        sub: `Your ${RESET_WHAT} are back to their defaults. Plan updated.`,
+        variant: 'xp',
+      });
     } catch (e) {
-      pushToast({ icon: TriangleAlert, title: 'Nothing was reset', sub: String(e), variant: 'error' });
+      pushToast({
+        icon: TriangleAlert,
+        title: 'Nothing was reset',
+        sub: errorText(e),
+        variant: 'error',
+      });
+      // Pick up saving where it was.
+      if (defaults && current && !hoursAreEmpty(current.workingHours)) saver.change(diffFromDefault(defaults, current));
     } finally {
       setResetting(false);
     }
@@ -235,6 +288,20 @@ export default function Settings() {
     (k) => current.scoreWeights[k] !== defaults.scoreWeights[k],
   ).length;
 
+  // What the bar says. A form that cannot be saved as it stands outranks the save itself.
+  const problem = hoursProblem ?? (numberProblem ? `Not saved: ${numberProblem}` : null);
+  const statusText =
+    problem ??
+    (saveState.kind === 'pending' || saveState.kind === 'saving'
+      ? 'Saving…'
+      : saveState.kind === 'saved'
+        ? 'Saved. Plan updated.'
+        : saveState.kind === 'error'
+          ? `Not saved. ${saveState.message}`
+          : 'Everything saved');
+  const inSync = !problem && (saveState.kind === 'idle' || saveState.kind === 'saved');
+  const statusColor = problem || saveState.kind === 'error' ? 'var(--color-fire)' : 'var(--color-muted)';
+
   const updateWeight = (k: keyof ScoreWeights, v: number) => {
     setOverrides((prev) => ({ ...prev, scoreWeights: { ...(prev.scoreWeights ?? {}), [k]: v } as ScoreWeights }));
   };
@@ -247,8 +314,8 @@ export default function Settings() {
       <header>
         <h1 className="page-title">Settings</h1>
         <p className="mt-1.5 text-sm text-(--color-muted)">
-          How the planner builds your day. Changes apply the next time you reroute. The defaults are good; only
-          move what bothers you.
+          How the planner builds your day. Changes save to your account as you make them, and your plan updates
+          to match. The defaults are good; only move what bothers you.
         </p>
       </header>
 
@@ -289,11 +356,30 @@ export default function Settings() {
             })}
           </div>
         </div>
-        <Row label="Planning horizon" hint="How many days the scheduler plans ahead. Big tasks spread toward their deadline across this window.">
-          <NumberInput min={1} max={30} value={current.horizonDays} onChange={(v) => setOverrides((p) => ({ ...p, horizonDays: v }))} suffix="days" />
+        <Row label="Planning horizon" hint="How many days the scheduler plans ahead. Big tasks spread toward their deadline across this window." problem={numberProblems.horizonDays}>
+          <NumberInput
+            what="Planning horizon"
+            unit="days"
+            min={1}
+            max={30}
+            value={current.horizonDays}
+            onChange={(v) => setOverrides((p) => ({ ...p, horizonDays: v }))}
+            onProblem={(m) => setNumberProblems((p) => ({ ...p, horizonDays: m ?? undefined }))}
+            suffix="days"
+          />
         </Row>
-        <Row label="Longest single block" hint="Soft cap on one sitting. Lifted automatically for tasks with heavy setup cost or a rushed deadline.">
-          <NumberInput min={15} max={480} step={15} value={current.softMaxBlockMin} onChange={(v) => setOverrides((p) => ({ ...p, softMaxBlockMin: v }))} suffix="min" />
+        <Row label="Longest single block" hint="Soft cap on one sitting. Lifted automatically for tasks with heavy setup cost or a rushed deadline." problem={numberProblems.softMaxBlockMin}>
+          <NumberInput
+            what="Longest single block"
+            unit="minutes"
+            min={15}
+            max={480}
+            step={15}
+            value={current.softMaxBlockMin}
+            onChange={(v) => setOverrides((p) => ({ ...p, softMaxBlockMin: v }))}
+            onProblem={(m) => setNumberProblems((p) => ({ ...p, softMaxBlockMin: m ?? undefined }))}
+            suffix="min"
+          />
         </Row>
       </Section>
 
@@ -365,32 +451,43 @@ export default function Settings() {
       {/* Signed-in iPhones, Sign out (app), the public pages and Delete account, on the website and in the app. */}
       <AccountSection />
 
-      {/* Action bar. In the app the tab bar is taller by the home indicator. */}
+      {/* Action bar: where saving stands, and Reset. In the app the tab bar is taller by the home indicator. */}
       <div className="sticky bottom-20 edge:max-lg:bottom-[calc(5rem+var(--safe-bottom))] z-40 flex items-center justify-between gap-2 rounded-md border px-4 py-2.5 shadow-xl"
         style={{
           background: 'var(--color-surface)',
-          borderColor: hasChanges ? 'color-mix(in srgb, var(--color-gold) 50%, transparent)' : 'var(--color-border)',
+          borderColor: inSync ? 'var(--color-border)' : 'color-mix(in srgb, var(--color-gold) 50%, transparent)',
         }}
       >
-        <span className="text-xs" style={{ color: 'var(--color-muted)' }}>
-          {hasChanges ? 'Unsaved changes' : 'Everything saved'}
+        <span className="min-w-0 text-xs" role="status" aria-live="polite" style={{ color: statusColor }}>
+          {armed === 'reset' ? (
+            <>Tap again to put your {RESET_WHAT} back to their defaults.</>
+          ) : (
+            <span className="inline-flex items-center gap-1.5">
+              {saveState.kind === 'saved' && !problem && <Check size={12} aria-hidden />}
+              {statusText}
+            </span>
+          )}
         </span>
-        <div className="flex gap-2">
+        <div className="flex shrink-0 gap-2">
+          {saveState.kind === 'error' && !problem && armed !== 'reset' && (
+            <button
+              type="button"
+              onClick={() => void saver.retry()}
+              className="text-xs rounded-md px-4 py-1.5 font-semibold text-(--color-on-primary)"
+              style={{ background: 'var(--color-primary)' }}
+            >
+              Try again
+            </button>
+          )}
           <button
+            type="button"
             onClick={() => fire('reset', handleReset)}
             disabled={resetting}
+            aria-label={armed === 'reset' ? `Tap again to reset your ${RESET_WHAT}` : `Reset planner settings: ${RESET_WHAT}`}
             className="text-xs rounded-md border px-3 py-1.5 font-semibold disabled:opacity-40"
             style={{ borderColor: 'var(--color-border)', color: 'var(--color-text)' }}
           >
-            {resetting ? '…' : <span className="inline-flex items-center gap-1.5"><RotateCcw size={12} aria-hidden /> {armed === 'reset' ? 'Tap again to reset' : 'Reset all'}</span>}
-          </button>
-          <button
-            onClick={handleSave}
-            disabled={saving || !hasChanges || hoursAreEmpty(current.workingHours)}
-            className="text-xs rounded-md px-4 py-1.5 font-semibold text-(--color-on-primary) disabled:opacity-40"
-            style={{ background: 'var(--color-primary)' }}
-          >
-            {saving ? '…' : 'Save'}
+            {resetting ? '…' : <span className="inline-flex items-center gap-1.5"><RotateCcw size={12} aria-hidden /> {armed === 'reset' ? 'Tap again' : 'Reset planner'}</span>}
           </button>
         </div>
       </div>
@@ -419,7 +516,7 @@ function ExperienceSection() {
   return (
     <Section title="Experience">
       <p className="text-xs mb-2 px-1" style={{ color: 'var(--color-muted)' }}>
-        Saved instantly to this device.
+        Saved instantly, on this device only.
       </p>
       <LinePicker />
       <Toggle
@@ -605,18 +702,33 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 
 /** The id of the label of the Row a control sits in, so the control is named by it. */
 const RowLabel = createContext<string | undefined>(undefined);
+/** The id of the Row's problem sentence while there is one, so the control is described by it. */
+const RowProblem = createContext<string | undefined>(undefined);
 
-function Row({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
+function Row({
+  label, hint, problem, children,
+}: { label: string; hint?: string; problem?: string; children: React.ReactNode }) {
   const labelId = useId();
+  const problemId = useId();
+  // One shape with or without a problem, so the control keeps its state (and focus) when one appears.
   return (
-    <div className="flex items-center justify-between gap-3">
-      <div className="flex items-center gap-1.5 min-w-0">
-        <span id={labelId} className="text-sm" style={{ color: 'var(--color-text)' }}>{label}</span>
-        {hint && <InfoTip about={label}>{hint}</InfoTip>}
+    <div>
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <span id={labelId} className="text-sm" style={{ color: 'var(--color-text)' }}>{label}</span>
+          {hint && <InfoTip about={label}>{hint}</InfoTip>}
+        </div>
+        <div className="shrink-0">
+          <RowLabel.Provider value={labelId}>
+            <RowProblem.Provider value={problem ? problemId : undefined}>{children}</RowProblem.Provider>
+          </RowLabel.Provider>
+        </div>
       </div>
-      <div className="shrink-0">
-        <RowLabel.Provider value={labelId}>{children}</RowLabel.Provider>
-      </div>
+      {problem && (
+        <p id={problemId} role="alert" className="mt-1 text-xs px-1 text-right" style={{ color: 'var(--color-fire)' }}>
+          {problem}
+        </p>
+      )}
     </div>
   );
 }
@@ -660,25 +772,52 @@ function SliderRow({
   );
 }
 
+/**
+ * A whole number from min to max, as the server takes it. What is typed is
+ * kept as typed; only a valid number reaches the form (and so the server), and
+ * anything else is named in a sentence under the row.
+ */
 function NumberInput({
-  value, onChange, min, max, step = 1, suffix,
-}: { value: number; onChange: (v: number) => void; min: number; max: number; step?: number; suffix?: string }) {
+  value, onChange, onProblem, min, max, step = 1, suffix, what, unit,
+}: {
+  value: number; onChange: (v: number) => void; onProblem: (message: string | null) => void;
+  min: number; max: number; step?: number; suffix?: string; what: string; unit: string;
+}) {
   const labelledBy = useContext(RowLabel);
+  const describedBy = useContext(RowProblem);
+  const [text, setText] = useState(String(value));
+  const [shown, setShown] = useState(value);
+  // The value changed from outside (a reset, the first load): show it.
+  if (value !== shown) {
+    setShown(value);
+    setText(String(value));
+  }
   return (
     <div className="flex items-center gap-1.5">
       <input
         aria-labelledby={labelledBy}
+        aria-describedby={describedBy}
+        aria-invalid={describedBy ? true : undefined}
         type="number"
+        inputMode="numeric"
         min={min}
         max={max}
         step={step}
-        value={value}
+        value={text}
         onChange={(e) => {
-          const n = Number(e.target.value);
-          if (Number.isFinite(n)) onChange(Math.min(max, Math.max(min, n)));
+          const t = e.target.value;
+          setText(t);
+          const check = checkWholeNumber(t, min, max, what, unit);
+          if (check.ok) {
+            onProblem(null);
+            setShown(check.value);
+            onChange(check.value);
+          } else {
+            onProblem(check.message);
+          }
         }}
         className="w-20 rounded-md border bg-white/5 px-2 py-1 text-sm text-right outline-none"
-        style={{ borderColor: 'var(--color-border)', color: 'var(--color-text)' }}
+        style={{ borderColor: describedBy ? 'var(--color-fire)' : 'var(--color-border)', color: 'var(--color-text)' }}
       />
       {suffix && <span className="text-xs" style={{ color: 'var(--color-muted)' }}>{suffix}</span>}
     </div>
@@ -691,11 +830,6 @@ const fmtHour = (h: number) =>
     hour: 'numeric',
     minute: '2-digit',
   });
-
-/** Hours that start and end at the same time leave nothing to plan (the server refuses them too). */
-function hoursAreEmpty({ startHour, endHour }: WorkingHours): boolean {
-  return startHour === endHour;
-}
 
 /**
  * What the two hour pickers add up to when it isn't obvious. 22:00–06:00 used

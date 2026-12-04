@@ -23,7 +23,8 @@
 import { Hono } from 'hono';
 import { db } from '../db/client.js';
 import { FEED_PREFIX, PAT_PREFIX, hashFeedToken, hashPersonalToken } from '../lib/tokens.js';
-import { buildIcsFeed, type FeedBlock } from '../lib/calendar/publish.js';
+import { buildIcsFeed } from '../lib/calendar/publish.js';
+import { feedBlocksFromRows } from '../lib/calendar/feedRows.js';
 
 export const calendarFeed = new Hono();
 
@@ -73,19 +74,11 @@ calendarFeed.get('/:file', async (c) => {
       startTime: { gte: new Date(now.getTime() - BACK_MS), lte: new Date(now.getTime() + AHEAD_MS) },
     },
     orderBy: { startTime: 'asc' },
-    include: { quest: { select: { title: true } } },
+    include: { quest: { select: { title: true, status: true } } },
     take: 1000,
   });
 
-  const blocks: FeedBlock[] = rows.map((r) => ({
-    id: r.id,
-    start: r.startTime,
-    end: r.endTime,
-    type: r.blockType.toLowerCase(),
-    // Fixed blocks carry their label in `note` ("Calendar: …", "Daily: …").
-    title: r.quest?.title ?? r.note ?? 'Focus block',
-    reason: r.reason,
-  }));
+  const blocks = feedBlocksFromRows(rows);
 
   const ics = buildIcsFeed(blocks, { calendarName: 'Focus Guild', now });
   return c.body(ics, 200, {

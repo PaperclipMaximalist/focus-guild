@@ -86,11 +86,17 @@ export function KeyboardShortcuts() {
 
   return (
     <>
-      {/* Discoverable trigger — press ? or click. */}
+      {/* Discoverable trigger — press ? or click. Only with a mouse on a wide
+          screen, where it sits in the sidebar's empty foot beside the duck,
+          over nothing. A touch screen has no keys to learn (WD14); the ? key
+          still opens the sheet wherever there is a keyboard. */}
       <button
+        type="button"
         onClick={() => setHelpOpen(true)}
         title="Keyboard shortcuts (?)"
-        className="fixed bottom-20 left-4 z-40 h-7 w-7 rounded-full text-xs font-bold transition-opacity opacity-50 hover:opacity-100 [@media(hover:none)]:hidden"
+        aria-label="Keyboard shortcuts"
+        aria-keyshortcuts="?"
+        className="fixed bottom-6 left-[12.5rem] z-50 hidden h-7 w-7 rounded-full text-xs font-bold opacity-50 transition-opacity hover:opacity-100 focus-visible:opacity-100 lg:pointer-fine:block"
         style={{ background: 'color-mix(in srgb, var(--color-primary) 18%, transparent)', color: 'var(--color-primary)', border: '1px solid var(--color-border)' }}
       >
         ?

@@ -57,8 +57,15 @@ export async function evalAndUnlockAchievements(
   });
 
   // Remaining Rescue quests after this completion (for rescue-ranger).
+  // Late is worked out from the deadline (nothing stores RESCUE any more): the open,
+  // non-routine quests still past their deadline, as overdueCount counts them.
   const remainingRescueCount = await db.quest.count({
-    where: { userId, status: 'RESCUE' },
+    where: {
+      userId,
+      status: { in: ['ACTIVE', 'RESCUE'] },
+      isRecurring: false,
+      deadline: { lt: new Date() },
+    },
   });
 
   // Spin the Wheel usage + streak + XP — sourced from the User row.
