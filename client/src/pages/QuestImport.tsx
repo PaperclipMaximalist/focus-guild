@@ -23,6 +23,7 @@ import { sfxClick } from '../lib/sfx';
 import { useQuestStore } from '../store/useQuestStore';
 import { useToastStore } from '../components/toastStore';
 import { ArrowLeft, Bot, Check, ChevronDown, Copy, CornerDownRight, ListPlus, TriangleAlert } from 'lucide-react';
+import { PAGES, WORDS } from '../lib/names';
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
@@ -169,12 +170,12 @@ export default function QuestImport() {
   // The parser's "too many" note counts the whole paste; once duplicates are out it may no longer hold.
   const pageNotes = tooMany ? parsed.notes : parsed.notes.filter((n) => !n.startsWith('That is '));
 
-  // "12 quests, 5 steps, 1 hour log and 2 rounds", with only the parts there are.
+  // "12 quests, 5 steps, 1 hour log and 2 routines", with only the parts there are.
   const summary = [
     counts.quests > 0 && plural(counts.quests, 'quest'),
     counts.steps > 0 && plural(counts.steps, 'step'),
     counts.hourLogs > 0 && plural(counts.hourLogs, 'hour log'),
-    counts.routines > 0 && plural(counts.routines, 'round'),
+    counts.routines > 0 && plural(counts.routines, WORDS.routine.toLowerCase()),
   ].filter((s): s is string => typeof s === 'string');
 
   const doImport = async () => {
@@ -185,11 +186,11 @@ export default function QuestImport() {
       sfxClick();
       pushToast({
         title: `${plural(res.created, 'quest')} added`,
-        sub: res.steps > 0 ? `${plural(res.steps, 'step')} among them. Reroute to give them a time` : 'Reroute to give them a time',
+        sub: res.steps > 0 ? `${plural(res.steps, 'step')} among them. ${WORDS.replan} to give them a time` : `${WORDS.replan} to give them a time`,
         icon: ListPlus,
         variant: 'xp',
       });
-      navigate('/quests');
+      navigate(PAGES.quests.path);
     } catch (err) {
       pushToast({
         title: 'Nothing was imported',
@@ -205,10 +206,10 @@ export default function QuestImport() {
   return (
     <div className="page flex flex-col gap-4">
       <header>
-        <Link to="/quests" className="back-link mb-3 inline-flex items-center gap-1.5 text-[13px] text-(--color-muted) hover:text-(--color-text)">
-          <ArrowLeft size={14} aria-hidden /> Quests
+        <Link to={PAGES.quests.path} className="back-link mb-3 inline-flex items-center gap-1.5 text-[13px] text-(--color-muted) hover:text-(--color-text)">
+          <ArrowLeft size={14} aria-hidden /> {PAGES.quests.label}
         </Link>
-        <h1 className="page-title">Import quests</h1>
+        <h1 className="page-title">{PAGES.importQuests.label}</h1>
         <p className="mt-1.5 text-sm text-(--color-muted)">
           One quest per line. Indent a line to make it a step of the quest above. Only the title is required.
         </p>
@@ -420,7 +421,7 @@ export default function QuestImport() {
       </button>
 
       <p className="text-[13px] leading-snug text-(--color-muted)">
-        Nothing is given a time until you reroute. Either the whole list imports or none of it does.
+        Nothing gets a time on the {PAGES.plan.label} until you press {WORDS.replan}. Either the whole list imports or none of it does.
         {warned > 0 && ` ${warned === 1 ? '1 line has' : `${warned} lines have`} a note above: those parts were left at their default.`}
       </p>
     </div>

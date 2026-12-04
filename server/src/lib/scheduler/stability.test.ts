@@ -9,6 +9,9 @@ import { describe, expect, it } from 'vitest';
 import { generateSchedule, replan } from './replan.js';
 import { questsToTasks, type QuestLike } from './adapter.js';
 import { getUserConfig } from '../userConfig.js';
+import { placeDailyFillers, type DailyFiller } from './dailyFiller.js';
+import { refreshRoutines } from './routinePlan.js';
+import { busyBlocks } from './busy.js';
 import type { Block } from './types.js';
 
 const MIN = 60_000;
@@ -72,5 +75,41 @@ describe('the same inputs give the same plan (WD7)', () => {
     const a = questsToTasks(quests(t0), {}, t0, tz, null, cfg.workingHours);
     const b = [...a].reverse();
     expect(future(generateSchedule(b, [], cfg, t0).schedule, t0)).toEqual(future(generateSchedule(a, [], cfg, t0).schedule, t0));
+  });
+
+  it('re-planning twice with routines, a busy time, a late quest and a session under way gives the same order (round 2)', () => {
+    const t0 = at(9, 6);
+    const cfg = getUserConfig({ schedulerSettings: { availableUntil: new Date(at(17)).toISOString() } }, tz);
+    const routines: DailyFiller[] = [
+      { id: 'recurring:walk', name: 'Walk', durationMin: 30, preferredHour: 12 },
+      { id: 'recurring:piano', name: 'Piano', durationMin: 45, preferredHour: null },
+    ];
+    const busy = busyBlocks([{ id: 'm', title: 'Meeting', startMin: 14 * 60, endMin: 15 * 60, days: [1, 2, 3, 4, 5] }], t0, cfg.horizonDays, tz);
+    const late: QuestLike = {
+      id: 'late form', title: 'late form', estimatedMinutes: 40, mentalLoad: 3, impact: 5, deadline: new Date(t0 - DAY),
+      status: 'ACTIVE', tags: [], createdAt: new Date(t0 - 3 * DAY), updatedAt: new Date(t0 - 3 * DAY),
+    };
+    const tasksAt = (now: number, plan: Block[]) =>
+      questsToTasks([...quests(t0), late].map((q) => ({ ...q, actualMinutes: Math.round(workedBefore(plan, q.id, now)) })), {}, now, tz, null, cfg.workingHours);
+    const fixed = [...busy, ...placeDailyFillers({ fillers: routines, now: t0, horizonDays: cfg.horizonDays, workingHours: cfg.workingHours, existingFixed: busy, tzOffsetMin: tz })];
+    const first = generateSchedule(tasksAt(t0, []), fixed, cfg, t0, routines).schedule;
+    // 9:20: the first sitting is under way.
+    const now = at(9, 20);
+    const underWay = first.find((b) => b.type === 'work' && b.start <= now && b.end > now);
+    expect(underWay).toBeDefined();
+    const tasks = tasksAt(now, first);
+    const replanAt = (plan: Block[], when: number) => {
+      const withRoutines = refreshRoutines(plan, routines, new Set(), cfg, when, 'filler-fixed');
+      return replan(withRoutines, tasks, cfg, when, { routines }).schedule;
+    };
+    const order = (s: Block[]) => s.filter((b) => b.end > now && b.type !== 'fixed').map((b) => `${b.type}:${b.taskId}@${b.start}-${b.end}`);
+    const a = replanAt(first, now);
+    const b = replanAt(first, now);
+    const c = replanAt(a, now);
+    expect(order(b)).toEqual(order(a));
+    expect(order(c)).toEqual(order(a));
+    // The sitting under way is still where it was, and the late quest is in the plan.
+    expect(a.some((x) => x.taskId === underWay!.taskId && x.start <= now && x.end > now)).toBe(true);
+    expect(a.some((x) => x.type === 'work' && x.taskId === 'late form')).toBe(true);
   });
 });

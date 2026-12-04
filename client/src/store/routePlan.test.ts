@@ -70,7 +70,7 @@ describe('nextStop and replanNotice', () => {
 
   it('says which stop is next when it changed', () => {
     const text = replanNotice(block('a', 'q1', at(11), at(12)), block('b', 'q2', at(10, 30), at(11)), quests);
-    expect(text).toMatch(/^Plan updated\. Next stop: Budget deck at /);
+    expect(text).toMatch(/^Plan updated\. Next: Budget deck at /);
   });
 
   it('says when the same next stop moved by half an hour or more', () => {

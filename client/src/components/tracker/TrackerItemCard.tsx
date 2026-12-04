@@ -21,6 +21,7 @@ import type { LucideIcon } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import type { TrackerConfigShape, TrackerItem, TrackerStatus } from '../../lib/api';
 import { STRAND_COLOR, formatDue, trackerErrorToast } from '../../lib/tracker';
+import { PAGES, WORDS } from '../../lib/names';
 import { sfxClick, sfxComplete, sfxStart } from '../../lib/sfx';
 import { hasCourseworkConflict, useTrackerStore } from '../../store/useTrackerStore';
 import { duckReact } from '../../store/useMascotStore';
@@ -58,9 +59,9 @@ export function TrackerItemCard({ item, config, casMode, onEdit, onReflect, show
   const terminal = item.status === 'DONE' || item.status === 'DROPPED';
 
   const linkedQuest = item.questId ? linkedQuests.find((q) => q.id === item.questId) : undefined;
-  /** Linked, and the quest is still waiting in the feed. */
+  /** Linked, and the quest is still open (on the plan). */
   const inFeed = linkedQuest?.status === 'ACTIVE';
-  /** Linked, but the quest was deleted from the feed. */
+  /** Linked, but the quest was deleted. */
   const dangling = Boolean(item.questId && !linkedQuest);
   /** Linked quest finished — the item's *next* step is what to schedule now. */
   const questDone = Boolean(linkedQuest && !inFeed);
@@ -125,7 +126,7 @@ export function TrackerItemCard({ item, config, casMode, onEdit, onReflect, show
     if (await run(() => scheduleItem(item.id))) {
       sfxStart();
       pushToast({
-        title: 'Added to your route',
+        title: `Added to your ${WORDS.plan}`,
         sub: item.nextAction ?? item.title,
         icon: Zap,
         variant: 'xp',
@@ -264,12 +265,12 @@ export function TrackerItemCard({ item, config, casMode, onEdit, onReflect, show
           style={{ color: inFeed ? 'var(--color-teal)' : 'var(--color-gold)' }}
         >
           {inFeed && (
-            <Link to="/feed" className="font-semibold underline-offset-2 hover:underline">
-              <span className="inline-flex items-center gap-1.5"><Zap size={12} aria-hidden /> On your route</span>
+            <Link to={PAGES.plan.path} className="font-semibold underline-offset-2 hover:underline">
+              <span className="inline-flex items-center gap-1.5"><Zap size={12} aria-hidden /> On your {WORDS.plan}</span>
             </Link>
           )}
           {questDone && <span className="inline-flex items-center gap-1.5"><CircleCheck size={12} aria-hidden /> Last scheduled step done</span>}
-          {dangling && <span className="inline-flex items-center gap-1.5"><TriangleAlert size={12} aria-hidden /> Quest removed from feed</span>}
+          {dangling && <span className="inline-flex items-center gap-1.5"><TriangleAlert size={12} aria-hidden /> Quest was deleted</span>}
           <span style={{ color: 'var(--color-muted)' }}>·</span>
           <button
             type="button"

@@ -17,7 +17,8 @@ import { useQuestStore } from '../store/useQuestStore';
 import { useScheduleStore } from '../store/useScheduleStore';
 import { useToastStore } from './toastStore';
 import { CATEGORY_NAMES, CATEGORY_ORDER, QUICK_EXAMPLES, parseQuickAdd, questFields, type Category } from '../lib/quickAdd';
-import { addedNotice, plannedStart } from '../lib/questForm';
+import { plannedStart } from '../lib/questForm';
+import { quickAddNotice } from './quickAddNotice';
 import { sfxClick } from '../lib/sfx';
 import { findDuplicate } from '../lib/duplicates';
 import { formatDeadline } from '../lib/formatters';
@@ -79,7 +80,8 @@ export function QuickAddBar() {
         const planned = kind === 'todo' ? plannedStart(useScheduleStore.getState().schedule, created.id) : null;
         pushToast({
           icon: Swords,
-          title: addedNotice({ kind, planned }),
+          // A deadline already behind it: say it is under Late, not "Added" with no place.
+          title: quickAddNotice({ kind, created, planned }),
           sub: parsed.title,
           variant: 'xp',
         });

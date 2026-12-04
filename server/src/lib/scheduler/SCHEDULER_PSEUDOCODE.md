@@ -250,7 +250,8 @@ enumerate(candidate task at cursor):
   chunk = clamp(left, idealLo, idealHi), ≤ interval, ≤ cap, ≤ left
   tail rule: never leave a tail < sitting (finish it, ≤ cap + 20, or leave a full sitting)
   starter push: the day's first work block (kept blocks of a replan count) on a
-    heavy task (load ≥ 0.7) with an hour or more of it today → 25 min
+    heavy task (load ≥ 0.7) with an hour or more of it today → max(25 min, its smallest sitting)
+    (25 alone was below a 30/45-min sitting and was refused: a lone hard quest got nothing)
   session (sessionAllows): a quest runs `floorN` sittings, plus one short closing
     sitting that finishes its day, plus one more on a crunch day (> 2 sessions'
     worth today); never past 150 min of it nearly straight (the last sitting

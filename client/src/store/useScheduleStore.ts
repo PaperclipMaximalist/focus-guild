@@ -17,7 +17,7 @@ import { nextStop, replanNotice } from './routePlan';
 /** Wait this long after the last change before re-planning: a burst of changes makes one re-plan. */
 export const PLAN_DEBOUNCE_MS = 1000;
 
-/** A quiet line about the last re-plan, for the Route to show. `at` tells a fresh one from a stale one. */
+/** A quiet line about the last re-plan, for the Plan page to show. `at` tells a fresh one from a stale one. */
 export interface PlanNotice {
   text: string;
   at: number;
@@ -25,7 +25,7 @@ export interface PlanNotice {
 
 interface ScheduleState {
   schedule: ScheduleBlock[];
-  /** The quests the plan's blocks belong to, by id. Steps and stragglers are only here. */
+  /** The quests the plan's blocks belong to, by id. Steps and late quests are only here. */
   blockQuests: Record<string, Quest | undefined>;
   feasibilityReport: { ok: boolean; issues: FeasibilityIssue[] };
   insights: PlanInsights | null;
@@ -39,7 +39,7 @@ interface ScheduleState {
   loading: boolean;
   /** Plain text for the member, never a code. */
   error: string | null;
-  /** What the last re-plan changed, said quietly on the Route. */
+  /** What the last re-plan changed, said quietly on the Plan page. */
   notice: PlanNotice | null;
 
   /** Build a whole new plan. Resolves true when it answered. */
@@ -48,13 +48,13 @@ interface ScheduleState {
   fetch: () => Promise<boolean>;
   /** Keep what is pinned or done, refit the rest. `say` leaves a notice of what moved. */
   replan: (opts?: { say?: boolean }) => Promise<boolean>;
-  /** Set the time available today (minutes from now; null for the working hours) and reroute. */
+  /** Set the time available today (minutes from now; null for the working hours) and re-plan. */
   setAvailable: (minutes: number | null) => Promise<boolean>;
-  /** Change the gap between quests or the long break, and reroute. */
+  /** Change the gap between quests or the long break, and re-plan. */
   setRests: (rests: Partial<PlanRests>) => Promise<boolean>;
   insertQuest: (questId: string) => Promise<boolean>;
   applyEdit: (edit: ScheduleEdit) => Promise<boolean>;
-  /** Mark a quest finished in the plan's own copy, so its stops read Done before the re-plan answers. */
+  /** Mark a quest finished in the plan's own copy, so its blocks read Done before the re-plan answers. */
   markQuestStatus: (questId: string, status: Quest['status']) => void;
   clearNotice: () => void;
   /** Active block id — user has started a focus session on it. */
@@ -161,7 +161,7 @@ export const useScheduleStore = create<ScheduleState>((set, get) => ({
   setActiveBlock: (id) => set({ activeBlockId: id }),
 }));
 
-/** There is a plan to keep up to date (a member who never opened the Route has none to re-make). */
+/** There is a plan to keep up to date (a member who never opened the Plan has none to re-make). */
 function hasPlan(): boolean {
   const s = useScheduleStore.getState();
   return s.schedule.length > 0 || s.generatedAt !== null;

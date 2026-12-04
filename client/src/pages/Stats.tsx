@@ -9,6 +9,7 @@ import { api, type XPEventDTO } from '../lib/api';
 import { ChartColumn, ChartLine, ChartPie, Flame, Medal, Trophy } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { achievementIcon } from '../lib/achievementCatalog';
+import { PAGES } from '../lib/names';
 
 const XP_WINDOW_DAYS = 14;
 
@@ -143,11 +144,11 @@ export default function Stats() {
     <div className="page flex flex-col gap-5">
       <header className="flex items-center gap-2">
         <div className="min-w-0 flex-1">
-          <h1 className="page-title">Mileage</h1>
-          <p className="mt-1 text-[13px] text-(--color-muted)">How far you have come: XP, rank, streaks and what you finished.</p>
+          <h1 className="page-title">{PAGES.progress.label}</h1>
+          <p className="mt-1.5 text-sm text-(--color-muted)">{PAGES.progress.sub}</p>
         </div>
-        <Link to="/trophies" className="btn-quiet lg:hidden">
-          <Trophy size={15} aria-hidden /> Trophies
+        <Link to={PAGES.trophies.path} className="btn-quiet lg:hidden">
+          <Trophy size={15} aria-hidden /> {PAGES.trophies.label}
         </Link>
       </header>
 
@@ -162,7 +163,7 @@ export default function Stats() {
         <StatCard label="Done this week" value={last7DaysTotal} />
         <StatCard label="Daily avg (7d)" value={last7DaysAvg} />
         <StatCard label="Total done" value={completed.length} />
-        <StatCard label="Achievements" value={unlocked.length} />
+        <StatCard label={PAGES.trophies.label} value={unlocked.length} />
       </div>
 
       {/* Last 7 days bar chart */}
@@ -318,11 +319,11 @@ export default function Stats() {
         style={{ borderColor: 'var(--color-border)', background: 'var(--color-surface)' }}
       >
         <h2 className="text-base font-semibold mb-3" style={{ color: 'var(--color-text)' }}>
-          <span className="inline-flex items-center gap-1.5"><Trophy size={16} aria-hidden /> Achievements</span>
+          <span className="inline-flex items-center gap-1.5"><Trophy size={16} aria-hidden /> {PAGES.trophies.label}</span>
         </h2>
         {unlocked.length === 0 ? (
           <p className="text-sm" style={{ color: 'var(--color-muted)' }}>
-            None yet. Complete quests, build streaks, and try the Wheel.
+            None yet. Finish quests and keep a streak to earn them.
           </p>
         ) : (
           <div className="flex flex-wrap gap-1.5">

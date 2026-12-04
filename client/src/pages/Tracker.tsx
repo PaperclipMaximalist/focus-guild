@@ -19,6 +19,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { Link } from 'react-router-dom';
 import { CAS_STRANDS, type TrackerItem } from '../lib/api';
 import { STRAND_COLOR, STRAND_LABEL } from '../lib/tracker';
+import { PAGES } from '../lib/names';
 import { cappedActive, hasCourseworkConflict, useTrackerStore } from '../store/useTrackerStore';
 import { TrackerItemCard } from '../components/tracker/TrackerItemCard';
 import { TrackerItemSheet } from '../components/tracker/TrackerItemSheet';
@@ -197,7 +198,7 @@ export default function Tracker() {
   if (error) {
     return (
       <div className="mx-auto max-w-2xl p-5">
-        <h1 className="page-title mb-4">Expeditions</h1>
+        <h1 className="page-title mb-4">{PAGES.expeditions.label}</h1>
         <div role="alert" className="rounded-(--radius-card) border p-5" style={{ borderColor: 'color-mix(in srgb, var(--color-fire) 40%, transparent)', background: 'color-mix(in srgb, var(--color-fire) 8%, transparent)' }}>
           <p className="font-bold">Your expeditions didn’t load.</p>
           <p className="mt-1 text-sm text-(--color-muted)">{error}</p>
@@ -216,7 +217,7 @@ export default function Tracker() {
 
   if (!config || (loading && !loaded)) {
     return (
-      <div className="mx-auto flex max-w-2xl flex-col gap-3 p-4" aria-busy="true" aria-label="Loading the tracker">
+      <div className="mx-auto flex max-w-2xl flex-col gap-3 p-4" aria-busy="true" aria-label="Loading your expeditions">
         <div className="h-8 w-32 animate-pulse rounded-lg" style={{ background: 'var(--color-surface)' }} />
         <div className="h-14 animate-pulse rounded-(--radius-card)" style={{ background: 'var(--color-surface)' }} />
         {[0, 1, 2].map((i) => (
@@ -238,12 +239,12 @@ export default function Tracker() {
       <header className="flex flex-col gap-2">
         <div className="flex items-center gap-2">
           <div className="min-w-0 flex-1">
-            <h1 className="text-2xl font-extrabold leading-tight">{casMode ? 'CAS' : 'Expeditions'}</h1>
-            {casMode ? (
-              <p className="truncate text-xs" style={{ color: 'var(--color-muted)' }}>
-                Grouped by strand
-              </p>
-            ) : (
+            {/* One name whatever the lens: the CAS switch beside it says which lens is on. */}
+            <h1 className="text-2xl font-extrabold leading-tight">{PAGES.expeditions.label}</h1>
+            <p className="mt-0.5 text-xs" style={{ color: 'var(--color-muted)' }}>
+              {casMode ? 'CAS: grouped by strand' : PAGES.expeditions.sub}
+            </p>
+            {!casMode && (
               // Cap usage — hidden under the CAS lens, which is cap-exempt anyway.
               <p
                 className="text-xs font-semibold"
@@ -251,11 +252,6 @@ export default function Tracker() {
               >
                 {used >= config.activeCap ? 'Cap reached · ' : ''}
                 {used} of {config.activeCap} active
-              </p>
-            )}
-            {!casMode && (
-              <p className="mt-0.5 text-xs" style={{ color: 'var(--color-muted)' }}>
-                Big goals that take weeks or months. Keep a few going at once.
               </p>
             )}
           </div>

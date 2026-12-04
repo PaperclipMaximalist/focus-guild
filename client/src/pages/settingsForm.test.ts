@@ -9,6 +9,7 @@ import {
   mergeConfig,
   normalizeOverrides,
   sameValue,
+  toggleDay,
   type PlannerOverrides,
   type SaveState,
 } from './settingsForm';
@@ -65,6 +66,31 @@ describe('settings form: what is saved', () => {
   it('knows hours that leave no time', () => {
     expect(hoursAreEmpty({ startHour: 9, endHour: 9 })).toBe(true);
     expect(hoursAreEmpty({ startHour: 22, endHour: 6 })).toBe(false);
+  });
+});
+
+describe('settings form: days I plan work (WD12)', () => {
+  it('defaults to every day, and an untouched week saves nothing', () => {
+    const current = mergeConfig(DEFAULTS, {});
+    expect(current.workDays).toEqual([0, 1, 2, 3, 4, 5, 6]);
+    expect(diffFromDefault(DEFAULTS, current)).toEqual({});
+  });
+
+  it('a weekend off is saved as the days that are on, in order', () => {
+    const current = mergeConfig(DEFAULTS, { workDays: [5, 1, 2, 3, 4] });
+    expect(diffFromDefault(DEFAULTS, current)).toEqual({ workDays: [1, 2, 3, 4, 5] });
+  });
+
+  it('keeps a saved week, drops a broken one', () => {
+    expect(knownOverrides({ workDays: [1, 3, 3, 9, 'x'] })).toEqual({ workDays: [1, 3] });
+    expect(knownOverrides({ workDays: [] })).toEqual({});
+    expect(normalizeOverrides(DEFAULTS, { workDays: [0, 1, 2, 3, 4, 5, 6] })).toEqual({});
+  });
+
+  it('toggles one day, and never turns the last one off', () => {
+    expect(toggleDay([0, 1, 2, 3, 4, 5, 6], 6)).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(toggleDay([1, 2], 0)).toEqual([0, 1, 2]);
+    expect(toggleDay([3], 3)).toEqual([3]);
   });
 });
 

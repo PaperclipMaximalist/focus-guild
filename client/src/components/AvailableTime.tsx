@@ -1,9 +1,9 @@
 /**
- * How long today's quests may run for, from now: one slider, on the Route and
+ * How long today's quests may run for, from now: one slider, on the Plan and
  * on Today, so it is never more than a glance away.
  *
  * The planner fills exactly this much time (five minutes between quests) and
- * stops. Dragging only moves the number; letting go reroutes the day. It
+ * stops. Dragging only moves the number; letting go re-plans the day. It
  * starts out at whatever the working hours leave, and the arrow puts it back
  * there once it has been moved.
  */
@@ -17,7 +17,7 @@ import { useToastStore } from './toastStore';
 const STEP_MIN = 15;
 /** Any amount up to a whole day. */
 const MAX_MIN = 24 * 60;
-/** Arrow keys come one press at a time: wait this long after the last before rerouting. */
+/** Arrow keys come one press at a time: wait this long after the last before re-planning. */
 const KEY_SETTLE_MS = 600;
 
 function spell(minutes: number): string {

@@ -20,7 +20,7 @@
  */
 
 import { idealSessionRange, priorityScore } from './planner.js';
-import { crossesMidnight, dayKey, userHourUtc, userMidnightUtc, workDayMidnightUtc, workWindowUtc } from './tz.js';
+import { crossesMidnight, dayKey, isWorkDay, userHourUtc, userMidnightUtc, workDayMidnightUtc, workWindowUtc } from './tz.js';
 import type { Block, Task, UserConfig } from './types.js';
 
 const MS_PER_MIN = 60_000;
@@ -111,6 +111,10 @@ export function buildDayInfo(
     // An end before the start is tomorrow's: the window, and so a work block,
     // may run past midnight. The day keeps the date its window starts on.
     const window = workWindowUtc(midnight, config.workingHours);
+    // A day off (Settings, "Days I plan work") holds no work at all, the
+    // slider's today included: deadlines still count, and are met on the
+    // working days before them.
+    if (!isWorkDay(dayKey(midnight, tz), config.workDays)) continue;
     let wStart = Math.max(window.start, now);
     let wEnd = Math.min(window.end, horizonEnd);
     // "Available time": today runs from now to when the person said they stop,
@@ -846,7 +850,10 @@ export function triage(
   // importance go first.
   const tier = (x: Task) => ((x.urgencyMultiplier ?? 1) >= 1.39 ? 2 : (x.urgencyMultiplier ?? 1) <= 0.71 ? 0 : 1);
   const cost = (x: Task) => x.remainingMin / (0.5 + x.importance);
-  const worse = (a: Task, b: Task) => tier(a) < tier(b) || (tier(a) === tier(b) && cost(a) > cost(b));
+  // Within a tier, a quest already late (late.ts) goes before one that can
+  // still be on time: an hour more late costs less than a new miss.
+  const worse = (a: Task, b: Task) =>
+    tier(a) < tier(b) || (tier(a) === tier(b) && (Number(!!a.late) - Number(!!b.late) || cost(a) - cost(b)) > 0);
   const kept: Task[] = [];
   let sum = 0;
   for (const t of due) {

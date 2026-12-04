@@ -61,6 +61,13 @@ export interface Task {
    * quest's own min and max session don't apply.
    */
   oneGo?: boolean;
+  /**
+   * The quest's own deadline has passed (late.ts). Its `deadline` is then
+   * the planner's stand-in: the end of the first plan day with room for it,
+   * so late work is planned first instead of being left out. Reasons say
+   * "Late", never "due today".
+   */
+  late?: boolean;
 }
 
 export interface Block {
@@ -230,6 +237,12 @@ export interface UserConfig {
    * unaffected. Unset = no cap beyond working hours.
    */
   todayCapMin?: number;
+  /**
+   * The days of the week work is planned on, 0 = Sunday to 6 = Saturday, by
+   * the date a day's working window starts on. Unset = every day. On other
+   * days no work and no routine is planned; deadlines still count.
+   */
+  workDays?: readonly number[];
 }
 
 export interface FeasibilityIssue {
@@ -262,6 +275,13 @@ export interface ReplanOptions {
    * of a deadline the plan is short on steps aside (see `routinesAside`).
    */
   routines?: readonly DailyFiller[];
+  /**
+   * "Fill the rest of today": today may take work up to the time it has.
+   * Today's blocks stay where they are; the days after it are planned again,
+   * so the next most valuable work can come forward into today's free time.
+   * Rests, one-go quests and the longest session still hold.
+   */
+  fillToday?: boolean;
 }
 
 // ---------- Edits ----------

@@ -99,8 +99,10 @@ replan(): reflow.ts   (preserve everything still valid; plan() the gaps)
   tie-breaks, no RNG).
 - Tasks are never silently dropped — anything due within the plan that
   can't fully fit appears in `feasibilityReport` with the exact shortfall;
-  work due later gets its paced share and is not reported short. Overdue
-  quests, routine crowding and undated backlog surface via `insights.ts`.
+  work due later gets its paced share and is not reported short. Late
+  quests (deadline passed) are planned, first (`late.ts`), and reported
+  short when there is truly no time; routine crowding and undated backlog
+  surface via `insights.ts`.
 - `estimatedMinutes` is a constraint, not a weight: placed minutes equal
   `remainingMin` exactly, or the difference is reported.
 - Locked + fixed + past blocks are never moved.
@@ -191,3 +193,30 @@ all surfaced in the Settings UI with plain-language labels. Each scoring
 term is normalized to [0,1] before weighting, so the knobs are relative
 importance ratios — no term can swamp the others. The tuning guide
 lives in SCHEDULER_PSEUDOCODE.md.
+
+## Round 2 of the live fix (2026-12-03): the time a member has
+
+- **Late quests** (`late.ts`, called by `generateSchedule` and `replan`): a
+  quest whose deadline has passed used to be left out of `plan()` entirely
+  (it only takes work still due), so two late quests got no blocks and no
+  report. Now each gets a stand-in deadline, the end of the first plan day
+  with room for the late work so far (oldest first; a big one spans days),
+  and `late: true`, so its reasons say "Late". Work still due tonight keeps
+  its chance to be on time: it holds its room in that count, triage gives up
+  a late quest before an on-time one of the same tier, and the packing pass
+  treats "due after today's end but before the next day opens" as due at
+  today's end (`lastChance`).
+- **The starter push** (constructor) was cut to 25 minutes even when the
+  quest's own smallest sitting is 30 or 45 (any heavy quest of an hour or
+  more), and then refused as a sliver: a hard quest on its own was never
+  planned on any day. It is now never shorter than that sitting.
+- **Days off** (`UserConfig.workDays`, 0 = Sunday … 6 = Saturday; unset =
+  every day): `buildDayInfo` skips other days, and so do the routines
+  (`placeDailyFillers`, `refreshRoutines`). Deadlines still count.
+- **Busy times** (`busy.ts`): entries from the planner settings JSON become
+  fixed blocks noted `Calendar: <title>` with ids `busy:<entry>:<date>`, so
+  everything that handles calendar events handles them.
+- **Fill the rest of today** (`ReplanOptions.fillToday`): today's blocks stay;
+  the days after it are planned again so their work can come forward into
+  today's free time; rests, one-go quests and the longest session still hold.
+  `todaySummary.ts` reports how much of today the plan uses (`canFill`).

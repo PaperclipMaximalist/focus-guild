@@ -29,10 +29,10 @@ const connection = (provider: string, baseUrl: string | null = null): AiConnecti
 /** What GET /ai answers in the current test. */
 let aiState: AiState;
 const ownKey = (provider = 'openai', baseUrl: string | null = null): AiState => ({
-  providers: PROVIDERS, connections: [connection(provider, baseUrl)], builtIn: null, inUse: `${provider} · m`,
+  providers: PROVIDERS, connections: [connection(provider, baseUrl)], builtIn: null, inUse: `${provider} · m`, canStore: true,
 });
-const guildKey = (): AiState => ({ providers: PROVIDERS, connections: [], builtIn: 'Claude · claude-opus-5', inUse: 'Claude · claude-opus-5 (the server\'s own key)' });
-const nobody = (): AiState => ({ providers: PROVIDERS, connections: [], builtIn: null, inUse: null });
+const guildKey = (): AiState => ({ providers: PROVIDERS, connections: [], builtIn: 'Claude · claude-opus-5', inUse: 'Claude · claude-opus-5 (the server\'s own key)', canStore: true });
+const nobody = (): AiState => ({ providers: PROVIDERS, connections: [], builtIn: null, inUse: null, canStore: true });
 
 const AI_ROUTE = /\/decompose|\/chronicle\/ask|\/ai\/manifest/;
 let calls: Array<{ url: string; method: string }> = [];

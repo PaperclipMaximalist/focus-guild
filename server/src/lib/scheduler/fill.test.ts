@@ -414,7 +414,11 @@ describe('dragging a quest to a new place', () => {
     // The first block is under way and stays; the dragged one now comes straight after it.
     expect(after[0]!.id).toBe(today[0]!.id);
     expect(after[1]!.id).toBe(moved.id);
-    expect(after[2]!.id).toBe(target.id);
+    // Then the block it was dropped in front of. (A long dragged block may be
+    // cut by the long break: the rest of it comes first, as one sitting.)
+    const rest = after.slice(2).findIndex((b) => b.taskId !== moved.taskId);
+    expect(after.slice(2, 2 + rest).every((b) => b.taskId === moved.taskId)).toBe(true);
+    expect(after[2 + rest]!.id).toBe(target.id);
     expect(after.find((b) => b.id === moved.id)!.locked).toBe(false);
     const day = allOf(schedule, 0);
     for (let i = 1; i < day.length; i += 1) {

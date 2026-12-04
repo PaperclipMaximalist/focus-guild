@@ -1,5 +1,5 @@
 /**
- * Stragglers: triage for quests past their deadline.
+ * Late quests: triage for quests past their deadline.
  *
  * Per-quest actions:
  *   - Open it (the quest sheet: steps, Start, Edit, Not today)
@@ -26,6 +26,8 @@ import { planInputsChanged } from '../lib/planEvents';
 import { QuestDetail } from '../components/QuestDetail';
 import { QuestModal } from '../components/QuestModal';
 import { pushedDeadline, pushLabel } from './pushDate';
+import { PageHeading } from '../components/PageHeading';
+import { PAGES } from '../lib/names';
 import { Check, ChevronsUp, Hourglass, Sparkles, Trash2, TriangleAlert } from 'lucide-react';
 
 const PUSH_DAYS = [1, 3, 7];
@@ -60,7 +62,7 @@ export default function Rescue() {
 
   useEffect(() => {
     load();
-    // A completion taken back (Undo) puts a straggler on this list again.
+    // A completion taken back (Undo) puts a late quest on this list again.
     const onUndo = () => { setLoading(true); void load(); };
     window.addEventListener('fg:quest-uncompleted', onUndo);
     return () => window.removeEventListener('fg:quest-uncompleted', onUndo);
@@ -101,7 +103,7 @@ export default function Rescue() {
     if (!user) return;
     setBusyId(id);
     try {
-      await complete(id, { sub: 'One less straggler' });
+      await complete(id, { sub: 'One less late quest' });
       setRescue((r) => r.filter((q) => q.id !== id));
     } catch {
       // useCompleteQuest has already said why; the row stays.
@@ -151,10 +153,7 @@ export default function Rescue() {
   return (
     <div>
       <div className="page">
-        <h1 className="page-title">Stragglers</h1>
-        <p className="mb-5 mt-1.5 text-sm" style={{ color: 'var(--color-muted)' }}>
-          Quests that fell behind, longest first. Push the date, finish it, or drop it.
-        </p>
+        <PageHeading page={PAGES.late} className="mb-5" />
 
         {rescue.length > 0 && (
           <div className="mb-4">
@@ -169,7 +168,7 @@ export default function Rescue() {
         )}
 
         {loading && (
-          <div className="panel rows overflow-hidden" aria-busy="true" aria-label="Loading overdue quests">
+          <div className="panel rows overflow-hidden" aria-busy="true" aria-label="Loading late quests">
             {[0, 1, 2].map((i) => (
               <div key={i} className="px-3.5 py-3">
                 <div className="skeleton h-4 w-3/5" />
@@ -199,7 +198,7 @@ export default function Rescue() {
               All clear
             </p>
             <p className="text-sm" style={{ color: 'var(--color-muted)' }}>
-              No overdue quests. You're on top of it.
+              No late quests. You're on top of it.
             </p>
           </div>
         )}
@@ -273,7 +272,7 @@ export default function Rescue() {
           reload();
         }}
         onComplete={async (id) => {
-          await complete(id, { sub: 'One less straggler' });
+          await complete(id, { sub: 'One less late quest' });
           setRescue((r) => r.filter((x) => x.id !== id));
         }}
         onEdit={() => {

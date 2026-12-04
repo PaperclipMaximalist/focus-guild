@@ -21,6 +21,7 @@ import { useTrackerStore } from '../store/useTrackerStore';
 import { useToastStore } from '../components/toastStore';
 import { Label } from '../components/tracker/Sheet';
 import { fieldClass, fieldStyle } from '../components/tracker/sheetStyles';
+import { PAGES } from '../lib/names';
 import { sfxClick, sfxComplete } from '../lib/sfx';
 import { ArrowLeft, Clipboard, Download, Inbox, TriangleAlert, Upload } from 'lucide-react';
 
@@ -142,13 +143,18 @@ export default function TrackerMarkdown() {
       <header className="flex items-center gap-3">
         <Link
           to="/tracker"
-          aria-label="Back to tracker"
+          aria-label={`Back to ${PAGES.expeditions.label}`}
           className="grid h-10 w-10 shrink-0 place-items-center rounded-md border text-base"
           style={{ borderColor: 'var(--color-border)', background: 'rgba(255,255,255,0.04)' }}
         >
           <ArrowLeft size={18} aria-hidden />
         </Link>
-        <h1 className="text-2xl font-extrabold">Markdown</h1>
+        <div>
+          <h1 className="text-2xl font-extrabold leading-tight">Export and import</h1>
+          <p className="text-xs" style={{ color: 'var(--color-muted)' }}>
+            Your {PAGES.expeditions.label} as a markdown file
+          </p>
+        </div>
       </header>
 
       {/* ── Export ──────────────────────────────────────────────────────── */}

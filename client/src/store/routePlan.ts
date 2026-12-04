@@ -1,21 +1,22 @@
 /**
- * The Route's decisions, as plain functions so they can be tested:
+ * The Plan page's decisions, as plain functions so they can be tested:
  *
- *   - whether opening the Route should re-plan (only when the plan is out of
- *     date: from another day, or a stop ahead belongs to a quest that is
+ *   - whether opening the Plan should re-plan (only when the plan is out of
+ *     date: from another day, or a block ahead belongs to a quest that is
  *     finished, gone or put off), never on every visit;
- *   - which stop is next, and what to say when a re-plan moves it;
- *   - how a past stop reads (Done or Missed), and which missed stops still
+ *   - which block is next, and what to say when a re-plan moves it;
+ *   - how a past block reads (Done or Missed), and which missed blocks still
  *     need fitting back in;
  *   - the line that says what the time available now is.
  */
 
 import type { AvailableTime, Quest, ScheduleBlock } from '../lib/api';
+import { WORDS } from '../lib/names';
 
 type QuestLookup = Record<string, Pick<Quest, 'status' | 'title'> | undefined>;
 
 const MIN = 60_000;
-/** A next stop that moves less than this is not worth a word. */
+/** A next block that moves less than this is not worth a word. */
 export const MOVE_WORTH_SAYING_MIN = 30;
 
 function startOfLocalDay(ms: number): number {
@@ -36,10 +37,10 @@ const endMs = (b: Pick<ScheduleBlock, 'end'>) => Date.parse(b.end);
 export type OpenReplanReason = 'new-day' | 'finished' | 'gone' | 'put-off';
 
 /**
- * Should opening the Route re-plan? Only when what is on screen is no longer
- * true: the plan was made on another day, or a stop still ahead belongs to a
+ * Should opening the Plan re-plan? Only when what is on screen is no longer
+ * true: the plan was made on another day, or a block still ahead belongs to a
  * quest that is finished, deleted, or put off until tomorrow. A finished
- * quest's past stops do not count (they stay on the board as Done), so a
+ * quest's past blocks do not count (they stay on the board as Done), so a
  * plan is not rebuilt on every visit after the first tick.
  */
 export function replanReasonOnOpen(input: {
@@ -70,7 +71,7 @@ export function replanReasonOnOpen(input: {
   return reason;
 }
 
-/** The stop to do now or next: the first quest block that has not ended. */
+/** The block to do now or next: the first quest block that has not ended. */
 export function nextStop(schedule: ScheduleBlock[], now: number): ScheduleBlock | null {
   let best: ScheduleBlock | null = null;
   for (const b of schedule) {
@@ -85,7 +86,7 @@ function clock(ms: number): string {
 }
 
 /**
- * What to say after a re-plan: "Plan updated", and when the next stop
+ * What to say after a re-plan: "Plan updated", and when the next block
  * changed, which one it is now and when.
  */
 export function replanNotice(
@@ -96,7 +97,7 @@ export function replanNotice(
   const title = (b: ScheduleBlock) => (b.taskId ? quests[b.taskId]?.title : undefined) ?? 'a quest';
   if (!after) return before ? 'Plan updated. Nothing more is planned for now.' : 'Plan updated';
   if (!before || before.taskId !== after.taskId) {
-    return `Plan updated. Next stop: ${title(after)} at ${clock(startMs(after))}.`;
+    return `Plan updated. ${WORDS.next}: ${title(after)} at ${clock(startMs(after))}.`;
   }
   if (Math.abs(startMs(after) - startMs(before)) >= MOVE_WORTH_SAYING_MIN * MIN) {
     return `Plan updated. ${title(after)} moved from ${clock(startMs(before))} to ${clock(startMs(after))}.`;
@@ -107,10 +108,10 @@ export function replanNotice(
 export type PastOutcome = 'done' | 'missed';
 
 /**
- * How a past quest stop reads: Done when its quest is finished, Missed when
- * it is still open. Null for anything else (a round, a break, a stop that
+ * How a past quest block reads: Done when its quest is finished, Missed when
+ * it is still open. Null for anything else (a routine, a break, a block that
  * has not ended, a quest the plan no longer knows), which keeps the clock's
- * word. A stop the member started a timer on is not called missed.
+ * word. A block the member started a timer on is not called missed.
  */
 export function pastOutcome(
   block: ScheduleBlock,
@@ -125,7 +126,7 @@ export function pastOutcome(
 }
 
 /**
- * Today's missed stops that the plan has not yet found a new time for: past,
+ * Today's missed blocks that the plan has not yet found a new time for: past,
  * missed, and their quest still current with nothing planned ahead.
  */
 export function missedStops(

@@ -10,7 +10,7 @@ import { api, errorText, type ScheduleBlock, type Quest, type EnergyTracePoint, 
 import { AvailableTime } from '../components/AvailableTime';
 import { AddTimeNow } from '../components/AddTimeNow';
 import { formatDayAndTime, formatMinutes } from '../lib/formatters';
-import { blockStatus as boardStatus, TONE_COLOR } from '../lib/departure';
+import { TONE_COLOR, type Status } from '../lib/departure';
 import { BoardSign } from '../components/BoardSign';
 import { useDialog } from '../lib/useDialog';
 import { shortfallLine, type ShortfallChoice } from '../lib/shortfall';
@@ -21,8 +21,31 @@ import { QuickAddBar } from '../components/QuickAddBar';
 import { useToastStore } from '../components/toastStore';
 import { useCompleteQuest } from '../lib/useCompleteQuest';
 import { isCurrent } from '../lib/questState';
-import { missedStops, pastOutcome, replanReasonOnOpen, type PastOutcome } from '../store/routePlan';
-import { ArrowDown, ArrowUp, BatteryMedium, CalendarClock, CalendarDays, Check, ChevronDown, ChevronUp, Clock9, CloudSun, Coffee, Diamond, Ellipsis, Lightbulb, Minus, MoonStar, Pin, Play, Plus, RefreshCw, Repeat, RotateCw, Scissors, Timer, TriangleAlert, X } from 'lucide-react';
+import { missedStops, pastOutcome, replanReasonOnOpen } from '../store/routePlan';
+import { useBusyStore, repeatsText } from '../store/useBusyStore';
+import { BusySheet } from '../components/BusySheet';
+import { QuestDetail } from '../components/QuestDetail';
+import { QuestModal } from '../components/QuestModal';
+import { PAGES, WORDS } from '../lib/names';
+import { onPlanInputsChanged } from '../lib/planEvents';
+import {
+  blockTitle,
+  busyRowsForDay,
+  fillNotice,
+  fixedTimeTitle,
+  isBusyBlock,
+  isDayOff,
+  isFixedTime,
+  isRestOf,
+  nextBlockId,
+  offerFill,
+  rowStatus,
+  spareToday,
+  workDaysOf,
+  workLeftToday,
+  workUntilChoice,
+} from './planView';
+import { ArrowDown, ArrowUp, BatteryMedium, CalendarClock, CalendarDays, CalendarOff, Check, ChevronDown, ChevronUp, Clock9, CloudSun, Coffee, Diamond, Ellipsis, Hourglass, Lightbulb, ListTree, Minus, MoonStar, Pin, Play, Plus, RefreshCw, Repeat, RotateCw, Scissors, Timer, TriangleAlert, X } from 'lucide-react';
 
 // ─── Layout constants ─────────────────────────────────────────────────────────
 
@@ -84,11 +107,15 @@ function blockStatus(b: ScheduleBlock, now: number): 'past' | 'active' | 'upcomi
 }
 
 function typeLabel(b: ScheduleBlock): string {
+  if (isFixedTime(b)) return WORDS.busy;
   if (b.type === 'break') return 'Break';
   if (b.type === 'buffer') return 'Free';
-  if (b.type === 'fixed') return 'Fixed';
+  if (b.type === 'fixed') return WORDS.routine;
   return 'Focus';
 }
+
+/** A quest block's quest, with the plan's own flag for open steps (GET /schedule sends it). */
+type PlanQuest = Quest & { hasOpenSteps?: boolean };
 
 /** Local startOfDay that works on a ms timestamp. Wraps the shared Date helper. */
 function startOfDayMs(ms: number): number {
@@ -114,8 +141,8 @@ function blockHeight(b: ScheduleBlock): number {
     // Tiny separator line for short breaks; longer for big ones.
     return Math.max(10, Math.min(26, b.durationMin * 0.9));
   }
-  // A routine has one line to show, however long it runs.
-  if (b.type === 'fixed') return Math.min(ROUTINE_MAX_PX, Math.max(MIN_BLOCK_PX - 10, b.durationMin * 0.6));
+  // A routine or a busy time has one line to show, however long it runs.
+  if (b.type === 'fixed' || isFixedTime(b)) return Math.min(ROUTINE_MAX_PX, Math.max(MIN_BLOCK_PX - 10, b.durationMin * 0.6));
   return Math.min(MAX_BLOCK_PX, Math.max(MIN_BLOCK_PX, b.durationMin * PX_PER_MIN));
 }
 
@@ -123,7 +150,7 @@ function blockHeight(b: ScheduleBlock): number {
 
 function BreakLine({ block }: { block: ScheduleBlock }) {
   const isBuffer = block.type === 'buffer';
-  const label = isBuffer ? `${block.durationMin} min free` : `${block.durationMin} min rest stop`;
+  const label = isBuffer ? `${block.durationMin} min free` : `${block.durationMin} min break`;
 
   return (
     <div
@@ -179,6 +206,54 @@ function BreakTile({ block, status }: { block: ScheduleBlock; status: 'past' | '
   );
 }
 
+// ─── Busy time (a meeting, a class: fixed, greyed, no tick) ──────────────────
+
+/**
+ * A busy time or a calendar event: a quiet row with its times and name and
+ * nothing to tick. Tapping it opens it, which offers Remove for a busy time.
+ */
+function BusyTile({ block, status, onSelect, isSelected }: { block: ScheduleBlock; status: 'past' | 'active' | 'upcoming'; onSelect: () => void; isSelected: boolean }) {
+  const title = fixedTimeTitle(block);
+  const startD = new Date(block.start);
+  const endD = new Date(block.end);
+  const summary = `${WORDS.busy}, ${formatTime(startD)} to ${formatTime(endD)}: ${title}.`;
+  return (
+    <div
+      className="relative grid w-full items-center gap-3 px-3"
+      style={{
+        height: blockHeight(block),
+        gridTemplateColumns: `${RAIL_PX}px minmax(0, 1fr) auto`,
+        background: 'var(--color-bg)',
+        boxShadow: isSelected ? 'inset 0 0 0 1.5px var(--color-text)' : `inset 3px 0 0 ${FIXED_COLOR}`,
+        opacity: status === 'past' ? 0.5 : 0.85,
+      }}
+    >
+      <div
+        role="button"
+        tabIndex={0}
+        aria-label={summary}
+        onClick={onSelect}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onSelect();
+          }
+        }}
+        className="focus-inset absolute inset-0 cursor-pointer"
+      />
+      <div className="tnum" aria-hidden>
+        <div className="whitespace-nowrap text-[14px] font-semibold leading-none text-(--color-muted)">{formatTime(startD)}</div>
+        <div className="mt-1 whitespace-nowrap text-[11px] leading-none text-(--color-muted)">to {formatTime(endD)}</div>
+      </div>
+      <div className="flex min-w-0 items-center gap-2" aria-hidden>
+        <CalendarOff size={12} className="shrink-0 text-(--color-muted)" />
+        <span className="min-w-0 truncate text-[14px] font-semibold text-(--color-muted)">{title}</span>
+      </div>
+      <span className="status" style={{ color: TONE_COLOR.dim }} aria-hidden>{WORDS.busy}</span>
+    </div>
+  );
+}
+
 // ─── Now marker (red rule inserted at the current-time slot) ─────────────────
 
 function NowMarker({ time }: { time: number }) {
@@ -202,9 +277,9 @@ interface BlockTileProps {
   isSelected: boolean;
   onSelect: () => void;
   onQuickDelete: () => void;
-  /** A past quest stop: finished (Done) or not (Missed). Null keeps the clock's word. */
-  outcome: PastOutcome | null;
-  /** Tick the stop's quest done; absent when the row has nothing to tick. Rejects to put the tick back. */
+  /** The row's one status word (Now, Next, Done, Missed, Routine, a deadline word). */
+  board: Status;
+  /** Tick the block's quest done; absent when the row has nothing to tick. Rejects to put the tick back. */
   onTick?: () => Promise<unknown>;
   draggable: boolean;
   isDragOver: boolean;
@@ -224,7 +299,7 @@ function BlockTile({
   isSelected,
   onSelect,
   onQuickDelete,
-  outcome,
+  board,
   onTick,
   draggable,
   isDragOver,
@@ -248,17 +323,12 @@ function BlockTile({
   const dots = quest ? loadDots(quest.mentalLoad) : 0;
   const isRoutine = block.type === 'fixed';
   // Routine notes arrive as "Daily: Stretch"; the icon already says routine.
-  const title = quest?.title ?? (isRoutine ? (block.note ?? 'Fixed').replace(/^Daily:\s*/, '') : '—');
+  // A quest whose steps are still open is "Rest of" it: the block is its own time, not the whole quest.
+  const title = blockTitle(quest as PlanQuest | null, isRoutine ? (block.note ?? WORDS.routine).replace(/^Daily:\s*/, '') : '—');
+  const restOf = isRestOf(quest as PlanQuest | null);
   const showRemove = !isPast && !isActive && draggable;
   // A routine is always fixed in place; the pin is for work the user pinned.
   const showPin = !!block.locked && !isRoutine && !showRemove;
-  // A past stop says what happened to it, not only that its time went by.
-  const board =
-    outcome === 'done'
-      ? { label: 'Done', tone: 'ok' as const }
-      : outcome === 'missed'
-        ? { label: 'Missed', tone: 'warn' as const }
-        : boardStatus(block, quest?.deadline, now);
   const questDone = quest?.status === 'COMPLETE';
   // Ticked the moment it is tapped; the server catches up behind it (as on a quest row).
   const [ticked, setTicked] = useState(false);
@@ -268,7 +338,8 @@ function BlockTile({
     setPrevQuestStatus(quest?.status);
     setTicked(false);
   }
-  const showTick = block.type === 'work' && !!quest && (questDone || !!onTick);
+  // "Rest of" a quest has no tick: ticking it would finish the whole quest, steps and all. Its sheet offers Open steps.
+  const showTick = block.type === 'work' && !!quest && !restOf && (questDone || !!onTick);
   const isTicked = questDone || ticked;
   const tick = () => {
     if (isTicked || !onTick) return;
@@ -307,7 +378,7 @@ function BlockTile({
         style={{
           gridTemplateColumns: `${RAIL_PX}px minmax(0, 1fr) auto`,
           background: isActive ? 'var(--color-surface2)' : 'var(--color-surface)',
-          // Boarding is marked in signal yellow; a selected row is outlined.
+          // The block on now is marked in signal yellow; a selected row is outlined.
           boxShadow: isDragOver
             ? `inset 0 0 0 2px ${hue}`
             : isSelected
@@ -317,7 +388,7 @@ function BlockTile({
                 : 'none',
         }}
       >
-        {/* The whole row opens the stop. A layer over it rather than the row itself, so the
+        {/* The whole row opens the block. A layer over it rather than the row itself, so the
             Remove button beside it is not a control inside a control (a screen reader cannot
             reach that). A div, not a <button>: a button inside a draggable row will not start
             a drag in Firefox. The board clips its rows, so the focus ring is drawn inside. */}
@@ -421,14 +492,14 @@ function BlockTile({
               onClick={(e) => { e.stopPropagation(); onQuickDelete(); }}
               className="icon-btn relative z-10 h-7 w-7 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 max-lg:hidden"
               title="Remove this block"
-              aria-label={`Remove ${title} from the route`}
+              aria-label={`Remove ${title} from the ${WORDS.plan}`}
             >
               <X size={14} aria-hidden />
             </button>
           )}
         </div>
 
-        {/* Progress along the block that is boarding */}
+        {/* Progress along the block that is on now */}
         {isActive && (
           <div
             className="absolute bottom-0 left-0 h-[2px] transition-[width] duration-1000"
@@ -567,7 +638,7 @@ function FeedActionsMenu({
         disabled={loading}
         aria-expanded={open}
         aria-haspopup="true"
-        aria-label="Route options"
+        aria-label={`${PAGES.plan.label} options`}
         className="inline-flex min-h-9 items-center gap-1.5 text-xs px-3 py-1.5 rounded-md font-semibold transition-opacity"
         style={{
           background: 'var(--color-surface2)',
@@ -592,7 +663,7 @@ function FeedActionsMenu({
               className="w-full text-left px-3 py-2 text-sm hover:bg-white/5"
               style={{ color: 'var(--color-text)' }}
             >
-              <span className="inline-flex items-center gap-1.5"><RotateCw size={14} aria-hidden /> Plot a new route</span>
+              <span className="inline-flex items-center gap-1.5"><RotateCw size={14} aria-hidden /> Start the {WORDS.plan} over</span>
               <div className="text-[11px]" style={{ color: 'var(--color-muted)' }}>
                 Start over from your quests, in priority order
               </div>
@@ -603,20 +674,20 @@ function FeedActionsMenu({
               className="w-full text-left px-3 py-2 text-sm hover:bg-white/5 border-t"
               style={{ color: 'var(--color-text)', borderColor: 'var(--color-border)' }}
             >
-              <span className="inline-flex items-center gap-1.5"><RefreshCw size={14} aria-hidden /> Reroute</span>
+              <span className="inline-flex items-center gap-1.5"><RefreshCw size={14} aria-hidden /> {WORDS.replan}</span>
               <div className="text-[11px]" style={{ color: 'var(--color-muted)' }}>
                 Keep what’s pinned or done; refit the rest
               </div>
             </button>
             <Link
-              to="/settings"
+              to={PAGES.settings.path}
               onClick={() => setOpen(false)}
               className="block w-full text-left px-3 py-2 text-sm hover:bg-white/5 border-t"
               style={{ color: 'var(--color-text)', borderColor: 'var(--color-border)' }}
             >
               <span className="inline-flex items-center gap-1.5"><Clock9 size={14} aria-hidden /> Working hours…</span>
               <div className="text-[11px]" style={{ color: 'var(--color-muted)' }}>
-                Set when the planner places blocks
+                Your hours and the days you plan work
               </div>
             </Link>
             {rests && (
@@ -706,13 +777,15 @@ function DayChip({
  * replans. Nothing changes until tapped.
  */
 function FeasibilityBanner({
-  issues, questById, schedule, now, onChanged,
+  issues, questById, schedule, now, onChanged, onWorkUntil,
 }: {
   issues: Array<{ taskId: string; shortfallMin: number; suggestions: string[] }>;
   questById: Record<string, Quest | undefined>;
   schedule: ScheduleBlock[];
   now: number;
   onChanged: () => Promise<void> | void;
+  /** Set the time available to this many minutes from now (the planner's "work until" suggestion). Resolves false when it failed. */
+  onWorkUntil: (minutes: number) => Promise<boolean>;
 }) {
   // One or two quests: show the choices straight away. A long list stays folded.
   const [open, setOpen] = useState(issues.length <= 2);
@@ -726,6 +799,15 @@ function FeasibilityBanner({
     () => issues.map((issue) => shortfallLine(issue, questById[issue.taskId], schedule, minute)),
     [issues, questById, schedule, minute],
   );
+  const workUntil = async (taskId: string, minutes: number) => {
+    setBusy(`${taskId}:work_until`);
+    setFailed(null);
+    try {
+      if (!(await onWorkUntil(minutes))) setFailed(taskId);
+    } finally {
+      setBusy(null);
+    }
+  };
   const apply = async (taskId: string, choice: ShortfallChoice) => {
     const key = `${taskId}:${choice.kind}`;
     setBusy(key);
@@ -758,14 +840,30 @@ function FeasibilityBanner({
         {open && (
           <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="overflow-hidden">
             <div className="mt-3 space-y-3">
-              {lines.map((line) => (
+              {lines.map((line) => {
+                const issue = issues.find((i) => i.taskId === line.taskId);
+                // The planner's first offer for a quest due tonight: work on until its deadline.
+                const until = workUntilChoice(issue?.suggestions, minute);
+                return (
                 <div key={line.taskId}>
                   <p className="text-sm leading-snug" style={{ color: 'var(--color-muted)' }}>
                     <span className="font-semibold" style={{ color: 'var(--color-text)' }}>{line.title}:</span>
                     {' '}{line.sentence}
                   </p>
-                  {line.choices.length > 0 && (
+                  {(until || line.choices.length > 0) && (
                     <div className="mt-1.5 flex flex-wrap gap-2">
+                      {until && (
+                        <button
+                          type="button"
+                          onClick={() => void workUntil(line.taskId, until.minutes)}
+                          disabled={busy !== null}
+                          className="inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-md border text-xs font-semibold transition-transform active:scale-95 disabled:opacity-50"
+                          style={{ borderColor: 'var(--color-primary)', color: 'var(--color-text)', background: 'var(--color-surface)' }}
+                        >
+                          <Hourglass size={14} aria-hidden />
+                          {busy === `${line.taskId}:work_until` ? 'Re-planning…' : until.label}
+                        </button>
+                      )}
                       {line.choices.map((choice) => (
                         <button
                           key={choice.kind}
@@ -775,16 +873,17 @@ function FeasibilityBanner({
                           style={{ borderColor: 'var(--color-border)', color: 'var(--color-text)', background: 'var(--color-surface)' }}
                         >
                           {choice.kind === 'deadline' ? <CalendarClock size={14} aria-hidden /> : <Scissors size={14} aria-hidden />}
-                          {busy === `${line.taskId}:${choice.kind}` ? 'Rerouting…' : choice.label}
+                          {busy === `${line.taskId}:${choice.kind}` ? 'Re-planning…' : choice.label}
                         </button>
                       ))}
                     </div>
                   )}
                   {failed === line.taskId && (
-                    <p className="mt-1 text-xs" style={{ color: 'var(--color-fire)' }}>Couldn't change the quest. Nothing was moved.</p>
+                    <p className="mt-1 text-xs" style={{ color: 'var(--color-fire)' }}>Couldn't change that. Nothing was moved.</p>
                   )}
                 </div>
-              ))}
+                );
+              })}
             </div>
           </motion.div>
         )}
@@ -797,7 +896,7 @@ function FeasibilityBanner({
 
 function SelectedDrawer({
   block, quest, status, explanation, loadingExplanation,
-  onClose, onStart, onDone, onNotToday, onPin, onMove, canMoveEarlier, canMoveLater, onDelete, onExplain,
+  onClose, onStart, onDone, onNotToday, onPin, onMove, canMoveEarlier, canMoveLater, onDelete, onExplain, onOpenSteps, busyEntry,
 }: {
   block: ScheduleBlock;
   quest: Quest | null;
@@ -806,7 +905,7 @@ function SelectedDrawer({
   loadingExplanation: boolean;
   onClose: () => void;
   onStart: () => void;
-  /** Tick the stop's quest done; absent when there is nothing to finish. */
+  /** Tick the block's quest done; absent when there is nothing to finish. */
   onDone?: () => void;
   /** Put the quest off until tomorrow; absent for steps, rounds and finished quests. */
   onNotToday?: () => void;
@@ -817,8 +916,13 @@ function SelectedDrawer({
   canMoveLater?: boolean;
   onDelete: () => void;
   onExplain: () => void;
+  /** "Rest of" a quest with open steps: open the quest's steps instead of a Done. */
+  onOpenSteps?: () => void;
+  /** A busy time the member made: when it comes round, and its Remove. */
+  busyEntry?: { repeats: string; onRemove: () => void; removing: boolean } | null;
 }) {
   const hue = blockColor(block, quest);
+  const fixedTime = isFixedTime(block);
   const startD = new Date(block.start);
   const endD = new Date(block.end);
   // Opened from a row with Enter, so the keyboard lands in it; Esc closes it and goes back to the row.
@@ -838,7 +942,7 @@ function SelectedDrawer({
       transition={{ type: 'spring', stiffness: 380, damping: 36 }}
       // On a phone: a sheet above the tab bar. On a wide screen: a card centred in
       // the page, clear of the sidebar, no wider than it needs to be.
-      className="fixed inset-x-3 bottom-20 z-40 rounded-lg shadow-xl shadow-black/50 outline-none lg:bottom-6 lg:left-60 lg:right-0 lg:mx-auto lg:max-w-xl edge:max-lg:bottom-[calc(5rem+var(--safe-bottom))]"
+      className="fixed inset-x-3 bottom-20 z-[170] rounded-lg shadow-xl shadow-black/50 outline-none lg:bottom-6 lg:left-60 lg:right-0 lg:mx-auto lg:max-w-xl edge:max-lg:bottom-[calc(5rem+var(--safe-bottom))]"
       style={{
         background: 'var(--color-surface2)',
         border: '1px solid var(--color-border)',
@@ -853,7 +957,9 @@ function SelectedDrawer({
           </span>
           <div className="flex-1 min-w-0">
             <h3 id="selected-block-title" className="font-bold text-base leading-tight" style={{ color: 'var(--color-text)' }}>
-              {quest?.title ?? (block.type === 'break' ? 'Break' : block.type === 'fixed' ? (block.note ?? 'Fixed') : 'Free slot')}
+              {fixedTime
+                ? fixedTimeTitle(block)
+                : blockTitle(quest as PlanQuest | null, block.type === 'break' ? 'Break' : block.type === 'fixed' ? (block.note ?? WORDS.routine).replace(/^Daily:\s*/, '') : 'Free slot')}
             </h3>
             <p className="text-xs mt-0.5 font-mono" style={{ color: 'var(--color-muted)' }}>
               {formatTime(startD)} – {formatTime(endD)} · {block.durationMin}m
@@ -861,6 +967,15 @@ function SelectedDrawer({
             </p>
             {quest?.parentTitle && (
               <p className="mt-0.5 truncate text-xs" style={{ color: 'var(--color-muted)' }}>Part of {quest.parentTitle}</p>
+            )}
+            {busyEntry && (
+              <p className="mt-0.5 text-xs" style={{ color: 'var(--color-muted)' }}>{WORDS.busy} {busyEntry.repeats}. Nothing is planned over it.</p>
+            )}
+            {fixedTime && !busyEntry && (
+              <p className="mt-0.5 text-xs" style={{ color: 'var(--color-muted)' }}>From your calendar. Nothing is planned over it.</p>
+            )}
+            {onOpenSteps && (
+              <p className="mt-0.5 text-xs" style={{ color: 'var(--color-muted)' }}>Time for the quest itself. Its steps are still open, so this does not finish it.</p>
             )}
           </div>
           <button type="button" onClick={onClose} className="icon-btn -mr-2 -mt-1" aria-label="Close"><X size={18} aria-hidden /></button>
@@ -876,7 +991,20 @@ function SelectedDrawer({
           </div>
         )}
 
-        {/* A missed stop can still be ticked: it may have been done after all. */}
+        {/* A missed block can still be ticked: it may have been done after all. */}
+        {status === 'past' && block.type === 'work' && onOpenSteps && !onDone && (
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={onOpenSteps}
+              className="min-h-11 text-sm px-3 py-1.5 rounded-md border transition-colors"
+              style={{ borderColor: 'var(--color-border)', color: 'var(--color-text)' }}
+            >
+              <span className="inline-flex items-center gap-1.5"><ListTree size={14} aria-hidden /> Open steps</span>
+            </button>
+          </div>
+        )}
+
         {status === 'past' && block.type === 'work' && onDone && (
           <div className="flex flex-wrap items-center gap-2">
             <button
@@ -892,7 +1020,7 @@ function SelectedDrawer({
 
         {status !== 'past' && block.type === 'work' && (
           <div className="flex flex-wrap items-center gap-2">
-            {/* The stop that is on now: Done first, then Start. One still ahead: Start first. */}
+            {/* The block that is on now: Done first, then Start. One still ahead: Start first. */}
             {status === 'active' && onDone && (
               <button
                 type="button"
@@ -927,6 +1055,16 @@ function SelectedDrawer({
                 <span className="inline-flex items-center gap-1.5"><Check size={14} aria-hidden /> Done</span>
               </button>
             )}
+            {onOpenSteps && (
+              <button
+                type="button"
+                onClick={onOpenSteps}
+                className="min-h-11 text-sm px-3 py-1.5 rounded-md border transition-colors"
+                style={{ borderColor: 'var(--color-border)', color: 'var(--color-text)' }}
+              >
+                <span className="inline-flex items-center gap-1.5"><ListTree size={14} aria-hidden /> Open steps</span>
+              </button>
+            )}
             {onNotToday && (
               <button
                 type="button"
@@ -937,6 +1075,20 @@ function SelectedDrawer({
                 <span className="inline-flex items-center gap-1.5"><MoonStar size={14} aria-hidden /> Not today</span>
               </button>
             )}
+          </div>
+        )}
+
+        {busyEntry && (
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={busyEntry.onRemove}
+              disabled={busyEntry.removing}
+              className="min-h-11 text-sm px-4 py-1.5 rounded-md border font-semibold disabled:opacity-50"
+              style={{ borderColor: 'color-mix(in srgb, var(--color-fire) 40%, transparent)', color: 'var(--color-fire)' }}
+            >
+              {busyEntry.removing ? 'Removing…' : 'Remove'}
+            </button>
           </div>
         )}
 
@@ -996,8 +1148,41 @@ function SelectedDrawer({
 // ─── Main page ────────────────────────────────────────────────────────────────
 
 export default function GuildFeed() {
-  const { schedule, blockQuests, rests, setRests, feasibilityReport, insights, generatedAt, loaded, loading, error, notice, clearNotice, generate, replan, applyEdit, setActiveBlock, activeBlockId, markQuestStatus } =
+  const { schedule, blockQuests, rests, setRests, feasibilityReport, insights, generatedAt, loaded, loading, error, notice, clearNotice, generate, replan, applyEdit, setActiveBlock, activeBlockId, markQuestStatus, available, setAvailable } =
     useScheduleStore();
+  const busyEntries = useBusyStore((s) => s.entries);
+  const loadBusy = useBusyStore((s) => s.load);
+  const removeBusy = useBusyStore((s) => s.remove);
+  const [busyOpen, setBusyOpen] = useState(false);
+  const [removingBusy, setRemovingBusy] = useState(false);
+  /** The quest whose steps are open in the quest sheet ("Open steps" on a "Rest of" block). */
+  const [stepsQuest, setStepsQuest] = useState<Quest | null>(null);
+  /** The quest open in the editor, from that sheet's Edit. */
+  const [editingQuest, setEditingQuest] = useState<Quest | null>(null);
+  /** The weekdays the member plans work on (Settings); every day until known. */
+  const [workDays, setWorkDays] = useState<number[]>(() => workDaysOf(undefined));
+
+  // Busy times and the days off: read on open, and again when Settings change.
+  useEffect(() => {
+    void loadBusy();
+    let live = true;
+    const readDays = () => {
+      api.settings
+        .get()
+        .then(({ overrides }) => live && setWorkDays(workDaysOf((overrides as { workDays?: unknown }).workDays)))
+        .catch(() => {
+          // Unknown: every day stays a work day, as before.
+        });
+    };
+    readDays();
+    const stop = onPlanInputsChanged((reason) => {
+      if (reason === 'settings') readDays();
+    });
+    return () => {
+      live = false;
+      stop();
+    };
+  }, [loadBusy]);
   const [energyTrace, setEnergyTrace] = useState<EnergyTracePoint[]>([]);
   const { quests, load: loadQuests, loaded: questsLoaded, notToday, bringBack } = useQuestStore();
   const startTimer = useTimerStore((s) => s.start);
@@ -1006,7 +1191,7 @@ export default function GuildFeed() {
   const pushToast = useToastStore((s) => s.push);
 
   // The app-wide timer screen completes the quest, and an Undo takes a
-  // completion back: either way the route re-plans around what is now true.
+  // completion back: either way the plan re-plans around what is now true.
   useEffect(() => {
     const onChange = () => { void replan(); };
     window.addEventListener('fg:timer-completed', onChange);
@@ -1036,8 +1221,8 @@ export default function GuildFeed() {
   //    a new plan then would save over the stored one and lose its pins.
   //  - A plan is built only when the read succeeded and there is none.
   //  - An existing plan is re-made only when it is out of date (from another
-  //    day, or a stop ahead belongs to a quest finished, deleted or put off),
-  //    not on every visit; when that moves the next stop, the notice says so.
+  //    day, or a block ahead belongs to a quest finished, deleted or put off),
+  //    not on every visit; when that moves the next block, the notice says so.
   const [opening, setOpening] = useState(true);
   const loadPlan = useCallback(async () => {
     try {
@@ -1071,7 +1256,7 @@ export default function GuildFeed() {
     return () => window.clearTimeout(t);
   }, [notice, clearNotice]);
 
-  // The plan's own quests first (steps and stragglers are only there), then the
+  // The plan's own quests first (steps and late quests are only there), then the
   // quest list over them, since its rows are fresher and carry more.
   const questById = useMemo(
     () => ({ ...blockQuests, ...Object.fromEntries(quests.map((q) => [q.id, { ...blockQuests[q.id], ...q }])) }) as Record<string, Quest | undefined>,
@@ -1109,12 +1294,14 @@ export default function GuildFeed() {
     return out;
   }, [workMinByDay, now]);
 
+  // The day's blocks, with any busy time the stored plan does not show yet (no plan, or past its horizon).
   const dayBlocks = useMemo(
-    () => schedule
-      .filter((b) => sameDay(new Date(b.start), new Date(selectedDay)))
+    () => [...schedule.filter((b) => sameDay(new Date(b.start), new Date(selectedDay))), ...busyRowsForDay(schedule, busyEntries, selectedDay)]
       .sort((a, b) => new Date(a.start).getTime() - new Date(b.start).getTime()),
-    [schedule, selectedDay],
+    [schedule, selectedDay, busyEntries],
   );
+  const dayHasWork = dayBlocks.some((b) => b.type === 'work');
+  const dayOff = isDayOff(selectedDay, workDays);
 
   // Index where the "Now" marker should be inserted in the stacked list.
   const nowMarkerIdx = useMemo(() => {
@@ -1143,7 +1330,7 @@ export default function GuildFeed() {
     .reduce((a, b) => a + b.durationMin, 0);
   const pctDone = totalWorkMin > 0 ? Math.round((doneWorkMin / totalWorkMin) * 100) : 0;
 
-  // Past stops: Done or Missed. A stop started with the timer is not called missed.
+  // Past blocks: Done or Missed. A block started with the timer is not called missed.
   const minute = Math.floor(now / 60_000) * 60_000;
   const outcomeOpts = useMemo(() => ({ startedBlockId: activeBlockId, timingQuestId }), [activeBlockId, timingQuestId]);
   const missed = useMemo(() => missedStops(schedule, questById, minute, outcomeOpts), [schedule, questById, minute, outcomeOpts]);
@@ -1158,7 +1345,7 @@ export default function GuildFeed() {
     for (const q of useQuestStore.getState().quests) lookup[q.id] = { ...lookup[q.id], ...q };
     if (missedStops(s.schedule, lookup, Date.now(), outcomeOpts).count > 0) {
       useScheduleStore.setState({
-        notice: { text: 'Not all of them fit. Add time available above, or put a stop off until tomorrow.', at: Date.now() },
+        notice: { text: 'Not all of them fit. Add time available above, or put a quest off until tomorrow.', at: Date.now() },
       });
     }
   }, [replan, outcomeOpts]);
@@ -1169,8 +1356,50 @@ export default function GuildFeed() {
   // Until a read has answered, or while the first plan is being made, nothing may say "empty".
   const planning = !error && schedule.length === 0 && (opening || !loaded || loading);
 
-  const selectedBlock = selectedBlockId ? schedule.find((b) => b.id === selectedBlockId) ?? null : null;
+  const selectedBlock = useMemo(
+    () => (selectedBlockId ? dayBlocks.find((b) => b.id === selectedBlockId) ?? schedule.find((b) => b.id === selectedBlockId) ?? null : null),
+    [selectedBlockId, dayBlocks, schedule],
+  );
   const selectedQuest = selectedBlock?.taskId ? questById[selectedBlock.taskId] ?? null : null;
+  const selectedRestOf = isRestOf(selectedQuest as PlanQuest | null);
+  const selectedBusy = selectedBlock && isBusyBlock(selectedBlock) ? busyEntries.find((e) => e.id === selectedBlock.busyId) ?? null : null;
+
+  // "Next" on the board: the first quest block ahead that is not done already.
+  const doneTaskIds = useMemo(
+    () => new Set(Object.values(questById).filter((q) => q?.status === 'COMPLETE').map((q) => q!.id)),
+    [questById],
+  );
+  const nextId = useMemo(() => nextBlockId(dayBlocks, minute, doneTaskIds), [dayBlocks, minute, doneTaskIds]);
+
+  // Today has time the plan leaves empty and open quests wait: offer to fill it (NV5).
+  const fill = isTodaySelected && loaded && !error ? offerFill({ schedule, available, quests, now: minute }) : null;
+  const [filling, setFilling] = useState(false);
+  const fillToday = useCallback(async () => {
+    setFilling(true);
+    const before = workLeftToday(useScheduleStore.getState().schedule, Date.now());
+    const ok = await replan();
+    setFilling(false);
+    if (!ok) return;
+    const s = useScheduleStore.getState();
+    const now2 = Date.now();
+    useScheduleStore.setState({
+      notice: { text: fillNotice(before, workLeftToday(s.schedule, now2), spareToday(s.schedule, s.available, now2)), at: now2 },
+    });
+  }, [replan]);
+
+  const removeSelectedBusy = useCallback(async () => {
+    if (!selectedBusy) return;
+    setRemovingBusy(true);
+    try {
+      await removeBusy(selectedBusy.id);
+      setSelectedBlockId(null);
+      pushToast({ icon: CalendarOff, title: `${selectedBusy.title} removed`, sub: 'The plan can use that time again.', variant: 'xp' });
+    } catch (e) {
+      pushToast({ icon: TriangleAlert, title: 'Not removed', sub: errorText(e), variant: 'error' });
+    } finally {
+      setRemovingBusy(false);
+    }
+  }, [selectedBusy, removeBusy, pushToast]);
   const selectedStatus = selectedBlock ? blockStatus(selectedBlock, now) : 'upcoming';
 
   // One place earlier or later in the day's order: what a drag does, for a
@@ -1204,8 +1433,8 @@ export default function GuildFeed() {
     [applyEdit],
   );
 
-  // Done, from a row's tick or the stop's sheet: the same completion as a quest
-  // row (XP, sounds, Undo). The stop reads Done at once; the quest store then
+  // Done, from a row's tick or the block's sheet: the same completion as a quest
+  // row (XP, sounds, Undo). The block reads Done at once; the quest store then
   // says the plan's inputs changed, and the plan re-plans around it.
   const handleDone = useCallback(
     async (q: Quest) => {
@@ -1227,7 +1456,7 @@ export default function GuildFeed() {
       markQuestStatus(q.id, 'NOT_TODAY');
       pushToast({
         icon: MoonStar,
-        title: `${q.title} is off today’s route`,
+        title: `${q.title} is off today’s ${WORDS.plan}`,
         sub: 'It is back tomorrow.',
         variant: 'xp',
         action: {
@@ -1301,7 +1530,7 @@ export default function GuildFeed() {
       <div className="page">
         {/* Header row */}
         <div className="mb-1 flex items-center gap-3">
-          <h1 className="page-title flex-1">Route</h1>
+          <h1 className="page-title flex-1">{PAGES.plan.label}</h1>
           <FeedActionsMenu
             loading={loading}
             rests={rests}
@@ -1310,17 +1539,16 @@ export default function GuildFeed() {
             onReplan={() => replan()}
           />
         </div>
-        {/* The word needs one line for someone new: what a route is. */}
-        <p className="mb-2 text-[13px] text-(--color-muted)">Today’s plan, in order. Do the stop that is boarding, then the next.</p>
+        <p className="mb-2 text-[13px] text-(--color-muted)">{PAGES.plan.sub}</p>
         {/* The day's progress, as one line under the title. */}
         <div className="mb-5 flex items-center gap-3">
           <span className="tnum shrink-0 text-[13px] text-(--color-muted)">
             {totalWorkMin > 0
               ? `${Math.round(totalWorkMin / 60 * 10) / 10}h of work today · ${pctDone}% done`
               : planning
-                ? 'Plotting your route…'
+                ? 'Making your plan…'
                 : error && schedule.length === 0
-                  ? 'Route not loaded yet'
+                  ? 'Plan not loaded yet'
                   : 'No work planned today'}
           </span>
           <div className="h-1 flex-1 overflow-hidden rounded-full bg-(--color-surface2)">
@@ -1352,7 +1580,7 @@ export default function GuildFeed() {
           >
             <span className="flex min-w-0 flex-1 items-center gap-2 text-sm font-semibold" style={{ color: 'var(--color-gold)' }}>
               <TriangleAlert size={16} className="shrink-0" aria-hidden />
-              You missed {missed.count === 1 ? '1 stop' : `${missed.count} stops`} ({formatMinutes(missed.minutes)}).
+              You missed {missed.count === 1 ? `1 ${WORDS.block}` : `${missed.count} ${WORDS.block}s`} ({formatMinutes(missed.minutes)}).
             </span>
             <button type="button" onClick={() => void fitMissed()} disabled={fitting || loading} className="btn-primary">
               {fitting ? 'Fitting…' : 'Fit them back in'}
@@ -1367,6 +1595,7 @@ export default function GuildFeed() {
             schedule={schedule}
             now={now}
             onChanged={async () => { await loadQuests(); await replan(); }}
+            onWorkUntil={(minutes) => setAvailable(minutes)}
           />
         )}
 
@@ -1379,8 +1608,8 @@ export default function GuildFeed() {
             className="rounded-lg p-4 mb-3 text-sm"
             style={{ background: 'color-mix(in srgb, var(--color-fire) 10%, transparent)', border: '1px solid color-mix(in srgb, var(--color-fire) 30%, transparent)' }}
           >
-            {/* Any plan request lands here (load, reroute, an edit), so it says what is true for all of them. */}
-            <p className="font-semibold">Today’s route isn’t up to date.</p>
+            {/* Any plan request lands here (load, re-plan, an edit), so it says what is true for all of them. */}
+            <p className="font-semibold">Today’s {WORDS.plan} isn’t up to date.</p>
             <p className="mt-1 text-(--color-muted)">{error}</p>
             <button type="button" onClick={() => { setOpening(true); void loadPlan(); }} disabled={loading} className="btn-primary mt-3">
               {loading ? 'Trying…' : 'Try again'}
@@ -1458,14 +1687,14 @@ export default function GuildFeed() {
           </div>
         </div>
 
-        {/* One line to add a quest from here; it gets a time on the route a moment later. */}
+        {/* One line to add a quest from here; it gets a time in the plan a moment later. */}
         <div className="-mt-1 mb-4">
           <QuickAddBar />
         </div>
 
         {/* The plan is being read or made: say so, never "empty" */}
         {planning && (
-          <div aria-busy="true" aria-label="Plotting your route">
+          <div aria-busy="true" aria-label="Making your plan">
             <div className="flex flex-col gap-px overflow-hidden rounded-(--radius-card)">
               {[0, 1, 2, 3].map((i) => (
                 <div key={i} className="h-14 animate-pulse" style={{ background: 'var(--color-surface)' }} />
@@ -1480,7 +1709,7 @@ export default function GuildFeed() {
             <CalendarDays size={48} strokeWidth={1.5} className="opacity-60" aria-hidden />
             <p className="font-semibold" style={{ color: 'var(--color-text)' }}>Nothing to plan yet</p>
             <p className="text-sm" style={{ color: 'var(--color-muted)' }}>
-              Add a quest in the box above and the Route gives it a time.
+              Add a quest in the box above and the {PAGES.plan.label} gives it a time.
             </p>
           </div>
         )}
@@ -1489,9 +1718,9 @@ export default function GuildFeed() {
         {!planning && !error && schedule.length === 0 && !nothingToPlan && (
           <div className="flex flex-col items-center gap-4 pt-10 text-center">
             <CalendarDays size={48} strokeWidth={1.5} className="opacity-60" aria-hidden />
-            <p className="font-semibold" style={{ color: 'var(--color-text)' }}>No route yet</p>
+            <p className="font-semibold" style={{ color: 'var(--color-text)' }}>No {WORDS.plan} yet</p>
             <p className="text-sm" style={{ color: 'var(--color-muted)' }}>
-              Plot a route and your quests get a time each.
+              Make your {WORDS.plan} and your quests get a time each.
             </p>
             <button
               onClick={() => generate()}
@@ -1502,137 +1731,182 @@ export default function GuildFeed() {
                 color: 'var(--color-on-primary)',
               }}
             >
-              <span className="inline-flex items-center gap-1.5"><RotateCw size={14} aria-hidden /> Plot my route</span>
+              <span className="inline-flex items-center gap-1.5"><RotateCw size={14} aria-hidden /> {WORDS.makePlan}</span>
             </button>
           </div>
         )}
 
-        {schedule.length > 0 && dayBlocks.length === 0 && (
-          <div className="panel px-6 py-10 text-center">
-            <div className="line-spot mb-3" aria-hidden />
-            <CloudSun size={28} strokeWidth={1.5} className="spot-fallback mx-auto mb-2 text-(--color-muted)" aria-hidden />
-            {nextPlanned ? (
-              // Someone who plots a route in the evening finds today empty: say where the quests went.
-              <>
-                <p className="font-semibold">
-                  {isTodaySelected ? 'Nothing more planned today' : 'Nothing planned for this day'}
-                </p>
-                <p className="mt-1 text-sm text-(--color-muted)">
-                  Your next stop is {formatDayAndTime(nextPlanned.start)}.
-                </p>
-                {isTodaySelected ? (
-                  <AddTimeNow
-                    className="mt-3 flex flex-col items-center"
-                    fallback={(
-                      <p className="mt-1 text-sm text-(--color-muted)">
-                        The planner only fills your working hours, which you can change in <Link to="/settings" className="underline underline-offset-2">Settings</Link>.
-                      </p>
-                    )}
-                  />
-                ) : (
-                  <p className="mt-1 text-sm text-(--color-muted)">
-                    The planner only fills your working hours, which you can change in <Link to="/settings" className="underline underline-offset-2">Settings</Link>.
-                  </p>
-                )}
-                <button
-                  type="button"
-                  onClick={() => { setSelectedDay(startOfDayMs(new Date(nextPlanned.start).getTime())); setSelectedBlockId(null); }}
-                  className="btn-primary mt-4"
-                >
-                  Show {new Date(nextPlanned.start).toLocaleDateString(undefined, { weekday: 'long' })}
-                </button>
-              </>
-            ) : (
-              <>
-                <p className="font-semibold">Nothing planned for this day</p>
-                {isTodaySelected ? (
-                  <AddTimeNow
-                    className="mt-3 flex flex-col items-center"
-                    fallback={<p className="mt-1 text-sm text-(--color-muted)">Pick another day, or reroute from the menu.</p>}
-                  />
-                ) : (
-                  <p className="mt-1 text-sm text-(--color-muted)">Pick another day, or reroute from the menu.</p>
-                )}
-              </>
-            )}
+        {/* Today has time the plan leaves empty, and open quests wait for it (NV5). */}
+        {fill && !planning && (
+          <div className="panel mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 px-3.5 py-3">
+            <span className="min-w-0 flex-1 text-sm">
+              <span className="block font-semibold">{formatMinutes(fill.spare)} of today is free</span>
+              <span className="block text-xs text-(--color-muted)">Your time available has room the {WORDS.plan} does not use yet.</span>
+            </span>
+            <button type="button" onClick={() => void fillToday()} disabled={filling || loading} className="btn-primary">
+              {filling ? 'Filling…' : 'Fill the rest of today'}
+            </button>
           </div>
         )}
 
-        {/* Stacked timeline */}
-        {dayBlocks.length > 0 && (
+        {/* The day's board: its name, "+ Busy", then its rows. Shown with no plan too, so busy times can go in first. */}
+        {!planning && !(error && schedule.length === 0) && (
           <div>
-            <BoardSign title={boardTitle} />
-            <div
-              className="section-label grid items-center gap-3 border-b border-(--color-border) bg-(--color-surface) px-3 py-1.5 text-[12px]"
-              style={{ gridTemplateColumns: `${RAIL_PX}px minmax(0, 1fr) auto` }}
-              aria-hidden
-            >
-              <span>Time</span>
-              <span>Quest</span>
-              <span>Status</span>
-            </div>
-          <div
-            className="flex flex-col overflow-hidden rounded-b-(--radius-card) bg-(--color-border)"
-            style={{ gap: 1 }}
-          >
-            <AnimatePresence initial={false}>
-              {dayBlocks.map((block, i) => {
-                const status = blockStatus(block, now);
-                const quest = block.taskId ? questById[block.taskId] ?? null : null;
-                const isBreak = block.type === 'break' || block.type === 'buffer';
+            <BoardSign title={boardTitle}>
+              <button
+                type="button"
+                onClick={() => setBusyOpen(true)}
+                className="btn-quiet min-h-9 shrink-0 px-2.5 text-xs"
+                aria-label={`Add a busy time on ${boardTitle === PAGES.today.label ? 'today' : boardTitle}`}
+                aria-haspopup="dialog"
+              >
+                <Plus size={14} strokeWidth={2.5} aria-hidden /> {WORDS.busy}
+              </button>
+            </BoardSign>
 
-                const renderNow = i === nowMarkerIdx;
+            {dayBlocks.length > 0 && (
+              <>
+                <div
+                  className="section-label grid items-center gap-3 border-b border-(--color-border) bg-(--color-surface) px-3 py-1.5 text-[12px]"
+                  style={{ gridTemplateColumns: `${RAIL_PX}px minmax(0, 1fr) auto` }}
+                  aria-hidden
+                >
+                  <span>Time</span>
+                  <span>Quest</span>
+                  <span>Status</span>
+                </div>
+                <div
+                  className="flex flex-col overflow-hidden rounded-b-(--radius-card) bg-(--color-border)"
+                  style={{ gap: 1 }}
+                >
+                  <AnimatePresence initial={false}>
+                    {dayBlocks.map((block, i) => {
+                      const status = blockStatus(block, now);
+                      const quest = block.taskId ? questById[block.taskId] ?? null : null;
+                      const isBreak = block.type === 'break' || block.type === 'buffer';
+                      const renderNow = i === nowMarkerIdx;
+                      const restOf = isRestOf(quest as PlanQuest | null);
+                      return (
+                        <div key={block.id}>
+                          {renderNow && <NowMarker time={now} />}
+                          {isFixedTime(block) ? (
+                            <BusyTile
+                              block={block}
+                              status={status}
+                              isSelected={selectedBlockId === block.id}
+                              onSelect={() => setSelectedBlockId(selectedBlockId === block.id ? null : block.id)}
+                            />
+                          ) : isBreak && block.type === 'break' && block.durationMin >= BREAK_SLOT_MIN ? (
+                            <BreakTile block={block} status={status} />
+                          ) : isBreak ? (
+                            <BreakLine block={block} />
+                          ) : (
+                            <BlockTile
+                              block={block}
+                              quest={quest}
+                              status={status}
+                              now={now}
+                              isSelected={selectedBlockId === block.id}
+                              onSelect={() => setSelectedBlockId(selectedBlockId === block.id ? null : block.id)}
+                              onQuickDelete={() => handleDelete(block.id)}
+                              board={rowStatus(block, quest?.deadline, now, pastOutcome(block, restOf ? null : quest, now, outcomeOpts), nextId)}
+                              onTick={quest && block.type === 'work' && !restOf && quest.status !== 'COMPLETE' ? () => handleDone(quest) : undefined}
+                              draggable={block.type === 'work' && status === 'upcoming' && !block.locked}
+                              isDragging={draggingId === block.id}
+                              isDragOver={dragOverId === block.id && draggingId !== block.id}
+                              onDragStart={(e) => {
+                                setDraggingId(block.id);
+                                e.dataTransfer.effectAllowed = 'move';
+                                e.dataTransfer.setData('text/plain', block.id);
+                              }}
+                              onDragEnd={() => { setDraggingId(null); setDragOverId(null); }}
+                              onDragOver={(e) => {
+                                if (draggingId && block.type === 'work' && status !== 'past' && draggingId !== block.id) {
+                                  e.preventDefault();
+                                  e.dataTransfer.dropEffect = 'move';
+                                  if (dragOverId !== block.id) setDragOverId(block.id);
+                                }
+                              }}
+                              onDragLeave={() => { if (dragOverId === block.id) setDragOverId(null); }}
+                              onDrop={(e) => { e.preventDefault(); handleDrop(block.id); }}
+                            />
+                          )}
+                        </div>
+                      );
+                    })}
+                    {nowMarkerIdx === dayBlocks.length && <NowMarker time={now} />}
+                  </AnimatePresence>
+                </div>
+              </>
+            )}
 
-                return (
-                  <div key={block.id}>
-                    {renderNow && <NowMarker time={now} />}
-                    {isBreak && block.type === 'break' && block.durationMin >= BREAK_SLOT_MIN ? (
-                      <BreakTile block={block} status={status} />
-                    ) : isBreak ? (
-                      <BreakLine block={block} />
-                    ) : (
-                      <BlockTile
-                        block={block}
-                        quest={quest}
-                        status={status}
-                        now={now}
-                        isSelected={selectedBlockId === block.id}
-                        onSelect={() => setSelectedBlockId(selectedBlockId === block.id ? null : block.id)}
-                        onQuickDelete={() => handleDelete(block.id)}
-                        outcome={pastOutcome(block, quest, now, outcomeOpts)}
-                        onTick={quest && block.type === 'work' && quest.status !== 'COMPLETE' ? () => handleDone(quest) : undefined}
-                        draggable={block.type === 'work' && status === 'upcoming' && !block.locked}
-                        isDragging={draggingId === block.id}
-                        isDragOver={dragOverId === block.id && draggingId !== block.id}
-                        onDragStart={(e) => {
-                          setDraggingId(block.id);
-                          e.dataTransfer.effectAllowed = 'move';
-                          e.dataTransfer.setData('text/plain', block.id);
-                        }}
-                        onDragEnd={() => { setDraggingId(null); setDragOverId(null); }}
-                        onDragOver={(e) => {
-                          if (draggingId && block.type === 'work' && status !== 'past' && draggingId !== block.id) {
-                            e.preventDefault();
-                            e.dataTransfer.dropEffect = 'move';
-                            if (dragOverId !== block.id) setDragOverId(block.id);
-                          }
-                        }}
-                        onDragLeave={() => { if (dragOverId === block.id) setDragOverId(null); }}
-                        onDrop={(e) => { e.preventDefault(); handleDrop(block.id); }}
+            {/* A day the member does not plan work on (Settings, Days I plan work). */}
+            {!dayHasWork && dayOff && (
+              <div className="panel mt-px rounded-t-none px-6 py-8 text-center">
+                <CalendarOff size={28} strokeWidth={1.5} className="mx-auto mb-2 text-(--color-muted)" aria-hidden />
+                <p className="font-semibold">A day off: nothing is planned</p>
+                <p className="mt-1 text-sm text-(--color-muted)">
+                  Change the days you plan work in <Link to={PAGES.settings.path} className="underline underline-offset-2">{PAGES.settings.label}</Link>.
+                </p>
+              </div>
+            )}
+
+            {schedule.length > 0 && !dayHasWork && !dayOff && !dayBlocks.some((b) => !isFixedTime(b)) && (
+              <div className="panel mt-px rounded-t-none px-6 py-10 text-center">
+                <div className="line-spot mb-3" aria-hidden />
+                <CloudSun size={28} strokeWidth={1.5} className="spot-fallback mx-auto mb-2 text-(--color-muted)" aria-hidden />
+                {nextPlanned ? (
+                  // Someone who makes a plan in the evening finds today empty: say where the quests went.
+                  <>
+                    <p className="font-semibold">
+                      {isTodaySelected ? 'Nothing more planned today' : 'Nothing planned for this day'}
+                    </p>
+                    <p className="mt-1 text-sm text-(--color-muted)">
+                      Your next quest is {formatDayAndTime(nextPlanned.start)}.
+                    </p>
+                    {isTodaySelected ? (
+                      <AddTimeNow
+                        className="mt-3 flex flex-col items-center"
+                        fallback={(
+                          <p className="mt-1 text-sm text-(--color-muted)">
+                            The planner only fills your working hours, which you can change in <Link to={PAGES.settings.path} className="underline underline-offset-2">{PAGES.settings.label}</Link>.
+                          </p>
+                        )}
                       />
+                    ) : (
+                      <p className="mt-1 text-sm text-(--color-muted)">
+                        The planner only fills your working hours, which you can change in <Link to={PAGES.settings.path} className="underline underline-offset-2">{PAGES.settings.label}</Link>.
+                      </p>
                     )}
-                  </div>
-                );
-              })}
-              {nowMarkerIdx === dayBlocks.length && <NowMarker time={now} />}
-            </AnimatePresence>
-          </div>
+                    <button
+                      type="button"
+                      onClick={() => { setSelectedDay(startOfDayMs(new Date(nextPlanned.start).getTime())); setSelectedBlockId(null); }}
+                      className="btn-primary mt-4"
+                    >
+                      Show {new Date(nextPlanned.start).toLocaleDateString(undefined, { weekday: 'long' })}
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <p className="font-semibold">Nothing planned for this day</p>
+                    {isTodaySelected ? (
+                      <AddTimeNow
+                        className="mt-3 flex flex-col items-center"
+                        fallback={<p className="mt-1 text-sm text-(--color-muted)">Pick another day, or {WORDS.replan.toLowerCase()} from the menu.</p>}
+                      />
+                    ) : (
+                      <p className="mt-1 text-sm text-(--color-muted)">Pick another day, or {WORDS.replan.toLowerCase()} from the menu.</p>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
           </div>
         )}
 
         {generatedAt && schedule.length > 0 && (
           <p className="mt-4 text-center text-xs" style={{ color: 'var(--color-muted)' }}>
-            Route plotted {new Date(generatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+            {WORDS.plannedAt} {new Date(generatedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
           </p>
         )}
       </div>
@@ -1661,7 +1935,7 @@ export default function GuildFeed() {
               }
             }}
             onDone={
-              selectedQuest && selectedBlock.type === 'work' && selectedQuest.status !== 'COMPLETE'
+              selectedQuest && selectedBlock.type === 'work' && !selectedRestOf && selectedQuest.status !== 'COMPLETE'
                 ? () => {
                     setSelectedBlockId(null);
                     // A failure is told by the completion itself, and nothing changed.
@@ -1681,9 +1955,53 @@ export default function GuildFeed() {
             canMoveLater={selectedAt >= 0 && selectedAt < movable.length - 1}
             onDelete={() => handleDelete(selectedBlock.id)}
             onExplain={handleExplain}
+            onOpenSteps={
+              selectedRestOf && selectedQuest
+                ? () => {
+                    setSelectedBlockId(null);
+                    setStepsQuest(selectedQuest);
+                  }
+                : undefined
+            }
+            busyEntry={
+              selectedBusy
+                ? { repeats: repeatsText(selectedBusy), onRemove: () => void removeSelectedBusy(), removing: removingBusy }
+                : null
+            }
           />
         )}
       </AnimatePresence>
+
+      {/* "+ Busy": a meeting, a class, a shift. */}
+      <AnimatePresence>
+        {busyOpen && (
+          <BusySheet
+            day={selectedDay}
+            onClose={() => setBusyOpen(false)}
+            onSaved={(text) => {
+              useScheduleStore.setState({ notice: { text, at: Date.now() } });
+              // No plan yet: the server has made one around the busy time; read it.
+              if (useScheduleStore.getState().schedule.length === 0) void useScheduleStore.getState().fetch();
+            }}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* "Open steps" on a "Rest of" block: the quest's own sheet, with its steps. */}
+      <QuestDetail
+        open={!!stepsQuest}
+        quest={stepsQuest}
+        onClose={() => setStepsQuest(null)}
+        onEdit={() => {
+          setEditingQuest(stepsQuest);
+          setStepsQuest(null);
+        }}
+        onComplete={(id) => {
+          const q = questById[id];
+          return q ? handleDone(q) : undefined;
+        }}
+      />
+      <QuestModal open={!!editingQuest} onClose={() => setEditingQuest(null)} editing={editingQuest} />
 
       <style>{`.scrollbar-hide::-webkit-scrollbar { display: none; } .scrollbar-hide { scrollbar-width: none; }`}</style>
     </div>

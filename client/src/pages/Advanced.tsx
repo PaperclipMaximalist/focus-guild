@@ -1,38 +1,41 @@
 /**
  * Advanced: the things you set up once and then leave alone.
  *
- * Nothing here is needed to use the Guild day to day, which is why it sits at
- * the foot of Settings and not in the navigation. A page added here should be
- * one row: an icon, what it is called, and what it is for in a line.
+ * Nothing here is needed to use the Guild day to day, which is why it sits
+ * under More (and at the foot of the sidebar), not among the tabs. A page
+ * added here should be one row: an icon, its name from lib/names.ts, and what
+ * it is for in a line.
  */
 
 import { Link } from 'react-router-dom';
 import type { LucideIcon } from 'lucide-react';
 import { ArrowLeft, Bot, ChevronRight, Plug, Rocket, ScrollText } from 'lucide-react';
+import { PAGES } from '../lib/names';
+import { PageHeading } from '../components/PageHeading';
 
 const ROWS: Array<{ to: string; icon: LucideIcon; title: string; sub: string }> = [
   {
-    to: '/advanced/quickstart',
+    to: PAGES.quickstart.path,
     icon: Rocket,
-    title: 'Quickstart',
+    title: PAGES.quickstart.label,
     sub: 'Connect Google Calendar, and add many quests at once',
   },
   {
-    to: '/advanced/ai',
+    to: PAGES.ai.path,
     icon: Bot,
-    title: 'Your AI',
+    title: PAGES.ai.label,
     sub: 'Use your own Claude, ChatGPT, Gemini or other AI account',
   },
   {
-    to: '/connections',
+    to: PAGES.connections.path,
     icon: Plug,
-    title: 'Connections',
+    title: PAGES.connections.label,
     sub: 'Outlook and iCloud calendars, your plan in another calendar, and an inbox for other apps',
   },
   {
-    to: '/advanced/records',
+    to: PAGES.records.path,
     icon: ScrollText,
-    title: 'Records and AI',
+    title: PAGES.records.label,
     sub: 'Activity log, permafile, Ask the Guild and the AI bundle',
   },
 ];
@@ -40,15 +43,17 @@ const ROWS: Array<{ to: string; icon: LucideIcon; title: string; sub: string }> 
 export default function Advanced() {
   return (
     <div className="page flex flex-col gap-5">
-      <header>
-        <Link to="/settings" className="back-link mb-3 inline-flex items-center gap-1.5 text-[13px] text-(--color-muted) hover:text-(--color-text)">
-          <ArrowLeft size={14} aria-hidden /> Settings
-        </Link>
-        <h1 className="page-title">Advanced</h1>
-        <p className="mt-1.5 text-sm text-(--color-muted)">Set these up once. The Guild works without them.</p>
-      </header>
+      <PageHeading
+        page={PAGES.advanced}
+        before={
+          // On a phone this page is reached from More; the sidebar is the way back on a wide screen.
+          <Link to={PAGES.more.path} className="back-link mb-3 inline-flex items-center gap-1.5 text-[13px] text-(--color-muted) hover:text-(--color-text) lg:hidden">
+            <ArrowLeft size={14} aria-hidden /> {PAGES.more.label}
+          </Link>
+        }
+      />
 
-      <nav className="panel rows overflow-hidden" aria-label="Advanced">
+      <nav className="panel rows overflow-hidden" aria-label={PAGES.advanced.label}>
         {ROWS.map((row) => (
           <Link key={row.to} to={row.to} className="flex items-center gap-3 px-4 py-3.5 transition-colors hover:bg-(--color-surface2)">
             <row.icon size={18} aria-hidden className="shrink-0 text-(--color-muted)" />

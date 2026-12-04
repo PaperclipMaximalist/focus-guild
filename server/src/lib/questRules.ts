@@ -9,7 +9,30 @@
  * (QT3). A stored RESCUE (from before) now means the same as ACTIVE.
  */
 
+import { z } from 'zod';
 import type { FieldRules } from './humanError.js';
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * A routine's repeat rule as a request sends it (lib/scheduler/repeat.ts
+ * reads it): weekly on some days (every N weeks with `every`), or every N
+ * days from a date. Null means every day. POST /quests, PATCH /quests/:id and
+ * both imports take exactly this.
+ */
+export const RepeatRuleSchema = z.union([
+  z.object({
+    kind: z.literal('weekly'),
+    days: z.array(z.number().int().min(0).max(6)).min(1).max(7),
+    every: z.number().int().min(1).max(8).optional(),
+    from: z.string().regex(ISO_DATE).optional(),
+  }),
+  z.object({
+    kind: z.literal('interval'),
+    every: z.number().int().min(2).max(90),
+    from: z.string().regex(ISO_DATE),
+  }),
+]);
 
 export type QuestStatusName = 'ACTIVE' | 'COMPLETE' | 'NOT_TODAY' | 'RESCUE';
 
@@ -33,6 +56,16 @@ export function isLate(q: { status: string; deadline: Date | null }, now: number
 export function shownStatus(q: { status: string; deadline: Date | null }, now: number): QuestStatusName {
   if (q.status === 'NOT_TODAY' || q.status === 'COMPLETE') return q.status;
   return isLate(q, now) ? 'RESCUE' : 'ACTIVE';
+}
+
+/**
+ * The status a routine is listed with (GET /quests/recurring): NOT_TODAY when
+ * it was put off with "Not today", ACTIVE otherwise. A routine is never late
+ * (it has no deadline to miss), so a stored RESCUE reads as ACTIVE. Put-off
+ * routines used to be left off the list, so they vanished until tomorrow.
+ */
+export function routineStatus(q: { status: string }): 'ACTIVE' | 'NOT_TODAY' {
+  return q.status === 'NOT_TODAY' ? 'NOT_TODAY' : 'ACTIVE';
 }
 
 /**
@@ -75,6 +108,50 @@ export function pushedDeadline(old: Date | null, days: number, now: number, toda
 export function routineProblem(q: { hasSteps: boolean; isStep: boolean }): string | null {
   if (q.hasSteps) return 'A quest with steps cannot repeat. Finish its steps or move them to another quest first.';
   if (q.isStep) return 'A step cannot repeat. Make it a main quest first, then turn on Repeat.';
+  return null;
+}
+
+export const HOUR_LOG_PROBLEM = 'An hour log cannot be a step, have steps, or be a routine.';
+export const PARENT_PROBLEM = 'Routines and hour logs do not take steps.';
+
+/**
+ * A quest's kind and place as they will be AFTER an edit: every field is the
+ * value the request sends, or the stored one where it sends nothing. The
+ * editor can turn a step into a main quest and into an hour log in one save,
+ * and judging the log rule against the stored parent refused that (it is a
+ * step no longer).
+ */
+export interface KindAfterEdit {
+  /** Will be an hour log (no estimate). */
+  isLog: boolean;
+  /** Will be a routine. */
+  isRoutine: boolean;
+  /** Was a routine before this edit. */
+  wasRoutine: boolean;
+  /** Will be a step of another quest (the new parent, when one is sent). */
+  isStep: boolean;
+  /** The request moves it (sends a parentQuestId different from the stored one). */
+  moves: boolean;
+  /** Has steps of its own. */
+  hasSteps: boolean;
+  /** The parent it is being filed under in this request, or null when it is not being moved under one. */
+  newParent: { isRecurring: boolean; isLog: boolean } | null;
+}
+
+/**
+ * Why an edit may not give a quest this kind and place, or null when it may.
+ * The routine rule is checked when it becomes a routine or moves (a routine
+ * kept from before steps were refused is not blocked from every other edit).
+ */
+export function kindProblem(
+  q: KindAfterEdit,
+): { code: 'BAD_ROUTINE' | 'BAD_HOUR_LOG' | 'BAD_PARENT'; message: string } | null {
+  if (q.isRoutine && (!q.wasRoutine || q.moves)) {
+    const problem = routineProblem({ hasSteps: q.hasSteps, isStep: q.isStep });
+    if (problem) return { code: 'BAD_ROUTINE', message: problem };
+  }
+  if (q.isLog && (q.isStep || q.hasSteps || q.isRoutine)) return { code: 'BAD_HOUR_LOG', message: HOUR_LOG_PROBLEM };
+  if (q.newParent && (q.newParent.isRecurring || q.newParent.isLog)) return { code: 'BAD_PARENT', message: PARENT_PROBLEM };
   return null;
 }
 
@@ -123,6 +200,9 @@ export const IMPORT_LINE_FIELDS: FieldRules = {
   deadline: { label: 'Deadline', rule: 'a date and time, or empty' },
   priorityTier: { label: 'Priority', rule: 'high, medium or low' },
   tags: { label: 'Tags', rule: 'up to 10 words of at most 40 characters' },
+  isRecurring: { label: 'Repeat', rule: 'on or off' },
+  repeat: { label: 'Repeat days', rule: 'some days of the week (every N weeks), or every N days from a date' },
+  oneSitting: { label: 'One sitting', rule: 'on or off' },
 };
 
 export const SCHEDULE_FIELDS: FieldRules = {

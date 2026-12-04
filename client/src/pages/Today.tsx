@@ -27,9 +27,11 @@ import { QuickAddBar } from '../components/QuickAddBar';
 import { WelcomeGuide } from '../components/WelcomeGuide';
 import { OldFeedLinkNotice } from '../components/OldFeedLinkNotice';
 import { welcomeHidden } from '../lib/welcome';
+import { PAGES, WORDS } from '../lib/names';
+import TockPanel from '../components/mascot/TockPanel';
 import { api, type Quest } from '../lib/api';
 import type { LucideIcon } from 'lucide-react';
-import { BatteryMedium, ChevronDown, ChevronRight, Dices, LifeBuoy, Plus, RotateCcw, Route, TriangleAlert } from 'lucide-react';
+import { BatteryMedium, CalendarClock, ChevronDown, ChevronRight, Dices, LifeBuoy, Plus, RotateCcw, TriangleAlert } from 'lucide-react';
 import { QUEST_MODAL_OPEN, takePendingNewQuest } from '../lib/questEditor';
 import { missedStops, spellMinutes, todayLists } from './todayPlan';
 
@@ -131,7 +133,8 @@ export default function Today() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Quest | null>(null);
   const [spinOpen, setSpinOpen] = useState(false);
-  const [detailQuest, setDetailQuest] = useState<Quest | null>(null);
+  /** The quest open in its sheet, and the step it was opened on (a tap on a step's name), if any. */
+  const [detail, setDetail] = useState<{ quest: Quest; step: Quest | null } | null>(null);
   const [showAll, setShowAll] = useState(false);
   const [guideHidden, setGuideHidden] = useState(welcomeHidden);
   const [scene, setScene] = useState(isSceneEnabled());
@@ -204,7 +207,7 @@ export default function Today() {
   const { late, today, putOff } = lists;
   const current = late.length + today.length;
 
-  // The scene's signal (calm, or amber with stragglers) follows the list here.
+  // The scene's signal (calm, or amber with late quests) follows the list here.
   useEffect(() => {
     if (loaded) reportOverdue(late.length);
   }, [loaded, late.length]);
@@ -312,9 +315,9 @@ export default function Today() {
                 <NoticeButton
                   onClick={() => void refit()}
                   busy={refitting}
-                  icon={Route}
+                  icon={CalendarClock}
                   tone="var(--color-gold)"
-                  title={`You missed ${missed.count} ${missed.count === 1 ? 'stop' : 'stops'} (${spellMinutes(missed.minutes)})`}
+                  title={`You missed ${missed.count} ${missed.count === 1 ? WORDS.block : `${WORDS.block}s`} (${spellMinutes(missed.minutes)})`}
                   sub={
                     refitting
                       ? 'Fitting them back in…'
@@ -339,10 +342,10 @@ export default function Today() {
               <section className="mt-5" aria-labelledby="late-title">
                 <div className="mb-2.5 flex items-center gap-2">
                   <h2 id="late-title" className="section-label flex flex-1 items-center gap-1.5" style={{ color: 'var(--color-fire)' }}>
-                    <LifeBuoy size={13} strokeWidth={2.25} aria-hidden /> Late ({late.length})
+                    <LifeBuoy size={13} strokeWidth={2.25} aria-hidden /> {WORDS.late} ({late.length})
                   </h2>
-                  <Link to="/rescue" className="btn-quiet h-8 min-h-0 px-2.5 text-xs">
-                    Round them up <ChevronRight size={14} aria-hidden />
+                  <Link to={PAGES.late.path} className="btn-quiet h-8 min-h-0 px-2.5 text-xs">
+                    {PAGES.late.label} <ChevronRight size={14} aria-hidden />
                   </Link>
                 </div>
                 <div className="panel rows overflow-hidden">
@@ -353,7 +356,8 @@ export default function Today() {
                           quest={q}
                           onComplete={() => handleComplete(q.id)}
                           onEdit={() => openEdit(q)}
-                          onOpen={() => setDetailQuest(q)}
+                          onOpen={() => setDetail({ quest: q, step: null })}
+                          onOpenStep={(step) => setDetail({ quest: q, step })}
                           onDelete={() => removeWithUndo(q.id)}
                           onStepsChanged={load}
                         />
@@ -367,10 +371,10 @@ export default function Today() {
             {!checkIn && !showGuide && loaded && (
               <div className="panel rows mt-3">
                 <NoticeRow
-                  to="/checkin"
+                  to={PAGES.energy.path}
                   icon={BatteryMedium}
-                  title="Fuel check"
-                  sub="Your energy and free time set how far today’s route goes"
+                  title={PAGES.energy.label}
+                  sub="Your energy and free time set how much today’s plan holds"
                 />
               </div>
             )}
@@ -401,8 +405,8 @@ export default function Today() {
                     <Dices size={14} aria-hidden /> Dealer’s choice
                   </button>
                 )}
-                <Link to="/quests" className="btn-quiet h-8 min-h-0 px-2.5 text-xs">
-                  All quests <ChevronRight size={14} aria-hidden />
+                <Link to={PAGES.quests.path} className="btn-quiet h-8 min-h-0 px-2.5 text-xs">
+                  All {PAGES.quests.label.toLowerCase()} <ChevronRight size={14} aria-hidden />
                 </Link>
               </div>
 
@@ -432,7 +436,8 @@ export default function Today() {
                               quest={q}
                               onComplete={() => handleComplete(q.id)}
                               onEdit={() => openEdit(q)}
-                              onOpen={() => setDetailQuest(q)}
+                              onOpen={() => setDetail({ quest: q, step: null })}
+                              onOpenStep={(step) => setDetail({ quest: q, step })}
                               onDelete={() => removeWithUndo(q.id)}
                               onStepsChanged={load}
                             />
@@ -463,7 +468,7 @@ export default function Today() {
                     </div>
                   )}
                   {putOff.length > 0 && (
-                    <Link to="/quests" className="btn-quiet mt-2 h-9 min-h-0 px-3 text-xs">
+                    <Link to={PAGES.quests.path} className="btn-quiet mt-2 h-9 min-h-0 px-3 text-xs">
                       {putOff.length} put off until tomorrow <ChevronRight size={14} aria-hidden />
                     </Link>
                   )}
@@ -482,7 +487,9 @@ export default function Today() {
             <CompletedSection />
           </div>
 
-          <aside aria-label="Progress" className="flex min-w-0 flex-col gap-4">
+          <aside aria-label={PAGES.progress.label} className="flex min-w-0 flex-col gap-4">
+            {/* Tock, the guild's courier, with the day's three rings (round2-plan.md). */}
+            <TockPanel />
             {!fresh && <StatsRow />}
             {!fresh && <WeekChart />}
             <BadgesPanel />
@@ -494,13 +501,14 @@ export default function Today() {
       <FAB onClick={openNew} />
       <QuestModal open={modalOpen} onClose={() => setModalOpen(false)} editing={editing} />
       <QuestDetail
-        open={!!detailQuest}
-        quest={detailQuest}
-        onClose={() => setDetailQuest(null)}
+        open={!!detail}
+        quest={detail?.quest ?? null}
+        step={detail?.step ?? null}
+        onClose={() => setDetail(null)}
         onComplete={handleComplete}
         onEdit={() => {
-          if (detailQuest) openEdit(detailQuest);
-          setDetailQuest(null);
+          if (detail) openEdit(detail.quest);
+          setDetail(null);
         }}
       />
       <SpinWheel

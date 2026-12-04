@@ -1,5 +1,5 @@
 /**
- * Trophy Room — a full-page gallery of every achievement, grouped, with
+ * Trophies: a full-page gallery of every achievement, grouped, with
  * locked/unlocked state, XP rewards, unlock dates, and hints for what's
  * still out there to earn.
  */
@@ -14,6 +14,8 @@ import {
   type AchievementMeta,
 } from '../lib/achievementCatalog';
 import { Check, Lock, Star } from 'lucide-react';
+import { PageHeading } from '../components/PageHeading';
+import { PAGES } from '../lib/names';
 
 export default function Trophies() {
   const { unlocked, loaded, load } = useAchievementsStore();
@@ -35,10 +37,7 @@ export default function Trophies() {
 
   return (
     <div className="page flex flex-col gap-5">
-      <header>
-        <h1 className="page-title">Trophy Room</h1>
-        <p className="mt-1 text-[13px] text-(--color-muted)">Badges for finishing quests and keeping streaks. Each one adds XP.</p>
-      </header>
+      <PageHeading page={PAGES.trophies} />
 
       {/* Progress hero */}
       <div

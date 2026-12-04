@@ -1,5 +1,5 @@
 /**
- * The fuel check's "time available today" is the same value as the Route's
+ * The energy check's "time available today" is the same value as the Plan's
  * Time available slider: one number, minutes from now. These say which
  * number the check shows before the member moves it.
  */

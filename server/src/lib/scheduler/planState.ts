@@ -20,7 +20,7 @@ import { db } from '../../db/client.js';
 import type { DailyFiller } from './dailyFiller.js';
 import type { PlanInsights } from './insights.js';
 import type { QuestSchedulerOverrides } from './adapter.js';
-import type { Schedule, SchedulerResult } from './types.js';
+import type { Schedule, SchedulerResult, Task } from './types.js';
 
 export interface UserScheduleState {
   schedule: Schedule;
@@ -30,6 +30,8 @@ export interface UserScheduleState {
   lastGeneratedAt: number;
   /** What the plan can't say by itself; recomputed with every plan. */
   insights?: PlanInsights;
+  /** The quests as last planned, for the plan's summary of today ("Fill the rest of today"). */
+  tasks?: Task[];
 }
 
 const stateByUserId = new Map<string, UserScheduleState>();

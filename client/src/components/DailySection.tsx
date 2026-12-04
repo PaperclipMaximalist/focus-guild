@@ -1,6 +1,6 @@
 /**
  * DailySection — list of recurring quests with today's check-off state.
- * Routines that don't come round today (weekly, every few days) are listed
+ * Routines that are not due today (weekly, every few days) are listed
  * after them, quietly, with the day they next do.
  *
  * Each row:
@@ -16,6 +16,7 @@ import { formatHour } from '../lib/formatters';
 import { type Quest } from '../lib/api';
 import { describeRepeat, nextLabel, repeatsOn, todayKey } from '../lib/repeat';
 import { CalendarClock, Check, Pencil, Repeat, Trash2 } from 'lucide-react';
+import { WORDS } from '../lib/names';
 
 interface Props {
   onEdit: (q: Quest) => void;
@@ -27,7 +28,7 @@ export function DailySection({ onEdit }: Props) {
 
   if (recurring.length === 0) return null;
 
-  // Today's rounds: the ones that come round today, and any already ticked today.
+  // Today's routines: the ones due today, and any already ticked today.
   const today = todayKey();
   const due = recurring.filter((q) => q.doneToday || repeatsOn(q.repeat, today));
   const later = recurring.filter((q) => !due.includes(q));
@@ -36,7 +37,7 @@ export function DailySection({ onEdit }: Props) {
 
   const handleComplete = async (id: string) => {
     try {
-      await complete(id, { daily: true, sub: 'Round done' });
+      await complete(id, { daily: true, sub: `${WORDS.routine} done` });
     } catch {
       // useCompleteQuest has already said why; the row stays undone.
     }
@@ -46,7 +47,7 @@ export function DailySection({ onEdit }: Props) {
     <section className="mt-7">
       <div className="mb-2.5 flex items-center gap-2">
         <h2 className="section-label flex flex-1 items-center gap-1.5">
-          <Repeat size={13} strokeWidth={2.25} aria-hidden /> Rounds
+          <Repeat size={13} strokeWidth={2.25} aria-hidden /> {WORDS.routines}
         </h2>
         <span className="tnum text-xs text-(--color-muted)">
           {done.length} of {due.length} done
@@ -73,7 +74,7 @@ export function DailySection({ onEdit }: Props) {
                   background: q.doneToday ? 'var(--color-green)' : 'transparent',
                   cursor: q.doneToday ? 'default' : 'pointer',
                 }}
-                // Named with the round, so two ticks in a row are not both just "button".
+                // Named with the routine, so two ticks in a row are not both just "button".
                 title={q.doneToday ? 'Completed today' : 'Complete for today'}
                 aria-label={q.doneToday ? `${q.title}: complete for today` : `Complete ${q.title} for today`}
               >
@@ -119,7 +120,7 @@ export function DailySection({ onEdit }: Props) {
               </div>
             </motion.div>
           ))}
-          {/* Not today's: when each comes round next. */}
+          {/* Not today's: when each is due next. */}
           {later.map((q) => {
             const next = nextLabel(q.repeat, today) ?? '—';
             const rule = describeRepeat(q.repeat);

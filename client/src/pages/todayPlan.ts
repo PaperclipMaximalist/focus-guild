@@ -3,10 +3,10 @@
  *
  *   - Late quests come first, the latest at the top: they are what slipped.
  *   - Put-off quests ("Not today") are not on today's list at all.
- *   - The rest follow the plan's order (the Route's), so Today and the Route
- *     give the same answer to "what next"; quests the plan has no stop for
+ *   - The rest follow the plan's order (the Plan page's), so Today and the Plan
+ *     give the same answer to "what next"; quests the plan has no block for
  *     follow in the list's own order.
- *   - Stops the plan had for earlier today that were neither done nor
+ *   - Blocks the plan had for earlier today that were neither done nor
  *     re-planned since are "missed", so Today can offer to fit them back in.
  *   - When today's plan is done and time is left, the next quest to offer.
  *
@@ -42,7 +42,7 @@ export function topQuestId(taskId: string, blockQuests: Record<string, Quest | u
 
 /**
  * Quests in the order the plan reaches them: by the start of their first
- * stop that has not ended yet. Quests with no such stop keep their order and
+ * block that has not ended yet. Quests with no such block keep their order and
  * come after.
  */
 export function planOrder(
@@ -92,7 +92,7 @@ export interface MissedStops {
 }
 
 /**
- * Work stops from earlier today that ended without their quest being done,
+ * Work blocks from earlier today that ended without their quest being done,
  * and that the plan has not been redone since (a re-plan after they ended
  * has already fitted their time back in).
  */
@@ -145,7 +145,7 @@ export function spellMinutes(minutes: number): string {
 export const OFFER_MIN_MINUTES = 10;
 
 /**
- * The quest to offer once today's plan is done: the plan's next stop if it
+ * The quest to offer once today's plan is done: the plan's next block if it
  * is still open, else the first late quest, else the first of today's list.
  */
 export function nextToOffer(lists: TodayLists, laterTaskId: string | null, blockQuests: Record<string, Quest | undefined>): Quest | null {
@@ -158,4 +158,17 @@ export function nextToOffer(lists: TodayLists, laterTaskId: string | null, block
     if (hit) return own && own.id !== hit.id && own.status !== 'COMPLETE' ? own : hit;
   }
   return open[0] ?? null;
+}
+
+/**
+ * Finished on the member's current day (local calendar day): such a
+ * completion can still be taken back with "Not done" (the server allows the
+ * whole day). An older one cannot.
+ */
+export function finishedToday(completedAt: string | null | undefined, now: number): boolean {
+  const at = time(completedAt);
+  if (Number.isNaN(at)) return false;
+  const a = new Date(at);
+  const n = new Date(now);
+  return a.getFullYear() === n.getFullYear() && a.getMonth() === n.getMonth() && a.getDate() === n.getDate();
 }

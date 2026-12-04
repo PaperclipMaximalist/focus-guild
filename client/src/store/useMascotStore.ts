@@ -1,13 +1,14 @@
 /**
- * The rubber duck's brain: what it's saying, how it feels, and when to stay
- * quiet.
+ * Tock's brain (the guild's courier, the app's mascot): what it's saying,
+ * how it feels, and when to stay quiet. The face on its screen follows the
+ * mood (components/mascot/tockDay.ts, faceForMood).
  *
  * A mascot that talks over everything is noise, and noise is the enemy for
- * an ADHD brain — so the duck rate-limits itself. Each event has a priority;
+ * an ADHD brain — so Tock rate-limits itself. Each event has a priority;
  * while a line is on screen, only something more important may interrupt it.
- * Tapping the duck always gets an answer, because you asked.
+ * Tapping Tock always gets an answer, because you asked.
  *
- * Visibility persists per device. Turning the duck off silences every
+ * Visibility persists per device. Turning the mascot off silences every
  * `react()` call, so callers never need to check.
  */
 
@@ -30,7 +31,7 @@ interface MascotState {
   enabled: boolean;
   mood: MascotMood;
   message: string | null;
-  /** Bumps on every reaction, so the duck can play its animation again. */
+  /** Bumps on every reaction, so the mascot can react again (the dock's nod). */
   beat: number;
   priority: number;
   react: (event: MascotEvent, n?: number) => void;
@@ -83,7 +84,10 @@ export const useMascotStore = create<MascotState>((set, get) => ({
   },
 }));
 
-/** Fire-and-forget helper for code outside React (stores, handlers). */
+/**
+ * Fire-and-forget helper for code outside React (stores, handlers). The name
+ * is from the duck's days; callers across the app use it, so it stays.
+ */
 export function duckReact(event: MascotEvent, n?: number): void {
   useMascotStore.getState().react(event, n);
 }

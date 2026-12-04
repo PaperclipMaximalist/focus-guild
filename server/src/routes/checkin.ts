@@ -22,7 +22,7 @@ checkin.post('/', async (c) => {
   const parsed = CheckInSchema.safeParse(body);
   if (!parsed.success) {
     return c.json(
-      { success: false, error: { code: 'VALIDATION_ERROR', message: 'The fuel check could not be read. Pick your energy and free time, then save again.' } },
+      { success: false, error: { code: 'VALIDATION_ERROR', message: 'The energy check could not be read. Pick your energy and free time, then save again.' } },
       400,
     );
   }

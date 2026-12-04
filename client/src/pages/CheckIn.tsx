@@ -7,7 +7,9 @@ import { rangeFill } from '../lib/rangeFill';
 import { errorText } from '../lib/api';
 import { availableText, spellMinutes } from '../store/routePlan';
 import { checkInMinutes, CHECKIN_MAX_MIN, CHECKIN_STEP_MIN } from './checkInTime';
-import { BatteryFull, BatteryLow, BatteryMedium, BatteryWarning, CalendarClock, ChevronLeft, TriangleAlert, Zap } from 'lucide-react';
+import { PAGES } from '../lib/names';
+import { busyLine, useBusyStore } from '../store/useBusyStore';
+import { BatteryFull, BatteryLow, BatteryMedium, BatteryWarning, CalendarClock, CalendarOff, ChevronLeft, TriangleAlert, Zap } from 'lucide-react';
 
 // A battery that fills with the level: readable without colour or faces.
 const ENERGY_LABELS = [
@@ -23,6 +25,8 @@ export default function CheckIn() {
   const available = useScheduleStore((s) => s.available);
   const pushToast = useToastStore((s) => s.push);
   const navigate = useNavigate();
+  const busyEntries = useBusyStore((s) => s.entries);
+  const loadBusy = useBusyStore((s) => s.load);
 
   const [energy, setEnergy] = useState(3);
   // Null until the member moves it: until then it shows the time the plan already has.
@@ -33,9 +37,11 @@ export default function CheckIn() {
 
   useEffect(() => {
     load();
-    // The time available is the plan's: read it, so this page shows the same value as the Route's slider.
+    // The day's busy times, said in one line under the time.
+    void loadBusy();
+    // The time available is the plan's: read it, so this page shows the same value as the Plan's slider.
     if (!useScheduleStore.getState().available) void useScheduleStore.getState().fetch();
-  }, [load]);
+  }, [load, loadBusy]);
 
   // Start from today's energy once it is known (set while rendering).
   const [prevToday, setPrevToday] = useState<typeof today>(null);
@@ -45,7 +51,9 @@ export default function CheckIn() {
   }
 
   const minutes = checkInMinutes(picked, available, today);
-  // Untouched, it is the plan's own end of today, word for word the Route's; moved, it is from now.
+  // `now` is the clock this page reads from (set on open and when the time moves).
+  const busyToday = busyLine(busyEntries, new Date(now));
+  // Untouched, it is the plan's own end of today, word for word the Plan's; moved, it is from now.
   const untilMs = picked === null && available?.until ? Date.parse(available.until) : now + minutes * 60_000;
   const until = new Date(untilMs).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
@@ -55,36 +63,36 @@ export default function CheckIn() {
       await submit({ energyLevel: energy, availableMinutes: minutes });
     } catch (e) {
       // Stay here with the answers still set, so Save works again once the connection is back.
-      pushToast({ icon: TriangleAlert, title: 'Fuel check not saved', sub: errorText(e), variant: 'error' });
+      pushToast({ icon: TriangleAlert, title: `${PAGES.energy.label} not saved`, sub: errorText(e), variant: 'error' });
       setSaving(false);
       return;
     }
-    // One value: the check sets the time available (the Route's slider), which re-makes the plan.
+    // One value: the check sets the time available (the Plan's slider), which re-makes the plan.
     const replanned = await useScheduleStore.getState().setAvailable(minutes);
     setSaving(false);
     if (replanned) {
-      pushToast({ icon: CalendarClock, title: availableText(useScheduleStore.getState().available), sub: 'Fuel check saved', variant: 'xp' });
+      pushToast({ icon: CalendarClock, title: availableText(useScheduleStore.getState().available), sub: `${PAGES.energy.label} saved`, variant: 'xp' });
     } else {
       pushToast({
         icon: TriangleAlert,
-        title: 'Fuel check saved, plan not updated',
-        sub: 'Tap Try again on the Route to update it.',
+        title: `${PAGES.energy.label} saved, plan not updated`,
+        sub: `Tap Try again on the ${PAGES.plan.label} page to update it.`,
         variant: 'error',
       });
     }
-    navigate('/feed');
+    navigate(PAGES.plan.path);
   };
 
   return (
     <div className="mx-auto max-w-xl px-4 py-8 flex flex-col gap-8">
       {/* The page has no navigation (it is a focused flow), so it needs its own way out. */}
-      <Link to="/" className="btn-quiet -mb-4 self-start bg-transparent px-2 text-sm">
-        <ChevronLeft size={16} aria-hidden /> Back to Today
+      <Link to={PAGES.today.path} className="btn-quiet -mb-4 self-start bg-transparent px-2 text-sm">
+        <ChevronLeft size={16} aria-hidden /> Back to {PAGES.today.label}
       </Link>
       <header>
-        <h1 className="text-3xl font-bold text-(--color-text)">Fuel check</h1>
+        <h1 className="text-3xl font-bold text-(--color-text)">{PAGES.energy.label}</h1>
         <p className="mt-2 text-(--color-muted)">
-          How's your brain today? This shapes how the Guild orders your quests.
+          {PAGES.energy.sub}. This shapes how your quests are ordered.
         </p>
       </header>
 
@@ -136,8 +144,18 @@ export default function CheckIn() {
           style={{ accentColor: 'var(--color-primary)', ...rangeFill(minutes, 0, CHECKIN_MAX_MIN) }}
         />
         <p id="checkin-hours-hint" className="text-xs text-(--color-muted)">
-          From now. The same as Time available on the Route: your plan fills this much.
+          From now. The same as Time available on the {PAGES.plan.label} page: your plan fills this much.
         </p>
+        {busyToday && (
+          // Meetings and classes already take their time out of the day (they are set on the Plan page).
+          <p className="flex items-start gap-1.5 text-xs text-(--color-muted)">
+            <CalendarOff size={14} className="mt-px shrink-0" aria-hidden />
+            <span>
+              {busyToday}.{' '}
+              <Link to={PAGES.plan.path} className="underline underline-offset-2">Change on the {PAGES.plan.label} page</Link>
+            </span>
+          </p>
+        )}
       </section>
 
       <button

@@ -91,7 +91,8 @@ describe('a manifest coming in', () => {
     const deep = [{ title: 'a', steps: [{ title: 'b', steps: [{ title: 'c', steps: [{ title: 'd' }] }] }] }];
     const r = parse(deep);
     expect(r.success).toBe(false);
-    expect(describeIssues(r.error!)).toBe('quests[0].steps[0].steps[0]: steps go 3 tiers deep at most, and this one has steps of its own');
+    // Was the JSON path ("quests[0].steps[0].steps[0]: ..."); now the quest's number in reading order.
+    expect(describeIssues(r.error!)).toBe('Quest 3 (c): Steps go 3 tiers deep at most, and this one has steps of its own.');
   });
 
   it('makes an hour log a quest with no estimate, its time so far in the total', () => {
@@ -109,12 +110,13 @@ describe('a manifest coming in', () => {
       const r = parse(quests);
       return r.success ? '' : describeIssues(r.error);
     };
-    expect(said([{ title: 'x', trackHours: true, estimatedMinutes: 30 }])).toContain('no estimate');
-    expect(said([{ title: 'x', trackHours: true, isRecurring: true }])).toContain('repeat daily');
-    expect(said([{ title: 'x', trackHours: true, steps: [{ title: 'y' }] }])).toContain('cannot have steps');
-    expect(said([{ title: 'x', steps: [{ title: 'y', trackHours: true }] }])).toContain('quests[0].steps[0]: an hour log cannot be a step');
-    expect(said([{ title: 'x', isRecurring: true, steps: [{ title: 'y' }] }])).toContain('a daily round cannot have steps');
-    expect(said([{ title: 'x', steps: [{ title: 'y', isRecurring: true }] }])).toContain('a daily round cannot be a step');
+    // The wording was "a daily round ..." after a JSON path; now plain, by number.
+    expect(said([{ title: 'x', trackHours: true, estimatedMinutes: 30 }])).toContain('An hour log has no length');
+    expect(said([{ title: 'x', trackHours: true, isRecurring: true }])).toContain('An hour log cannot also repeat.');
+    expect(said([{ title: 'x', trackHours: true, steps: [{ title: 'y' }] }])).toContain('An hour log cannot have steps.');
+    expect(said([{ title: 'x', steps: [{ title: 'y', trackHours: true }] }])).toContain('Quest 2 (y): An hour log cannot be a step of another quest.');
+    expect(said([{ title: 'x', isRecurring: true, steps: [{ title: 'y' }] }])).toContain('Quest 1 (x): A routine cannot have steps.');
+    expect(said([{ title: 'x', steps: [{ title: 'y', isRecurring: true }] }])).toContain('Quest 2 (y): A routine cannot be a step of another quest.');
     expect(rowsOf([{ title: 'Stretch', isRecurring: true }]).counts.routines).toBe(1);
   });
 
@@ -125,6 +127,102 @@ describe('a manifest coming in', () => {
     const nested = [{ title: 'p', steps: Array.from({ length: MAX_IMPORT }, (_, i) => ({ title: `s${i}` })) }];
     expect(countQuests(nested as ManifestQuest[])).toBe(MAX_IMPORT + 1);
     expect(parse(nested).success).toBe(false);
+  });
+});
+
+describe('repeat days and one sitting, as POST /quests takes them', () => {
+  it('makes a weekly routine (Monday and Wednesday)', () => {
+    const { rows, counts } = rowsOf([{ title: 'Gym', isRecurring: true, repeat: { kind: 'weekly', days: [1, 3] } }]);
+    expect(rows[0]).toMatchObject({ isRecurring: true, repeat: { kind: 'weekly', days: [1, 3] } });
+    expect(counts.routines).toBe(1);
+  });
+
+  it('makes an every-N-weeks routine', () => {
+    const rule = { kind: 'weekly', days: [6], every: 2, from: '2026-12-05' };
+    expect(rowsOf([{ title: 'Laundry', isRecurring: true, repeat: rule }]).rows[0]).toMatchObject({ repeat: rule });
+  });
+
+  it('makes an every-N-days routine', () => {
+    const rule = { kind: 'interval', every: 3, from: '2026-12-03' };
+    expect(rowsOf([{ title: 'Water plants', isRecurring: true, repeat: rule }]).rows[0]).toMatchObject({ isRecurring: true, repeat: rule });
+  });
+
+  it('repeat days alone make it a routine', () => {
+    const { rows, counts } = rowsOf([{ title: 'Gym', repeat: { kind: 'weekly', days: [2, 4] } }]);
+    expect(rows[0]).toMatchObject({ isRecurring: true, repeat: { kind: 'weekly', days: [2, 4] } });
+    expect(counts).toMatchObject({ routines: 1, quests: 0 });
+  });
+
+  it('a rule that means every day is stored as none, as POST /quests does', () => {
+    const row = rowsOf([{ title: 'Stretch', isRecurring: true, repeat: { kind: 'weekly', days: [0, 1, 2, 3, 4, 5, 6] } }]).rows[0]!;
+    expect(row['isRecurring']).toBe(true);
+    expect(row).not.toHaveProperty('repeat');
+    expect(rowsOf([{ title: 'Stretch', isRecurring: true, repeat: null }]).rows[0]).not.toHaveProperty('repeat');
+  });
+
+  it('carries one sitting', () => {
+    expect(rowsOf([{ title: 'Exam', estimatedMinutes: 120, oneSitting: true }]).rows[0]).toMatchObject({ oneSitting: true });
+  });
+
+  it('does not store the line number', () => {
+    expect(rowsOf([{ title: 'a', line: 4 }]).rows[0]).not.toHaveProperty('line');
+  });
+
+  it('refuses repeat days the editor could not make, saying which line and what to do', () => {
+    const said = (quests: unknown[]) => {
+      const r = parse(quests);
+      return r.success ? '' : describeIssues(r.error);
+    };
+    const want = 'The repeat days must be some days of the week (every N weeks), or every N days from a date.';
+    expect(said([{ title: 'Gym', repeat: { kind: 'weekly', days: [7] } }])).toBe(`Quest 1 (Gym): ${want}`);
+    expect(said([{ title: 'a' }, { title: 'Gym', line: 5, repeat: { kind: 'interval', every: 1, from: '2026-12-03' } }])).toBe(`Line 5 (Gym): ${want}`);
+    expect(said([{ title: 'Gym', repeat: { kind: 'monthly' } }])).toBe(`Quest 1 (Gym): ${want}`);
+    expect(said([{ title: 'Gym', isRecurring: false, repeat: { kind: 'weekly', days: [1] } }])).toBe('Quest 1 (Gym): It has repeat days but is set not to repeat.');
+    expect(said([{ title: 'Essay', steps: [{ title: 'Gym', repeat: { kind: 'weekly', days: [1] } }] }])).toBe(
+      'Quest 2 (Gym): A routine cannot be a step of another quest.',
+    );
+    expect(said([{ title: 'x', oneSitting: 'yes' }])).toBe('Quest 1 (x): One sitting must be on or off.');
+  });
+});
+
+describe('a line that cannot be read is named by its number, in a plain sentence', () => {
+  const said = (body: unknown) => {
+    const r = ManifestSchema.safeParse(body);
+    return r.success ? '' : describeIssues(r.error);
+  };
+
+  it('uses the line the client sent, or the quest’s place in reading order', () => {
+    expect(said({ quests: [{ title: 'ok' }, { title: 'Read ch. 3', estimatedMinutes: 0 }] })).toBe(
+      'Quest 2 (Read ch. 3): The length must be a whole number of minutes between 1 and 6000.',
+    );
+    expect(said({ quests: [{ title: 'ok', line: 2 }, { title: 'Read ch. 3', line: 4, estimatedMinutes: 0 }] })).toBe(
+      'Line 4 (Read ch. 3): The length must be a whole number of minutes between 1 and 6000.',
+    );
+    // A step counts in reading order: the parent is 1, its steps 2 and 3, the next quest 4.
+    expect(said({ quests: [{ title: 'p', steps: [{ title: 's1' }, { title: 's2', deadline: 'friday' }] }, { title: 'q' }] })).toBe(
+      'Quest 3 (s2): The deadline must be a date and time.',
+    );
+  });
+
+  it('never shows a JSON path or zod’s words', () => {
+    const msg = said({ quests: [{ title: '', mentalLoad: 11, colour: 'blue', tags: ['x'.repeat(41)] }] });
+    expect(msg).not.toMatch(/quests\[|\{|"expected"|invalid_type/);
+    expect(msg).toContain('Quest 1: The title must be between 1 and 280 characters.');
+    expect(msg).toContain('The mental load must be a whole number from 1 to 10.');
+    expect(msg).toContain('It has a setting this app does not know (colour).');
+  });
+
+  it('a body that is not a list, an empty list, and one too long', () => {
+    expect(said('nonsense')).toBe('The request could not be read. Reload the page and try again.');
+    expect(said({ quests: [] })).toBe('The list is empty. Write at least one quest.');
+    expect(said({ quests: Array.from({ length: MAX_IMPORT + 1 }, (_, i) => ({ title: `q${i}` })) })).toBe(
+      `This list has ${MAX_IMPORT + 1} quests and steps, and one import takes at most ${MAX_IMPORT}. Split it in two.`,
+    );
+  });
+
+  it('names at most five problems, then a count', () => {
+    const quests = Array.from({ length: 8 }, (_, i) => ({ title: `q${i}`, impact: 99 }));
+    expect(said({ quests })).toMatch(/^Quest 1 \(q0\): The impact .*And 3 more things to fix\.$/);
   });
 });
 
@@ -150,6 +248,20 @@ describe('a manifest going out', () => {
     isRecurring: false,
     createdAt: at(0),
     ...over,
+  });
+
+  it('writes a routine’s days and one sitting, and they come back in', () => {
+    const tree = exportTree([
+      row({ id: 'g', title: 'Gym', isRecurring: true, repeat: { kind: 'weekly', days: [1, 3] } }),
+      row({ id: 'e', title: 'Exam', estimatedMinutes: 120, oneSitting: true, createdAt: at(1) }),
+      row({ id: 'w', title: 'Not a routine', repeat: { kind: 'weekly', days: [1] }, createdAt: at(2) }),
+    ]);
+    expect(tree).toEqual([
+      { title: 'Gym', isRecurring: true, repeat: { kind: 'weekly', days: [1, 3] } },
+      { title: 'Exam', estimatedMinutes: 120, oneSitting: true },
+      { title: 'Not a routine' },
+    ]);
+    expect(rowsOf(tree).rows[0]).toMatchObject({ isRecurring: true, repeat: { kind: 'weekly', days: [1, 3] } });
   });
 
   it('says only what differs from a quest made with a bare title', () => {

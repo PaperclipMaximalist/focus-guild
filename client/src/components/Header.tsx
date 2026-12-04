@@ -21,6 +21,7 @@ import { useTimerStore } from '../store/useTimerStore';
 import { TimerChip } from './TimerChip';
 import { levelFromXP, progressToNextLevel } from '../lib/levels';
 import { isNativeApp } from '../native/platform';
+import { PAGES } from '../lib/names';
 
 // Not in the iOS app: Clerk is not mounted there, and its components throw without it.
 const CLERK_ENABLED = Boolean(import.meta.env.VITE_CLERK_PUBLISHABLE_KEY) && !isNativeApp;
@@ -47,7 +48,7 @@ export function Header() {
           </span>
         )}
 
-        <Link to="/stats" className="min-w-0 flex-1" title={`Level ${level.level}: ${level.title}`}>
+        <Link to={PAGES.progress.path} className="min-w-0 flex-1" title={`Level ${level.level}: ${level.title}`}>
           <div className="flex items-baseline gap-1.5">
             <span className="truncate text-[13px] font-bold leading-tight">{level.title}</span>
             <span className="tnum shrink-0 text-[11px] text-(--color-muted)">Lv {level.level}</span>
@@ -74,10 +75,10 @@ export function Header() {
         >
           <Flame size={15} aria-hidden /> {user.currentStreak}
         </span>
-        <Link to="/chronicle" className="icon-btn" title="Journal" aria-label="Journal">
+        <Link to={PAGES.journal.path} className="icon-btn" title={PAGES.journal.label} aria-label={PAGES.journal.label}>
           <NotebookPen size={18} aria-hidden />
         </Link>
-        <Link to="/settings" className="icon-btn" title="Settings" aria-label="Settings">
+        <Link to={PAGES.settings.path} className="icon-btn" title={PAGES.settings.label} aria-label={PAGES.settings.label}>
           <SettingsIcon size={18} aria-hidden />
         </Link>
         {CLERK_ENABLED && (

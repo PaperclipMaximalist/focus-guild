@@ -125,6 +125,14 @@ export function packDays(
     const held = day.immovableThisDay.filter((b) => b.type === 'work').sort((a, b) => a.start - b.start);
     // The quest of the day's last work block so far, for `rotate`.
     let lastTask: string | null = null;
+    /**
+     * When a quest's work must be done by, seen from this day: its deadline,
+     * or the end of this day when no later day opens before that deadline.
+     * An email due at 21:00 with the day ending at 19:05 has until 19:05: it
+     * used to look roomy to the end, and rotation put tomorrow's report
+     * between its two sittings and the second fell off the end of the day.
+     */
+    const lastChance = (due: number) => (days.slice(i + 1).some((d) => d.workStart < due) ? due : Math.min(due, day.workEnd));
 
     for (const iv of day.freeIntervals) {
       // Work already in place before this stretch (a pin, the sitting under way) is part of the run.
@@ -161,7 +169,7 @@ export function packDays(
           const id = it.b.taskId!;
           if (seen.has(id)) continue;
           seen.add(id);
-          const due = dueOf(it.b);
+          const due = lastChance(dueOf(it.b));
           if (!Number.isFinite(due)) continue;
           const own = queue.filter((x) => x.b.taskId === id);
           const need = own.reduce((m, x) => m + lengthOf(x.b), 0) + (own.length - 1) * gap;
@@ -174,7 +182,7 @@ export function packDays(
         else {
           const headEnd = Math.max(cursor, startOf(pick.b)) + lengthOf(pick.b);
           for (const it of ready) {
-            if (it !== pick && dueOf(it.b) < headEnd + gap + lengthOf(it.b) && dueOf(it.b) < dueOf(pick.b)) pick = it;
+            if (it !== pick && lastChance(dueOf(it.b)) < headEnd + gap + lengthOf(it.b) && dueOf(it.b) < dueOf(pick.b)) pick = it;
           }
           // Rotate: not the quest that was just worked on, while another can go here,
           // unless it is the one running out of room before its deadline.

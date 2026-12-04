@@ -117,9 +117,10 @@ function rankedClauses(ctx: WhyContext): string[] {
   // Deadline, in whole local days from this block. An undated quest has a
   // stand-in deadline two weeks out; "due in 8 days" would be invented.
   const days = Math.round((userMidnightUtc(task.deadline, tz) - userMidnightUtc(start, tz)) / DAY_MS);
-  const due = task.undated || days < 0 ? null
+  // A late quest's deadline is the planner's stand-in (late.ts): it is late, not "due today".
+  const due = task.late ? 'late' : task.undated || days < 0 ? null
     : days === 0 ? 'due today' : days === 1 ? 'due tomorrow' : `due in ${days} days`;
-  const soon = due !== null && days <= 3;
+  const soon = due !== null && (task.late || days <= 3);
 
   const energy = config.energyCurve(userHourOf(start + (end - start) / 2, tz));
   const load = task.cognitiveLoad;

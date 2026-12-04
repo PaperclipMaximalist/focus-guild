@@ -59,9 +59,43 @@ describe('DELETE /settings keeps what the Route owns (SV10)', () => {
     expect(msg).not.toMatch(/[{}[\]"]/);
   });
 
-  it('routeOwned reads only the four keys, from any stored value', () => {
+  it('routeOwned reads only the keys the Settings page does not own, from any stored value', () => {
     expect(routeOwned(null)).toEqual({});
     expect(routeOwned([1, 2])).toEqual({});
     expect(routeOwned({ gapMin: 0, horizonDays: 7 })).toEqual({ gapMin: 0 });
+  });
+});
+
+describe('round 2: busy times survive Settings, days off are a Settings value', () => {
+  const busy = [{ id: 'a', title: 'Lecture', startMin: 540, endMin: 660, days: [1, 3] }];
+  const put = (stored: unknown, body: unknown) =>
+    appFor(stored).request('/settings', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+
+  it('a save keeps the busy times, even when the form sends something else under busy', async () => {
+    expect((await put({ busy, chronotype: 'lark' }, { chronotype: 'owl' })).status).toBe(200);
+    expect(saved.schedulerSettings).toEqual({ chronotype: 'owl', busy });
+    expect((await put({ busy }, { chronotype: 'owl', busy: [] })).status).toBe(200);
+    expect(saved.schedulerSettings).toEqual({ chronotype: 'owl', busy });
+  });
+
+  it('a reset keeps the busy times and puts the days off back to every day', async () => {
+    await appFor({ busy, workDays: [1, 2, 3, 4, 5], gapMin: 10 }).request('/settings', { method: 'DELETE' });
+    expect(saved.schedulerSettings).toEqual({ gapMin: 10, busy });
+  });
+
+  it('saves the days work is planned on, in order, once each; refuses none or a day that is not one', async () => {
+    expect((await put({}, { workDays: [5, 1, 2, 3, 4, 1] })).status).toBe(200);
+    expect(saved.schedulerSettings).toEqual({ workDays: [1, 2, 3, 4, 5] });
+    const none = await put({}, { workDays: [] });
+    expect(none.status).toBe(400);
+    expect((await none.json()).error.message).toBe('Pick at least one day to plan work on.');
+    expect((await put({}, { workDays: [7] })).status).toBe(400);
+  });
+
+  it('GET shows the days off with the other settings, all seven as the default, and not the busy times', async () => {
+    const res = await appFor({ busy, workDays: [1, 2, 3, 4, 5], chronotype: 'owl', gapMin: 10 }).request('/settings');
+    const data = (await res.json()).data;
+    expect(data.overrides).toEqual({ workDays: [1, 2, 3, 4, 5], chronotype: 'owl' });
+    expect(data.defaults.workDays).toEqual([0, 1, 2, 3, 4, 5, 6]);
   });
 });

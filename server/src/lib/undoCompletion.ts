@@ -10,7 +10,11 @@
  * (`quest.completed` / `quest.daily`), under `receipt`.
  *
  * Rules:
- * - Only a fresh completion can be taken back: within UNDO_WINDOW_MS.
+ * - Only a completion from the member's current day can be taken back (their
+ *   local day, as lib/memberDay.ts works it out, working hours included), or
+ *   one from the last UNDO_WINDOW_MS (a tick at 23:58 can still be undone at
+ *   00:01). It used to be ten minutes and nothing more; a member who ticked
+ *   the wrong quest in the morning found out at lunch and could not fix it.
  * - A receipt is spent once its XP event is gone (the undo deletes it), so a
  *   second Undo finds nothing to undo. The log itself stays append-only: the
  *   undo adds a `quest.uncompleted` entry naming the receipt it used.
@@ -37,7 +41,9 @@
 import { ACHIEVEMENTS, type AchievementContext } from './achievements.js';
 import { updateStreak } from './streak.js';
 import type { HoursWindow } from './scheduler/tz.js';
+import { memberDay } from './memberDay.js';
 
+/** The grace after a tick that holds even across the member's midnight. */
 export const UNDO_WINDOW_MS = 10 * 60_000;
 
 /** XP events whose write also moved the streak (lib/streak.ts updateStreak was called for them). */
@@ -123,7 +129,10 @@ export interface UndoInput {
   eventsCapped?: boolean;
   /** The newest XP event before the completion's own, if any: where the streak replay starts. */
   lastBefore?: Date | null;
-  /** The member's clock, as the streak was judged when each event was written. */
+  /**
+   * The member's clock, as the streak was judged when each event was written.
+   * It also decides "today" for the undo itself (UTC when absent).
+   */
   clock?: { tzOffsetMin: number; workingHours?: HoursWindow };
   /** The receipt's trophy bonus events: event id → the trophy's slug (from the event's reason). */
   achievementEventSlugs?: Record<string, string>;
@@ -182,23 +191,33 @@ export function fallbackStatus(deadline: Date | null, now: number): QuestStatus 
   return 'ACTIVE';
 }
 
+const fresh = (at: Date, now: number) => now - at.getTime() <= UNDO_WINDOW_MS;
+
+/**
+ * True when a completion at `at` may still be taken back at `input.now`: it
+ * happened in the member's current day, or within the last UNDO_WINDOW_MS.
+ * A time in the future (a clock that drifted) counts as now.
+ */
+export function undoable(at: Date, input: Pick<UndoInput, 'now' | 'clock'>): boolean {
+  const { now } = input;
+  if (fresh(at, now)) return true;
+  const day = memberDay(now, input.clock?.tzOffsetMin ?? 0, input.clock?.workingHours);
+  return at.getTime() >= day.start;
+}
+
 export function planUndo(input: UndoInput): UndoDecision {
   const { kind, now } = input;
 
-  // Is there a completion at all, and is it fresh?
-  let completedAt: Date;
+  // Is there a completion at all, and is it from today?
   if (kind === 'quest') {
     if (input.quest.status !== 'COMPLETE') return refuse('NOT_COMPLETE');
-    completedAt = input.quest.completedAt ?? new Date(0);
+    if (!undoable(input.quest.completedAt ?? new Date(0), input)) return refuse('TOO_LATE');
   } else {
     const tick = input.tick;
     if (!tick) return refuse('NOT_COMPLETE');
-    const fresh = now - tick.createdAt.getTime() <= UNDO_WINDOW_MS;
     // A tick from an earlier day is not "this round is complete" any more.
-    if (!fresh) return refuse(tick.isToday ? 'TOO_LATE' : 'NOT_COMPLETE');
-    completedAt = tick.createdAt;
+    if (!tick.isToday && !fresh(tick.createdAt, now)) return refuse('NOT_COMPLETE');
   }
-  if (now - completedAt.getTime() > UNDO_WINDOW_MS) return refuse('TOO_LATE');
 
   // The receipt counts only while its XP event stands (an undo deletes it)
   // and, for a round, only when it belongs to the tick being taken back.

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { UNREADABLE, validationMessage } from './humanError.js';
+import { UNREADABLE, fieldSentence, validationMessage } from './humanError.js';
 import { IMPORT_FIELDS, IMPORT_LINE_FIELDS, QUEST_FIELDS } from './questRules.js';
 
 // The same rules the quest editor's body is checked against (routes/quests.ts).
@@ -66,5 +66,20 @@ describe('validationMessage (SV11)', () => {
     const r = Quest.safeParse({ title: '', estimatedMinutes: 0, mentalLoad: 99, maxChunkMin: 1, deadline: 'x' });
     expect(r.success).toBe(false);
     if (!r.success) expect(validationMessage(r.error, QUEST_FIELDS)).toMatch(/ And 2 more things to fix\.$/);
+  });
+});
+
+describe('fieldSentence', () => {
+  it('uses the field’s rule when it has one, and the kind of problem when not', () => {
+    const fields = { minutes: { label: 'Time', rule: 'a whole number of minutes' }, note: { label: 'Note' } };
+    expect(fieldSentence('minutes', { code: 'too_small', path: ['minutes'], minimum: 1 }, fields)).toBe(
+      'Time must be a whole number of minutes.',
+    );
+    expect(fieldSentence('note', { code: 'too_big', path: ['note'], origin: 'string', maximum: 500 }, fields)).toBe(
+      'Note must be at most 500 characters.',
+    );
+    expect(fieldSentence('idempotencyKey', { code: 'invalid_type', path: ['idempotencyKey'], expected: 'string' }, fields)).toBe(
+      'Idempotency key must be text.',
+    );
   });
 });

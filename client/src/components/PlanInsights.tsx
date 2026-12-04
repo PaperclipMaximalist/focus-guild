@@ -12,6 +12,7 @@ import { Link } from 'react-router-dom';
 import { api, type PlanInsights as Insights } from '../lib/api';
 import { useToastStore } from './toastStore';
 import { insightKind } from './insightKind';
+import { PAGES } from '../lib/names';
 import { errorText } from '../lib/api';
 import { Clock, Hourglass, LifeBuoy, Lightbulb, X } from 'lucide-react';
 
@@ -105,8 +106,9 @@ export function PlanInsights({ insights, onChanged }: { insights: Insights | nul
             <Icon size={15} aria-hidden className="mt-px shrink-0" style={{ color: overdue ? 'var(--color-gold)' : 'var(--color-muted)' }} />
             <span className="flex-1">{note}</span>
             {overdue && (
-              <Link to="/rescue" className="shrink-0 font-bold" style={{ color: 'var(--color-primary)' }}>
-                Stragglers
+              // Linked by the note's kind, not its words: the server's sentence may change.
+              <Link to={PAGES.late.path} className="inline-flex min-h-11 shrink-0 items-center font-bold -my-3" style={{ color: 'var(--color-primary)' }}>
+                {PAGES.late.label}
               </Link>
             )}
           </div>

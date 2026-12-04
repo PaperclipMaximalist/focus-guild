@@ -14,6 +14,7 @@
  */
 
 import { routinesAside, type DailyFiller } from './dailyFiller.js';
+import { planLate } from './late.js';
 import { plan } from './planner.js';
 import { reflow } from './reflow.js';
 import type { Block, Schedule, SchedulerResult, Task, UserConfig, ReplanOptions } from './types.js';
@@ -60,6 +61,8 @@ export function generateSchedule(
   /** The user's routines, so untimed ones can step aside for a deadline. */
   routines?: readonly DailyFiller[],
 ): SchedulerResult {
+  // Late quests are planned first, not left out (late.ts).
+  tasks = planLate(tasks, fixedBlocks, config, now);
   const build = (fixed: Block[]) => plan({ tasks, fixedBlocks: fixed, lockedBlocks: [], config, now });
   const fresh = aroundRoutines(build(fixedBlocks), fixedBlocks, routines, tasks, config, now, build);
   // With packing, a fresh plan is settled the way a replan is (see replan
@@ -84,6 +87,10 @@ export function replan(
   now: number,
   options: ReplanOptions = {},
 ): SchedulerResult {
+  // Late quests are planned first, not left out (late.ts). Room is judged
+  // around what can't move (calendar, busy times, routines, pins), so the
+  // same inputs give the same stand-in deadlines on every replan.
+  tasks = planLate(tasks, currentSchedule.filter((b) => b.type === 'fixed' || b.locked), config, now);
   const flow = (blocks: Block[]) => reflow(blocks, tasks, config, now, options);
   const once = (blocks: Schedule) => aroundRoutines(flow(blocks), blocks, options.routines, tasks, config, now, flow);
   let result = once(currentSchedule);

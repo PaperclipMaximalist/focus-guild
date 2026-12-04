@@ -13,6 +13,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../lib/api';
 import { sfxClick } from '../lib/sfx';
 import { fieldClass, fieldStyle } from '../components/tracker/sheetStyles';
+import { PAGES } from '../lib/names';
 import { Check, Inbox, TriangleAlert } from 'lucide-react';
 
 const muted = { color: 'var(--color-muted)' };
@@ -58,10 +59,10 @@ export default function Share() {
     <div className="mx-auto flex max-w-2xl flex-col gap-4 p-4 pb-32">
       <header>
         <h1 className="flex items-center gap-2 text-2xl font-extrabold leading-tight">
-          <Inbox size={20} aria-hidden /> Parked
+          <Inbox size={20} aria-hidden /> Stash
         </h1>
         <p className="text-xs" style={muted}>
-          Shared things wait in the parking lot until you decide
+          Shared things wait in the stash under {PAGES.expeditions.label} until you decide
         </p>
       </header>
 
@@ -100,11 +101,11 @@ export default function Share() {
           {state === 'saving' ? 'Saving…' : state === 'saved' ? 'Saved' : 'Save to stash'}
         </button>
         <Link
-          to="/tracker"
+          to={PAGES.expeditions.path}
           className="grid place-items-center rounded-xl border px-4 text-sm font-semibold"
           style={card}
         >
-          Open tracker
+          Open {PAGES.expeditions.label}
         </Link>
       </div>
     </div>

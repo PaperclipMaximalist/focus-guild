@@ -1,5 +1,5 @@
 /**
- * What kind of note a plan insight is, so the Route can give it the right
+ * What kind of note a plan insight is, so the Plan page can give it the right
  * icon and link. The server sends notes as sentences (server
  * lib/scheduler/insights.ts) with the facts behind them alongside; the kind
  * is worked out from those facts first and the words second, so a change of

@@ -7,6 +7,7 @@
  * pure (no Prisma).
  */
 
+import { BUSY_ID_PREFIX } from './busy.js';
 import type { Block, BlockType } from './types.js';
 
 // Prisma's BlockType enum, written as a string-union to avoid pulling the
@@ -79,7 +80,10 @@ export function blockToRow(
     startTime: new Date(block.start),
     endTime: new Date(block.end),
     durationMins: Math.round((block.end - block.start) / 60_000),
-    reason: block.note ?? '',
+    // A busy time keeps its block id here (the row's own id is the
+    // database's), so after a restart the plan still knows which entry the
+    // block is and can offer Remove. Fixed blocks show their note, never this.
+    reason: block.id.startsWith(BUSY_ID_PREFIX) ? block.id : block.note ?? '',
     blockType: blockTypeToPrisma(block.type),
     isFlexible: !block.locked,
     date,
@@ -102,9 +106,10 @@ export function rowToBlock(row: {
   blockType: PrismaBlockType;
   locked: boolean;
   note: string | null;
+  reason?: string | null;
 }): Block {
   return {
-    id: row.id,
+    id: row.reason?.startsWith(BUSY_ID_PREFIX) ? row.reason : row.id,
     start: row.startTime.getTime(),
     end: row.endTime.getTime(),
     type: prismaToBlockType(row.blockType),

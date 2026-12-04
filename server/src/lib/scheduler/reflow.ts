@@ -187,6 +187,9 @@ export function reflow(
       b = { ...b, start: now };
     }
     if (b.end > t.deadline) continue;
+    // "Fill the rest of today": the days after today are planned again, so
+    // their work is free to come forward into today's open time.
+    if (options.fillToday && b.start >= dayEnd) continue;
     // "Not Today" hit after the plan was made: today's blocks of it go.
     if (t.notBefore !== undefined && b.start < t.notBefore) continue;
     if (!inHours(b)) continue;
@@ -251,7 +254,7 @@ export function reflow(
   const added = new Set(options.addTaskIds ?? []);
   const urgentBy = now + URGENT_WITHIN_DAYS * MS_PER_DAY;
   /** May wait for another day: not due soon, and not the quest just added. */
-  const canWait = (t: Task) => t.deadline > urgentBy && !added.has(t.id);
+  const canWait = (t: Task) => !options.fillToday && t.deadline > urgentBy && !added.has(t.id);
 
   const run = (stable: Block[], necessary: ReadonlySet<string>, breaks: Block[]) => {
     // Subtract minutes already committed by stable + user-locked work blocks

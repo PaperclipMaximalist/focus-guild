@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { isLate, pushedDeadline, routineProblem, shownStatus, statusAfterDeadlineEdit } from './questRules.js';
+import {
+  HOUR_LOG_PROBLEM,
+  PARENT_PROBLEM,
+  isLate,
+  kindProblem,
+  pushedDeadline,
+  routineProblem,
+  routineStatus,
+  shownStatus,
+  statusAfterDeadlineEdit,
+  type KindAfterEdit,
+} from './questRules.js';
 
 const NOW = Date.parse('2026-12-03T17:20:00.000Z');
 const DAY = 86_400_000;
@@ -69,5 +80,76 @@ describe('routineProblem (QT7)', () => {
     expect(routineProblem({ hasSteps: true, isStep: false })).toMatch(/^A quest with steps cannot repeat\./);
     expect(routineProblem({ hasSteps: false, isStep: true })).toMatch(/^A step cannot repeat\./);
     expect(routineProblem({ hasSteps: false, isStep: false })).toBeNull();
+  });
+});
+
+describe('kindProblem: an edit is judged on the quest as it will be', () => {
+  const plain: KindAfterEdit = {
+    isLog: false,
+    isRoutine: false,
+    wasRoutine: false,
+    isStep: false,
+    moves: false,
+    hasSteps: false,
+    newParent: null,
+  };
+  const quest = { isRecurring: false, isLog: false };
+
+  it('a step made a main quest and an hour log in one save is allowed (the editor fixer’s case)', () => {
+    // parentQuestId: null + openEnded: true on a stored step: no longer a step.
+    expect(kindProblem({ ...plain, isLog: true, isStep: false, moves: true })).toBeNull();
+  });
+
+  it('a step made an hour log while staying a step is refused', () => {
+    expect(kindProblem({ ...plain, isLog: true, isStep: true })).toEqual({ code: 'BAD_HOUR_LOG', message: HOUR_LOG_PROBLEM });
+  });
+
+  it('a main quest filed under a parent and made an hour log in one save is refused', () => {
+    expect(kindProblem({ ...plain, isLog: true, isStep: true, moves: true, newParent: quest })?.code).toBe('BAD_HOUR_LOG');
+  });
+
+  it('an hour log with steps, or that repeats, is refused', () => {
+    expect(kindProblem({ ...plain, isLog: true, hasSteps: true })?.code).toBe('BAD_HOUR_LOG');
+    expect(kindProblem({ ...plain, isLog: true, isRoutine: true, wasRoutine: true })?.code).toBe('BAD_HOUR_LOG');
+  });
+
+  it('a step made a main quest and a routine in one save is allowed', () => {
+    expect(kindProblem({ ...plain, isRoutine: true, isStep: false, moves: true })).toBeNull();
+  });
+
+  it('a quest made a routine while it stays a step, or is moved under a parent, is refused', () => {
+    expect(kindProblem({ ...plain, isRoutine: true, isStep: true })?.code).toBe('BAD_ROUTINE');
+    expect(kindProblem({ ...plain, isRoutine: true, isStep: true, moves: true, newParent: quest })?.code).toBe('BAD_ROUTINE');
+    // A routine (from before) moved under a parent: refused, it would be a repeating step.
+    expect(kindProblem({ ...plain, isRoutine: true, wasRoutine: true, isStep: true, moves: true, newParent: quest })?.code).toBe(
+      'BAD_ROUTINE',
+    );
+  });
+
+  it('a routine that stops repeating can be filed under a parent in the same save', () => {
+    expect(kindProblem({ ...plain, isRoutine: false, wasRoutine: true, isStep: true, moves: true, newParent: quest })).toBeNull();
+  });
+
+  it('a routine kept as it is is not blocked from other edits', () => {
+    expect(kindProblem({ ...plain, isRoutine: true, wasRoutine: true, isStep: true })).toBeNull();
+  });
+
+  it('the new parent may not be a routine or an hour log', () => {
+    expect(kindProblem({ ...plain, isStep: true, moves: true, newParent: { isRecurring: true, isLog: false } })).toEqual({
+      code: 'BAD_PARENT',
+      message: PARENT_PROBLEM,
+    });
+    expect(kindProblem({ ...plain, isStep: true, moves: true, newParent: { isRecurring: false, isLog: true } })?.code).toBe(
+      'BAD_PARENT',
+    );
+    expect(kindProblem({ ...plain, isStep: true, moves: true, newParent: quest })).toBeNull();
+  });
+});
+
+describe('routineStatus: a put-off routine is listed as put off, not hidden', () => {
+  it('NOT_TODAY stays; anything else open is ACTIVE', () => {
+    expect(routineStatus({ status: 'NOT_TODAY' })).toBe('NOT_TODAY');
+    expect(routineStatus({ status: 'ACTIVE' })).toBe('ACTIVE');
+    expect(routineStatus({ status: 'RESCUE' })).toBe('ACTIVE');
   });
 });

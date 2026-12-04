@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AvailableTime, Quest, ScheduleBlock } from '../lib/api';
 import {
+  finishedToday,
   minutesLeftToday,
   missedStops,
   nextToOffer,
@@ -132,5 +133,17 @@ describe('nextToOffer', () => {
   it('otherwise the first late quest, and never a put-off one', () => {
     expect(nextToOffer(lists, 'off', {})?.id).toBe('late');
     expect(nextToOffer({ late: [], today: [], putOff: lists.putOff }, null, {})).toBeNull();
+  });
+});
+
+describe('finishedToday (the completed list’s Not done)', () => {
+  const now = new Date(2026, 11, 3, 21, 30).getTime();
+  it('is true for anything finished earlier the same day, not only the last minutes', () => {
+    expect(finishedToday(new Date(2026, 11, 3, 0, 5).toISOString(), now)).toBe(true);
+    expect(finishedToday(new Date(2026, 11, 3, 21, 29).toISOString(), now)).toBe(true);
+  });
+  it('is false for yesterday, or a row with no time', () => {
+    expect(finishedToday(new Date(2026, 11, 2, 23, 59).toISOString(), now)).toBe(false);
+    expect(finishedToday(null, now)).toBe(false);
   });
 });

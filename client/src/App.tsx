@@ -29,6 +29,7 @@ import GuildFeed from './pages/GuildFeed';
 import Rescue from './pages/Rescue';
 import Settings from './pages/Settings';
 import Trophies from './pages/Trophies';
+import More from './pages/More';
 // The tracker is its own world with its own screens; load it on first visit
 // rather than making every Today-page load pay for it.
 const Tracker = lazy(() => import('./pages/Tracker'));
@@ -51,6 +52,10 @@ import { FocusTimerHost } from './components/FocusTimerHost';
 import { useLevelUpStore } from './store/useLevelUpStore';
 import { KeyboardShortcuts } from './components/KeyboardShortcuts';
 import { CommandPalette } from './components/CommandPalette';
+import { QuestOpenHost } from './components/QuestOpenHost';
+import { FAB } from './components/FAB';
+import { pageNameFor, showsAddButton } from './components/navModel';
+import { PAGES } from './lib/names';
 import { RankThemeController } from './components/RankThemeController';
 import { MascotDock } from './components/mascot/MascotDock';
 import { Backdrop } from './lines/Dressing';
@@ -308,6 +313,7 @@ function AuthenticatedApp() {
           <Route path="/checkin" element={<CheckIn />} />
           <Route path="/quests" element={<Quests />} />
           <Route path="/stats" element={<Stats />} />
+          <Route path={PAGES.more.path} element={<More />} />
           <Route path="/settings" element={<Settings />} />
           <Route path="/trophies" element={<Trophies />} />
           <Route path="/tracker" element={<TrackerRoute><Tracker /></TrackerRoute>} />
@@ -328,6 +334,10 @@ function AuthenticatedApp() {
         </main>
         {/* Asks before the member's text goes to an AI provider (lib/aiConsent.ts). After main, so it sits above a quest's sheet. */}
         <AiConsentHost />
+        {/* A quest's sheet opened from the command palette, on whatever page is showing. */}
+        <QuestOpenHost />
+        {/* The phone's one floating add button, on every main page (navModel.showsAddButton). After main, so a page's own takes precedence (fabOwner.ts). */}
+        <MainPageFAB />
         <ToastContainer />
         {/* A phone has no keyboard to take shortcuts from: no ? button, no help sheet. */}
         {!isNativeApp && <KeyboardShortcuts />}
@@ -420,24 +430,11 @@ function RouteBoundary({ children }: { children: React.ReactNode }) {
   return <ErrorBoundary resetKey={pathname}>{children}</ErrorBoundary>;
 }
 
-const PAGE_NAMES: Record<string, string> = {
-  '/': 'Today',
-  '/feed': 'Route',
-  '/quests': 'Quests',
-  '/quests/import': 'Import quests',
-  '/rescue': 'Stragglers',
-  '/checkin': 'Fuel check',
-  '/stats': 'Mileage',
-  '/trophies': 'Trophy Room',
-  '/tracker': 'Expeditions',
-  '/chronicle': 'Journal',
-  '/advanced/records': 'Records',
-  '/connections': 'Connections',
-  '/advanced': 'Advanced',
-  '/advanced/quickstart': 'Quickstart',
-  '/advanced/ai': 'Your AI',
-  '/settings': 'Settings',
-};
+/** The app-wide "+" on a phone, only on the main pages; a page that mounts its own (Today) keeps it. */
+function MainPageFAB() {
+  const { pathname } = useLocation();
+  return showsAddButton(pathname) ? <FAB /> : null;
+}
 
 /** Leaves room for whichever navigation is showing: top bar and bottom bar on a phone, sidebar on a wide screen. */
 function Shell({ children }: { children: React.ReactNode }) {
@@ -445,11 +442,11 @@ function Shell({ children }: { children: React.ReactNode }) {
   const dismissLevelUp = useLevelUpStore((s) => s.dismiss);
   // /checkin is a focused full-screen flow: no navigation, so no room left for it.
   const { pathname } = useLocation();
-  const nav = pathname !== '/checkin';
+  const nav = pathname !== PAGES.energy.path;
   // The tab says where you are, so a second tab or the history list is usable.
   useEffect(() => {
-    const first = `/${pathname.split('/')[1] ?? ''}`;
-    const name = PAGE_NAMES[pathname] ?? PAGE_NAMES[first];
+    // Every name comes from lib/names.ts (PAGES), the same as the tab and the page's title.
+    const name = pageNameFor(pathname);
     document.title = name ? `${name} · Focus Guild` : 'Focus Guild';
   }, [pathname]);
   // After a move to another page, start the keyboard and the screen reader at
@@ -466,12 +463,15 @@ function Shell({ children }: { children: React.ReactNode }) {
     document.getElementById('main')?.focus({ preventScroll: true });
   }, [pathname]);
   return (
-    // In the app the tab bar is taller by the home indicator, and /checkin
-    // (no bars at all) keeps clear of the status bar and the home indicator itself.
+    // On a phone the room at the foot is the tab bar (4rem) and 3.5rem more, so
+    // with a page's own padding the last row of a list clears the floating "+"
+    // and two notices stacked above the bar. In the app the tab bar is taller
+    // by the home indicator, and /checkin (no bars at all) keeps clear of the
+    // status bar and the home indicator itself.
     <div
       className={
         nav
-          ? 'min-h-screen pb-16 lg:pb-0 lg:pl-60 edge:max-lg:pb-[calc(4rem+var(--safe-bottom))]'
+          ? 'min-h-screen pb-[7.5rem] lg:pb-0 lg:pl-60 edge:max-lg:pb-[calc(7.5rem+var(--safe-bottom))]'
           : 'min-h-screen edge:pt-(--safe-top) edge:pb-(--safe-bottom)'
       }
     >

@@ -18,8 +18,12 @@ import { getOverrides, type SchedulerOverrides } from '../lib/userConfig.js';
 
 export const settings = new Hono();
 
-/** Settings keys the Route owns: the "time available" slider and the rests in its menu. */
-export const ROUTE_OWNED_KEYS = ['availableUntil', 'gapMin', 'breakMin', 'breakEveryMin'] as const;
+/**
+ * Settings keys the Settings page does not own, kept through its save and its
+ * reset: what the Plan owns (the "time available" slider, the rests in its
+ * menu) and the member's busy times (routes/busy.ts).
+ */
+export const ROUTE_OWNED_KEYS = ['availableUntil', 'gapMin', 'breakMin', 'breakEveryMin', 'busy'] as const;
 
 /** The Route-owned values in a member's stored settings, to carry through a save or a reset. */
 export function routeOwned(stored: unknown): Record<string, unknown> {
@@ -88,8 +92,21 @@ const OverridesSchema = z
     horizonDays: z.number().int().min(1).max(30).optional(),
     softMaxBlockMin: z.number().int().min(15).max(480).optional(),
     chronotype: z.enum(['standard', 'lark', 'afternoon', 'owl']).optional(),
+    /** The days work is planned on, 0 = Sunday to 6 = Saturday (days off). Default all seven. */
+    workDays: z.array(z.number().int().min(0).max(6)).max(7).optional(),
+    /** Busy times are routes/busy.ts's: accepted here so a form that sends them back still saves, and ignored. */
+    busy: z.unknown().optional(),
   })
   .strict();
+
+/** Every day of the week: work is planned on all of them unless the member says otherwise. */
+const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6];
+
+/** The Settings page's own values: not the busy times, which have their own route. */
+function settingsOverrides(user: { schedulerSettings?: unknown }): SchedulerOverrides {
+  const { busy: _busy, ...overrides } = getOverrides(user) as SchedulerOverrides & { busy?: unknown };
+  return overrides;
+}
 
 settings.get('/', (c) => {
   const user = c.get('user');
@@ -103,8 +120,9 @@ settings.get('/', (c) => {
         horizonDays: defaults.horizonDays,
         softMaxBlockMin: defaults.softMaxBlockMin,
         chronotype: 'standard',
+        workDays: ALL_DAYS,
       },
-      overrides: getOverrides(user),
+      overrides: settingsOverrides(user),
     },
   });
 });
@@ -118,7 +136,17 @@ settings.put('/', async (c) => {
       400,
     );
   }
-  const overrides: SchedulerOverrides = parsed.data;
+  const { busy: _ignored, ...rest } = parsed.data;
+  const overrides: SchedulerOverrides & { workDays?: number[] } = rest;
+  if (overrides.workDays) {
+    if (!overrides.workDays.length) {
+      return c.json(
+        { success: false, error: { code: 'BAD_REQUEST', message: 'Pick at least one day to plan work on.' } },
+        400,
+      );
+    }
+    overrides.workDays = [...new Set(overrides.workDays)].sort();
+  }
   // Only the changed hour is sent, so judge the pair the planner will use:
   // a start of 18:00 alone meets the default 18:00 end. Hours like that used
   // to save fine and then plan nothing, with no error anywhere.

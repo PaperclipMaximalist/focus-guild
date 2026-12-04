@@ -1,47 +1,53 @@
 /**
- * Where the duck lives: in the left slot of the phone's top bar, and at the
- * foot of the sidebar on a wide screen. Either way it sits on the app's
- * chrome, never on top of the page. (It used to float bottom-left over
- * whatever you were reading.)
+ * Where Tock (the guild's courier) lives: its head mark in the left slot of
+ * the phone's top bar, and at the foot of the sidebar on a wide screen.
+ * Either way it sits on the app's chrome, never on top of the page.
  *
- * Tap the duck for a pep talk (and a squeak). Tap its speech line to dismiss
- * it early. Lines also clear themselves after a few seconds.
+ * Its face follows the mascot store's mood (faceForMood in tockDay.ts). Tap
+ * it for a word of encouragement (and a blip). Tap its speech line to
+ * dismiss it early. Lines also clear themselves after a few seconds.
  *
  * On a phone the line shows under the top bar, never over the rank, XP and
  * streak in it (NV15). And a phone shows one notice at a time: while a toast
- * is up, the duck still moves but keeps its line to itself, unless the member
- * tapped the duck, because then they asked.
+ * is up, Tock's face still changes but it keeps its line to itself, unless
+ * the member tapped it, because then they asked.
  *
  * Level-ups, achievements and streak milestones already announce themselves
- * as toasts from several pages, so rather than threading a duck call through
- * each of those handlers, the dock listens to the toast stream for those
- * three variants. Everything else calls the duck directly where it happens.
+ * as toasts from several pages, so rather than threading a mascot call
+ * through each of those handlers, the dock listens to the toast stream for
+ * those three variants. Everything else calls the mascot where it happens.
+ *
+ * The head mark is the small build (tockMark.ts): no SVG filters, and it
+ * ships with the first load. The full figure is only on Today (TockPanel).
  */
 
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useLocation } from 'react-router-dom';
-import { Duck } from './Duck';
+import { Tock } from './Tock';
+import { faceForMood } from './tockDay';
 import { useMascotStore } from '../../store/useMascotStore';
 import { useToastStore } from '../toastStore';
 import { useUserStore } from '../../store/useUserStore';
 import { greetingFor } from '../../lib/mascotLines';
-import { sfxSqueak } from '../../lib/sfx';
+import { sfxClick } from '../../lib/sfx';
 
+// The key keeps its old name, so a member already greeted this session isn't greeted again.
 const GREETED_KEY = 'fg:duck-greeted';
-// Focused, full-screen flows the duck shouldn't sit on top of.
+// Focused, full-screen flows Tock shouldn't sit on top of.
 const HIDDEN_ROUTES = new Set(['/checkin']);
-/** Below this the duck sits in the phone's top bar (Tailwind's lg). */
+/** Below this Tock sits in the phone's top bar (Tailwind's lg). */
 const PHONE_QUERY = '(max-width: 1023.98px)';
 
 const onPhone = () => typeof window !== 'undefined' && !!window.matchMedia?.(PHONE_QUERY).matches;
 
 export function MascotDock() {
   const { enabled, mood, message, beat, react, dismiss } = useMascotStore();
+  const face = faceForMood(mood);
   const { pathname } = useLocation();
   // The reaction (by its beat) whose line is kept quiet because a toast is up.
   const [mutedBeat, setMutedBeat] = useState<number | null>(null);
-  // The reaction the member asked for by tapping the duck: always said.
+  // The reaction the member asked for by tapping Tock: always said.
   const pokedBeat = useRef<number | null>(null);
 
   // One notice at a time on a phone: a toast arriving quiets the line on
@@ -56,12 +62,12 @@ export function MascotDock() {
     const offToasts = useToastStore.subscribe((s, prev) => {
       if (s.toasts.some((t) => !prev.toasts.some((p) => p.id === t.id))) mute();
     });
-    const offDuck = useMascotStore.subscribe((s, prev) => {
+    const offMascot = useMascotStore.subscribe((s, prev) => {
       if (s.beat !== prev.beat) mute();
     });
     return () => {
       offToasts();
-      offDuck();
+      offMascot();
     };
   }, []);
 
@@ -103,21 +109,24 @@ export function MascotDock() {
       <button
         type="button"
         onClick={() => {
-          sfxSqueak();
+          sfxClick();
           react('poke');
           pokedBeat.current = useMascotStore.getState().beat;
         }}
-        aria-label="Rubber duck. Tap for a pep talk."
+        aria-label="Tock, the guild courier. Tap for a word of encouragement."
         className="pointer-events-auto grid h-12 w-12 place-items-center rounded-full lg:h-14 lg:w-14"
       >
-        <span className="block origin-center scale-[0.78] lg:scale-100">
-          <Duck mood={mood} beat={beat} size={52} />
+        {/* 34 px tall in the phone's bar, 40 at the sidebar foot. */}
+        {/* Re-keyed on each reaction, so it gives a small nod when it speaks. */}
+        <span key={beat} className="tock-nod grid place-items-center">
+          <Tock headOnly size={34} face={face} className="lg:hidden" />
+          <Tock headOnly size={40} face={face} className="max-lg:hidden" />
         </span>
       </button>
 
       {/* Polite live region: screen readers hear the line without losing focus.
-          On a phone the line sits under the top bar (h-13), below the duck and
-          clear of the rank, XP and streak; on a wide screen beside the duck. */}
+          On a phone the line sits under the top bar (h-13), below Tock and
+          clear of the rank, XP and streak; on a wide screen beside Tock. */}
       <div
         role="status"
         aria-live="polite"

@@ -245,8 +245,14 @@ function enumerateCandidates(
     const firstOfDay = !refs.some((r) => r.block.end <= iv.start);
     // Only when today's share is an hour or more: a 50-minute share cut into
     // 25 + 25 is two fragments, not a warm-up and the work.
-    if (firstOfDay && q.task.cognitiveLoad >= HEAVY_LOAD && chunkMin > STARTER_MIN && left - STARTER_MIN >= sitting && left >= STARTER_SHARE_MIN) {
-      chunkMin = STARTER_MIN;
+    // The push is never shorter than the quest's own smallest sitting: cut to
+    // 25 minutes when that sitting is 30 or 45 (any heavy quest of an hour or
+    // more), the block was then refused just below as a sliver, every day, so
+    // a hard quest on its own was never planned at all and its day stayed
+    // empty (a lone load-8 chapter due in two weeks: nothing all week).
+    const starter = Math.max(STARTER_MIN, sitting);
+    if (firstOfDay && q.task.cognitiveLoad >= HEAVY_LOAD && chunkMin > starter && left - starter >= sitting && left >= STARTER_SHARE_MIN) {
+      chunkMin = starter;
     }
     // And don't open a sliver at the end of an interval.
     if (chunkMin < sitting && chunkMin < left) continue;

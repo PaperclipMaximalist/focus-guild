@@ -21,12 +21,13 @@ import { formatDayAndTime, formatDeadline } from '../lib/formatters';
 import { isCurrent } from '../lib/questState';
 import { minutesLeftToday, nextToOffer, OFFER_MIN_MINUTES, spellMinutes, todayLists } from '../pages/todayPlan';
 import { AddTimeNow } from './AddTimeNow';
+import { PAGES, WORDS } from '../lib/names';
 import { CalendarDays, ChevronRight, Play, Timer } from 'lucide-react';
 
 interface Props {
   /** No longer needed for the timer (the app-wide timer screen completes quests itself); kept so callers need no change. */
   onCompleteQuest?: (questId: string) => Promise<void> | void;
-  /** Render nothing while there is no block to show (the welcome guide already points at the route). */
+  /** Render nothing while there is no block to show (the welcome guide already points at the plan). */
   hideWhenEmpty?: boolean;
 }
 
@@ -60,7 +61,7 @@ export function UpNextCard({ hideWhenEmpty }: Props) {
   const { block, isActive, later, hadToday } = useMemo((): {
     block: ScheduleBlock | null;
     isActive: boolean;
-    /** The first stop after today, for when today has none left. */
+    /** The first block after today, for when today has none left. */
     later: ScheduleBlock | null;
     /** The plan had work for today (now all done or past). */
     hadToday: boolean;
@@ -68,7 +69,7 @@ export function UpNextCard({ hideWhenEmpty }: Props) {
     const endOfDay = new Date(now);
     endOfDay.setHours(23, 59, 59, 999);
     // The saved plan still holds a quest ticked since it was made: skip those, or
-    // the card names as "next stop" something that is already done.
+    // the card names as next something that is already done.
     const done = new Set(completed.map((q) => q.id));
     const work = schedule
       .filter((b) => b.type === 'work' && b.taskId && !done.has(b.taskId) && blockQuests[b.taskId]?.status !== 'COMPLETE')
@@ -111,7 +112,7 @@ export function UpNextCard({ hideWhenEmpty }: Props) {
   };
 
   if ((!block || !quest) && offer) {
-    // The plan's own length for its next stop; else the quest's; never more than the day has left.
+    // The plan's own length for its next block; else the quest's; never more than the day has left.
     const planned = later && later.taskId === offer.id ? later.durationMin : offer.rolledUpMinutes ?? offer.estimatedMinutes;
     const minutes = Math.max(5, Math.min(planned || 25, minutesLeft));
     const due = offer.deadline ? formatDeadline(offer.deadline, new Date(now)) : null;
@@ -140,8 +141,8 @@ export function UpNextCard({ hideWhenEmpty }: Props) {
               <Play size={15} aria-hidden /> Start
             </button>
           )}
-          <Link to="/feed" className="btn-quiet min-h-10">
-            See the route
+          <Link to={PAGES.plan.path} className="btn-quiet min-h-10">
+            See the {WORDS.plan}
           </Link>
         </div>
       </div>
@@ -151,18 +152,18 @@ export function UpNextCard({ hideWhenEmpty }: Props) {
   // Nothing planned (or nothing left today): a quiet pointer to the feed.
   if (!block || !quest) {
     if (hideWhenEmpty) return null;
-    // Today is done but the route goes on (an evening, or a day already full): say when, not "plot the day".
+    // Today is done but the plan goes on (an evening, or a day already full): say when, not "plot the day".
     const laterQuest = questFor(later);
     if (later && laterQuest) {
       return (
         // Buttons cannot sit inside a link, so the link is the top of the card and the buttons sit under it.
         <div className="panel">
-          <Link to="/feed" className="flex items-center gap-3 px-3.5 py-3.5 transition-colors hover:bg-(--color-surface2)">
+          <Link to={PAGES.plan.path} className="flex items-center gap-3 px-3.5 py-3.5 transition-colors hover:bg-(--color-surface2)">
             <CalendarDays size={18} className="shrink-0 text-(--color-muted)" aria-hidden />
             <span className="min-w-0 flex-1">
               <span className="block text-sm font-semibold">Nothing more planned today</span>
               <span className="block text-xs text-(--color-muted)">
-                Next stop {formatDayAndTime(later.start)}: {laterQuest.title}
+                {WORDS.next}: {laterQuest.title}, {formatDayAndTime(later.start)}
               </span>
             </span>
             <ChevronRight size={16} className="shrink-0 text-(--color-muted)" aria-hidden />
@@ -171,24 +172,24 @@ export function UpNextCard({ hideWhenEmpty }: Props) {
         </div>
       );
     }
-    // Nothing on the list: the jot box below is the next step, not an empty route.
+    // Nothing on the list: the jot box below is the next step, not an empty plan.
     // Put-off quests are not today's, so they do not count here.
     const current = quests.filter(isCurrent).length;
     if (current === 0) return null;
-    // With quests waiting and no plan yet (a new member, or a new day), say what the Route will do with them.
+    // With quests waiting and no plan yet (a new member, or a new day), say what the Plan will do with them.
     const waiting = schedule.length === 0;
     return (
-      <Link to="/feed" className="panel flex items-center gap-3 px-3.5 py-3.5 transition-colors hover:bg-(--color-surface2)">
+      <Link to={PAGES.plan.path} className="panel flex items-center gap-3 px-3.5 py-3.5 transition-colors hover:bg-(--color-surface2)">
         <CalendarDays size={18} className="shrink-0 text-(--color-muted)" aria-hidden />
         <span className="min-w-0 flex-1">
           <span className="block text-sm font-semibold">
-            {/* Not "for today": in the evening the route starts on the next working day. */}
-            {waiting ? 'Plot your route' : 'Nothing planned for the rest of today'}
+            {/* Not "for today": in the evening the plan starts on the next working day. */}
+            {waiting ? WORDS.makePlan : 'Nothing planned for the rest of today'}
           </span>
           <span className="block text-xs text-(--color-muted)">
             {waiting
               ? `Put your ${current} ${current === 1 ? 'quest' : 'quests'} in order, each with a time`
-              : 'Open the Route to plot the day'}
+              : `Open the ${PAGES.plan.label} to plan the day`}
           </span>
         </span>
         <ChevronRight size={16} className="shrink-0 text-(--color-muted)" aria-hidden />
@@ -212,7 +213,7 @@ export function UpNextCard({ hideWhenEmpty }: Props) {
         style={isActive ? { boxShadow: 'inset 0 0 0 1.5px var(--color-primary)' } : undefined}
       >
         <p className="section-label" style={{ color: 'var(--color-primary)' }}>
-          {isActive ? 'Now boarding' : 'Next stop'}
+          {isActive ? WORDS.now : WORDS.next}
         </p>
         <p className="mt-1.5 text-[17px] font-bold leading-snug">{quest.title}</p>
         <p className="tnum mt-0.5 text-[13px] text-(--color-muted)">{subtitle}</p>
@@ -226,8 +227,8 @@ export function UpNextCard({ hideWhenEmpty }: Props) {
               <Play size={15} aria-hidden /> Start
             </button>
           )}
-          <Link to="/feed" className="btn-quiet min-h-10">
-            See the route
+          <Link to={PAGES.plan.path} className="btn-quiet min-h-10">
+            See the {WORDS.plan}
           </Link>
         </div>
       </div>

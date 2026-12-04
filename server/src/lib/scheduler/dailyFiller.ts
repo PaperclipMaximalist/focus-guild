@@ -14,7 +14,7 @@
  * lose to deadline-driven work).
  */
 
-import { crossesMidnight, dayKey, userHourUtc, windowHours, workDayMidnightUtc, workWindowUtc } from './tz.js';
+import { crossesMidnight, dayKey, isWorkDay, userHourUtc, windowHours, workDayMidnightUtc, workWindowUtc } from './tz.js';
 import { repeatsOn, type RepeatRule } from './repeat.js';
 import type { Block } from './types.js';
 
@@ -47,6 +47,8 @@ export interface FillerPlacementInput {
    * morning hour.
    */
   tzOffsetMin?: number;
+  /** The days work is planned on (0 = Sunday … 6 = Saturday); none on the others. Unset = every day. */
+  workDays?: readonly number[];
 }
 
 const MS_PER_MIN = 60_000;
@@ -120,6 +122,8 @@ export function placeDailyFillers(input: FillerPlacementInput): Block[] {
 
     // A routine that doesn't come round today (weekly, every few days) sits it out.
     const date = dayKey(midnight, tz);
+    // A day off plans no routine either: "every day" means every day planned.
+    if (!isWorkDay(date, input.workDays)) continue;
     const todays = new Set(enabled.filter((f) => repeatsOn(f.repeat, date)));
 
     // For each filler, find a slot for the day. We spread fillers by

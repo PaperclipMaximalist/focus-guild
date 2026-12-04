@@ -128,3 +128,20 @@ export function dayKey(utcMs: number, tzOffsetMin = 0): string {
   const dd = String(d.getUTCDate()).padStart(2, '0');
   return `${d.getUTCFullYear()}-${mm}-${dd}`;
 }
+
+/** Day of the week of a `YYYY-MM-DD` day key: 0 = Sunday … 6 = Saturday. NaN when it can't be read. */
+export function weekdayOfKey(key: string): number {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(key);
+  if (!m) return NaN;
+  return new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))).getUTCDay();
+}
+
+/**
+ * Is the day with this key one work is planned on? `workDays` unset (or
+ * holding every day) is every day. The day of a window that runs past
+ * midnight is the date it starts on, as everywhere else.
+ */
+export function isWorkDay(key: string, workDays: readonly number[] | undefined): boolean {
+  if (!workDays) return true;
+  return workDays.includes(weekdayOfKey(key));
+}

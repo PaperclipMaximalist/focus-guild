@@ -38,7 +38,7 @@ export type FieldRules = Record<string, FieldRule>;
 export const UNREADABLE = 'The request could not be read. Reload the page and try again.';
 
 /** "estimatedMinutes" → "Estimated minutes": a fallback label for a field nobody named. */
-function humanize(key: string): string {
+export function humanize(key: string): string {
   const words = key
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
     .replace(/[_-]+/g, ' ')
@@ -48,7 +48,7 @@ function humanize(key: string): string {
 }
 
 /** A sentence for one issue on a field that has no rule of its own. */
-function sentenceFor(label: string, issue: IssueLike): string {
+export function sentenceFor(label: string, issue: IssueLike): string {
   const n = (v: unknown) => (typeof v === 'number' || typeof v === 'bigint' ? String(v) : null);
   switch (issue.code) {
     case 'invalid_type':
@@ -125,4 +125,13 @@ export function validationMessage(
     return `${sentences.slice(0, 3).join(' ')} And ${rest} more thing${rest === 1 ? '' : 's'} to fix.`;
   }
   return sentences.join(' ') || UNREADABLE;
+}
+
+/**
+ * The sentence for one issue on one named field: "<label> must be <rule>."
+ * when the field has a rule, otherwise one made from the kind of problem.
+ */
+export function fieldSentence(key: string, issue: IssueLike, fields: FieldRules): string {
+  const f = fields[key] ?? { label: humanize(key) };
+  return f.rule ? `${f.label} must be ${f.rule}.` : sentenceFor(f.label, issue);
 }

@@ -3,7 +3,12 @@ import { insightKind } from './insightKind';
 
 const overdue = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `q${i}`, title: `Quest ${i}`, daysOverdue: 1 }));
 
-describe('insightKind (NV8): the overdue note links to Stragglers whatever its wording', () => {
+describe('insightKind (NV8): the overdue note links to Late quests whatever its wording', () => {
+  it('knows "past their deadline" in the singular, with any page name in it', () => {
+    const note = '3 quests are past their deadline and are not in the plan. Give them new dates in Late quests.';
+    expect(insightKind(note, { overdue: overdue(3) })).toBe('overdue');
+  });
+
   it('knows the server’s "past their deadlines" note', () => {
     const note = '4 quests are past their deadlines and aren\'t in the plan. Give them new dates in Stragglers.';
     expect(insightKind(note, { overdue: overdue(4) })).toBe('overdue');

@@ -37,7 +37,6 @@ import { parseRepeat } from '../lib/scheduler/repeat.js';
 import { keyWindow, memberDay, planRoundTick, tzHint, tzOf, withinDay } from '../lib/memberDay.js';
 import { roundsDoneToday, todaysCheckIn } from '../lib/memberDayStore.js';
 import {
-  UNDO_WINDOW_MS,
   planUndo,
   readReceipt,
   type CompletionReceipt,
@@ -53,14 +52,19 @@ import {
   IMPORT_FIELDS,
   IMPORT_LINE_FIELDS,
   OPEN_STATUSES,
+  PARENT_PROBLEM,
   QUEST_FIELDS,
+  RepeatRuleSchema,
   isLate,
+  kindProblem,
   pushedDeadline,
   routineProblem,
+  routineStatus,
   shownStatus,
   statusAfterDeadlineEdit,
 } from '../lib/questRules.js';
 import { forgetQuestInPlan } from '../lib/scheduler/planState.js';
+import { IdempotencyKeySchema, firstWithKey, keyData, withKeyLock } from '../lib/idempotency.js';
 import type { AchievementContext } from '../lib/achievements.js';
 
 export const quests = new Hono();
@@ -80,22 +84,7 @@ const SchedulerHintsSchema = {
   /** Done in one sitting, never split into pieces. */
   oneSitting: z.boolean().optional(),
   /** For a routine: which days it comes round (lib/scheduler/repeat.ts); null = every day. */
-  repeat: z
-    .union([
-      z.object({
-        kind: z.literal('weekly'),
-        days: z.array(z.number().int().min(0).max(6)).min(1).max(7),
-        every: z.number().int().min(1).max(8).optional(),
-        from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-      }),
-      z.object({
-        kind: z.literal('interval'),
-        every: z.number().int().min(2).max(90),
-        from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-      }),
-    ])
-    .nullable()
-    .optional(),
+  repeat: RepeatRuleSchema.nullable().optional(),
 };
 
 /**
@@ -142,6 +131,10 @@ const ImportQuestsSchema = z.object({
         deadline: z.string().datetime({ offset: true }).nullable().optional(),
         priorityTier: z.enum(['LOW', 'MED', 'HIGH']).optional(),
         tags: z.array(z.string().trim().min(1).max(40)).max(10).optional(),
+        /** The same routine settings POST /quests takes; repeat days make it a routine. */
+        isRecurring: z.boolean().optional(),
+        repeat: RepeatRuleSchema.nullable().optional(),
+        oneSitting: z.boolean().optional(),
       }),
     )
     .min(1)
@@ -205,8 +198,9 @@ function questTreeRows(userId: string): Promise<QuestNodeRow[]> {
   });
 }
 
-const notFound = (message = 'Quest not found') =>
+const notFound = (message = 'That quest could not be found. It may have been deleted.') =>
   ({ success: false as const, error: { code: 'NOT_FOUND', message } });
+const NO_ACCOUNT = 'Your account could not be found. Sign in again.';
 const refused = (code: string, message: string) => ({ success: false as const, error: { code, message } });
 /** A body that failed its schema: one plain sentence per field, never zod's JSON (SV11). */
 const invalid = (error: Parameters<typeof validationMessage>[0], fields = QUEST_FIELDS) =>
@@ -245,9 +239,9 @@ const MOVE_MESSAGE = {
 async function logTime(
   user: User,
   quest: Quest,
-  opts: { minutes: number; note?: string; at: Date; kind: string; isToday: boolean; tz: number },
+  opts: { minutes: number; note?: string; at: Date; kind: string; isToday: boolean; tz: number; idempotencyKey?: string },
 ) {
-  const { minutes, note, at, kind, isToday, tz } = opts;
+  const { minutes, note, at, kind, isToday, tz, idempotencyKey } = opts;
   const earns = isOpenEnded(quest);
 
   let streak = { newStreak: user.currentStreak, newMultiplier: user.multiplier, event: 'unchanged' as string };
@@ -292,7 +286,7 @@ async function logTime(
         at,
         line: line.slice(0, 500),
         subjectId: quest.id,
-        data: { minutes, xp, title: quest.title, ...(note ? { note } : {}) },
+        data: { minutes, xp, title: quest.title, ...(note ? { note } : {}), ...keyData(idempotencyKey, new Date()) },
       },
     }),
     db.user.update({
@@ -318,6 +312,23 @@ async function logTime(
     newStreak: streak.newStreak,
     newMultiplier: streak.newMultiplier,
   };
+}
+
+/** The optional key that makes a repeated log a no-op (lib/idempotency.ts), read beside the route's own schema. */
+const KeyBody = z.object({ idempotencyKey: IdempotencyKeySchema });
+const KEY_FIELDS = { idempotencyKey: { label: 'The request id', rule: 'text of at most 100 characters' } };
+
+/**
+ * The row an earlier send with this key wrote against this quest, within a
+ * day, or null. The key sits in the row's `data` (no column of its own).
+ */
+async function earlierSend(userId: string, questId: string, kind: string, key: string, now: Date) {
+  const rows = await db.activityEntry.findMany({
+    where: { userId, subjectId: questId, kind, data: { path: ['idempotencyKey'], equals: key } },
+    orderBy: { at: 'asc' },
+    take: 20,
+  });
+  return firstWithKey(rows, key, now);
 }
 
 /** One row of a quest's time list, as the client shows it. */
@@ -507,45 +518,74 @@ quests.get('/:id/hours', async (c) => {
   });
 });
 
-// POST /quests/:id/hours — write down time spent: { minutes, note?, date?, tz? }.
+// POST /quests/:id/hours — write down time spent: { minutes, note?, date?, tz?, idempotencyKey? }.
 // Works on any quest (it is progress on an ordinary one); on an hour log it
-// is the whole of how the quest is used.
+// is the whole of how the quest is used. Sent again with the same key (within
+// a day), it answers with the first entry and writes nothing (200, `replayed`).
 quests.post('/:id/hours', async (c) => {
   const user = c.get('user');
   const id = c.req.param('id');
-  const parsed = LogHoursSchema.safeParse(await c.req.json().catch(() => ({})));
+  const body = await c.req.json().catch(() => ({}));
+  const parsed = LogHoursSchema.safeParse(body);
   if (!parsed.success) return c.json(invalid(parsed.error, HOURS_FIELDS), 400);
+  const keyed = KeyBody.safeParse(body);
+  if (!keyed.success) return c.json(invalid(keyed.error, KEY_FIELDS), 400);
   const quest = await db.quest.findUnique({ where: { id } });
   if (!quest || quest.userId !== user.id) return c.json(notFound(), 404);
 
   const { minutes, note, date } = parsed.data;
+  const key = keyed.data.idempotencyKey;
   const tz = tzOf(c, parsed.data.tz);
   const now = new Date();
   const at = entryInstant(date, tz, now);
   if (!at) return c.json(refused('BAD_DATE', 'Pick today or a day that has already happened.'), 400);
 
-  const result = await logTime(user, quest, {
-    minutes,
-    note: note || undefined,
-    at,
-    kind: HOURS_KIND,
-    isToday: localDay(at, tz) === localDay(now, tz),
-    tz,
-  });
-  return c.json(
-    {
-      success: true,
-      data: {
-        entry: timeEntry(result.entry),
-        loggedMinutes: result.quest.actualMinutes ?? 0,
-        xpAwarded: result.xpAwarded,
-        totalXP: result.totalXP,
-        newStreak: result.newStreak,
-        newMultiplier: result.newMultiplier,
+  return withKeyLock(key ? `${user.id}:${id}:${key}` : null, async () => {
+    if (key) {
+      const first = await earlierSend(user.id, id, HOURS_KIND, key, now);
+      if (first) {
+        const [q, u] = await Promise.all([
+          db.quest.findUnique({ where: { id } }),
+          db.user.findUnique({ where: { id: user.id } }),
+        ]);
+        return c.json({
+          success: true,
+          data: {
+            entry: timeEntry(first),
+            loggedMinutes: q?.actualMinutes ?? 0,
+            xpAwarded: Number((first.data as { xp?: unknown } | null)?.xp) || 0,
+            totalXP: u?.totalXP ?? user.totalXP,
+            newStreak: u?.currentStreak ?? user.currentStreak,
+            newMultiplier: u?.multiplier ?? user.multiplier,
+            replayed: true,
+          },
+        });
+      }
+    }
+    const result = await logTime(user, quest, {
+      minutes,
+      note: note || undefined,
+      at,
+      kind: HOURS_KIND,
+      isToday: localDay(at, tz) === localDay(now, tz),
+      tz,
+      idempotencyKey: key,
+    });
+    return c.json(
+      {
+        success: true,
+        data: {
+          entry: timeEntry(result.entry),
+          loggedMinutes: result.quest.actualMinutes ?? 0,
+          xpAwarded: result.xpAwarded,
+          totalXP: result.totalXP,
+          newStreak: result.newStreak,
+          newMultiplier: result.newMultiplier,
+        },
       },
-    },
-    201,
-  );
+      201,
+    );
+  });
 });
 
 // DELETE /quests/:id/hours/:entryId — take an entry back (a slip of the
@@ -560,7 +600,7 @@ quests.delete('/:id/hours/:entryId', async (c) => {
     entry.subjectId !== id ||
     (entry.kind !== HOURS_KIND && entry.kind !== FOCUS_KIND)
   ) {
-    return c.json(notFound('Entry not found'), 404);
+    return c.json(notFound('That time entry is not there any more.'), 404);
   }
   const quest = await db.quest.findUnique({ where: { id } });
   if (!quest || quest.userId !== user.id) return c.json(notFound(), 404);
@@ -590,7 +630,7 @@ quests.post('/:id/decompose', async (c) => {
   const id = c.req.param('id');
   const quest = await db.quest.findUnique({ where: { id } });
   if (!quest || quest.userId !== user.id) {
-    return c.json({ success: false, error: { code: 'NOT_FOUND', message: 'Quest not found' } }, 404);
+    return c.json(notFound(), 404);
   }
 
   const prompt = `You are a productivity coach helping break a task into smaller, concrete sub-tasks.
@@ -621,7 +661,7 @@ Respond ONLY with valid JSON, no prose, of this exact shape:
       parsed = JSON.parse(raw);
     } catch {
       return c.json(
-        { success: false, error: { code: 'AI_PARSE_ERROR', message: 'AI returned non-JSON', raw } },
+        { success: false, error: { code: 'AI_PARSE_ERROR', message: 'The AI answered in a form the app could not read. Try again.', raw } },
         502,
       );
     }
@@ -632,6 +672,10 @@ Respond ONLY with valid JSON, no prose, of this exact shape:
         estimatedMinutes: Math.max(5, Math.min(180, Number(s.estimatedMinutes) || 30)),
         rationale: typeof s.rationale === 'string' ? s.rationale : '',
       }));
+    // An answer with no usable step is a failure to say, not an empty list to show.
+    if (suggestions.length === 0) {
+      return c.json(refused('AI_EMPTY', 'The AI did not suggest any steps. Try again, or add the steps yourself.'), 502);
+    }
 
     return c.json({ success: true, data: { suggestions } });
   } catch (e: unknown) {
@@ -683,7 +727,7 @@ quests.post('/:id/extend-deadline', async (c) => {
 
   const quest = await db.quest.findUnique({ where: { id } });
   if (!quest || quest.userId !== user.id) {
-    return c.json({ success: false, error: { code: 'NOT_FOUND', message: 'Quest not found' } }, 404);
+    return c.json(notFound(), 404);
   }
   if (quest.status === 'COMPLETE') {
     return c.json(refused('ALREADY_COMPLETE', 'That quest is finished, so its deadline cannot move.'), 409);
@@ -702,19 +746,21 @@ quests.post('/:id/extend-deadline', async (c) => {
   return c.json({ success: true, data: updated });
 });
 
-// GET /quests/recurring — recurring (daily) quests with today's completion state
+// GET /quests/recurring — every open routine with today's state: `doneToday`,
+// and `status` (NOT_TODAY when put off with "Not today", ACTIVE otherwise).
+// A put-off routine used to be left out, so it vanished until tomorrow.
 quests.get('/recurring', async (c) => {
   const user = c.get('user');
+  const { workingHours } = getUserConfig(user);
+  // "Not today" ends at the member's midnight here too, not only when GET /quests runs first.
+  await reviveDeferred(user.id, tzHint(c, c.req.query('tz')), Date.now(), workingHours);
   const recurring = await db.quest.findMany({
-    where: { userId: user.id, isRecurring: true, status: 'ACTIVE' },
+    where: { userId: user.id, isRecurring: true, status: { in: [...OPEN_STATUSES] } },
     orderBy: { preferredHour: 'asc' },
   });
   // Done today = ticked within the member's own day (see lib/memberDay.ts).
-  const completedSet = await roundsDoneToday(
-    user.id,
-    memberDay(Date.now(), tzOf(c, c.req.query('tz')), getUserConfig(user).workingHours),
-  );
-  const data = recurring.map((q) => ({ ...q, doneToday: completedSet.has(q.id) }));
+  const completedSet = await roundsDoneToday(user.id, memberDay(Date.now(), tzOf(c, c.req.query('tz')), workingHours));
+  const data = recurring.map((q) => ({ ...q, status: routineStatus(q), doneToday: completedSet.has(q.id) }));
   return c.json({ success: true, data });
 });
 
@@ -742,7 +788,7 @@ quests.post('/', async (c) => {
     // An hour log stands alone: it has no finish to break into steps, and a
     // routine is ticked, not timed.
     if (fields.parentQuestId || fields.isRecurring) {
-      return c.json(refused('BAD_HOUR_LOG', 'An hour log cannot be a step or a daily routine.'), 400);
+      return c.json(refused('BAD_HOUR_LOG', 'An hour log cannot be a step or a routine.'), 400);
     }
     fields.estimatedMinutes = 0;
   }
@@ -757,9 +803,9 @@ quests.post('/', async (c) => {
     const parent = await db.quest.findUnique({ where: { id: fields.parentQuestId } });
     // Not the user's quest, or not a quest at all: the same answer either
     // way, so a stray id can't be used to probe for someone else's.
-    if (!parent || parent.userId !== user.id) return c.json(notFound('Parent quest not found'), 404);
+    if (!parent || parent.userId !== user.id) return c.json(notFound('That parent quest could not be found.'), 404);
     if (parent.isRecurring || isOpenEnded(parent)) {
-      return c.json(refused('BAD_PARENT', 'Routines and hour logs do not take steps.'), 400);
+      return c.json(refused('BAD_PARENT', PARENT_PROBLEM), 400);
     }
     const rows = await questTreeRows(user.id);
     if (depthOf(parent.id, new Map(rows.map((r) => [r.id, r]))) >= MAX_QUEST_DEPTH) {
@@ -800,15 +846,21 @@ quests.post('/import', async (c) => {
     return c.json(refused('VALIDATION_ERROR', validationMessage(parsed.error, IMPORT_FIELDS, IMPORT_LINE_FIELDS)), 400);
   }
 
-  const rows = parsed.data.quests.map((q) => ({
-    userId: user.id,
-    title: q.title,
-    estimatedMinutes: q.estimatedMinutes ?? 30,
-    deadline: q.deadline ? new Date(q.deadline) : null,
-    ...(q.priorityTier ? { priorityTier: q.priorityTier } : {}),
-    tags: q.tags ?? [],
-    status: 'ACTIVE' as const,
-  }));
+  const rows = parsed.data.quests.map((q) => {
+    const isRecurring = q.isRecurring ?? (q.repeat !== undefined && q.repeat !== null);
+    return {
+      userId: user.id,
+      title: q.title,
+      estimatedMinutes: q.estimatedMinutes ?? 30,
+      deadline: q.deadline ? new Date(q.deadline) : null,
+      ...(q.priorityTier ? { priorityTier: q.priorityTier } : {}),
+      tags: q.tags ?? [],
+      ...(isRecurring ? { isRecurring: true } : {}),
+      ...(q.oneSitting ? { oneSitting: true } : {}),
+      ...repeatColumn(q.repeat, isRecurring),
+      status: 'ACTIVE' as const,
+    };
+  });
 
   const created = await db.$transaction(rows.map((data) => db.quest.create({ data })));
 
@@ -828,7 +880,7 @@ quests.patch('/:id', async (c) => {
   const id = c.req.param('id');
   const existing = await db.quest.findUnique({ where: { id } });
   if (!existing || existing.userId !== user.id) {
-    return c.json({ success: false, error: { code: 'NOT_FOUND', message: 'Quest not found' } }, 404);
+    return c.json(notFound(), 404);
   }
   const body = await c.req.json().catch(() => undefined);
   const parsed = UpdateQuestSchema.safeParse(body);
@@ -836,40 +888,41 @@ quests.patch('/:id', async (c) => {
 
   const { deadline, openEnded, repeat, ...rest } = parsed.data;
 
-  // A routine has no steps and is not a step (QT7): turning one on is refused
-  // here, before anything is written, with what to do instead.
-  if (rest.isRecurring === true && !existing.isRecurring) {
-    const rows = await questTreeRows(user.id);
-    const isStep = rest.parentQuestId !== undefined ? rest.parentQuestId !== null : existing.parentQuestId !== null;
-    const problem = routineProblem({ hasSteps: parentIds(rows).has(id), isStep });
-    if (problem) return c.json(refused('BAD_ROUTINE', problem), 400);
+  // Every rule about kind and place is judged on the quest as it will be
+  // after this edit: the new parent, the new kind. The editor can turn a step
+  // into a main quest and an hour log in one save; judged against the stored
+  // parent, that was refused (lib/questRules.ts kindProblem).
+  const rows = await questTreeRows(user.id);
+  const nextParentId = rest.parentQuestId !== undefined ? rest.parentQuestId : existing.parentQuestId;
+  let newParent: Quest | null = null;
+  if (rest.parentQuestId) {
+    newParent = await db.quest.findUnique({ where: { id: rest.parentQuestId } });
+    if (!newParent || newParent.userId !== user.id) return c.json(notFound('That parent quest could not be found.'), 404);
+  }
+  const isLog = openEnded ?? isOpenEnded(existing);
+  const problem = kindProblem({
+    isLog,
+    isRoutine: rest.isRecurring ?? existing.isRecurring,
+    wasRoutine: existing.isRecurring,
+    isStep: nextParentId !== null,
+    moves: rest.parentQuestId !== undefined && rest.parentQuestId !== existing.parentQuestId,
+    hasSteps: parentIds(rows).has(id),
+    newParent: newParent ? { isRecurring: newParent.isRecurring, isLog: isOpenEnded(newParent) } : null,
+  });
+  if (problem) return c.json(refused(problem.code, problem.message), 400);
+
+  // Filing a quest under another is the same rule as creating it there, plus
+  // two more: not under itself or its own steps, and its steps come with it.
+  if (newParent) {
+    const move = moveProblem(rows, id, newParent.id);
+    if (move) return c.json(refused(move === 'TOO_DEEP' ? 'MAX_DEPTH' : 'BAD_PARENT', MOVE_MESSAGE[move]), 400);
   }
 
   // An hour log keeps having no estimate unless it is deliberately turned
   // back into a quest: the editor sends an estimate with every save, and one
   // of those must not quietly put a log into the plan.
-  const becomesLog = openEnded ?? isOpenEnded(existing);
-  if (becomesLog) {
-    const rows = await questTreeRows(user.id);
-    if (existing.parentQuestId || rest.parentQuestId || parentIds(rows).has(id) || (rest.isRecurring ?? existing.isRecurring)) {
-      return c.json(refused('BAD_HOUR_LOG', 'An hour log cannot be a step, have steps, or be a daily routine.'), 400);
-    }
-    rest.estimatedMinutes = 0;
-  } else if (isOpenEnded(existing)) {
-    rest.estimatedMinutes = rest.estimatedMinutes ?? 30;
-  }
-
-  // Filing a quest under another is the same rule as creating it there, plus
-  // two more: not under itself or its own steps, and its steps come with it.
-  if (rest.parentQuestId) {
-    const parent = await db.quest.findUnique({ where: { id: rest.parentQuestId } });
-    if (!parent || parent.userId !== user.id) return c.json(notFound('Parent quest not found'), 404);
-    if (parent.isRecurring || isOpenEnded(parent) || existing.isRecurring) {
-      return c.json(refused('BAD_PARENT', 'Routines and hour logs do not take steps.'), 400);
-    }
-    const problem = moveProblem(await questTreeRows(user.id), id, parent.id);
-    if (problem) return c.json(refused(problem === 'TOO_DEEP' ? 'MAX_DEPTH' : 'BAD_PARENT', MOVE_MESSAGE[problem]), 400);
-  }
+  if (isLog) rest.estimatedMinutes = 0;
+  else if (isOpenEnded(existing)) rest.estimatedMinutes = rest.estimatedMinutes ?? 30;
 
   // A new deadline in the future (or none) makes a stored straggler a plain
   // quest again; left RESCUE it used to fall off every list (QT3).
@@ -891,7 +944,7 @@ quests.patch('/:id', async (c) => {
 
 const ALREADY_DONE_TODAY = {
   success: false,
-  error: { code: 'ALREADY_DONE_TODAY', message: 'Already completed today' },
+  error: { code: 'ALREADY_DONE_TODAY', message: 'This routine is already done for today.' },
 } as const;
 
 /** A unique-constraint clash: here, a second tick of the same round racing the first. */
@@ -923,7 +976,7 @@ async function unlockReceipt(
 
 const UNDO_MESSAGE: Record<UndoRefusal, string> = {
   NOT_COMPLETE: 'There is no completion to take back.',
-  TOO_LATE: `A completion can be taken back for ${UNDO_WINDOW_MS / 60_000} minutes. This one stands.`,
+  TOO_LATE: 'This was finished on an earlier day, so it stands.',
   SUPERSEDED: 'Too much has happened since to take this back safely, so this completion stands.',
 };
 
@@ -962,8 +1015,10 @@ async function laterHistory(
 
   const ownSet = new Set(own);
   const liveLater = new Set(eventsSince.filter((e) => !ownSet.has(e.id)).map((e) => e.id));
-  if (liveLater.size === 0) return { lastBefore: before?.createdAt ?? null, achievementEventSlugs, later: [], laterEntries: [] };
+  const none = { lastBefore: before?.createdAt ?? null, achievementEventSlugs, later: [], laterEntries: [], entriesCapped: false };
+  if (liveLater.size === 0) return none;
 
+  const ENTRIES_CAP = 100;
   const entries = await db.activityEntry.findMany({
     where: {
       userId: user.id,
@@ -971,16 +1026,18 @@ async function laterHistory(
       at: { gte: new Date(receiptEvent.createdAt.getTime() - 60_000) },
     },
     orderBy: { at: 'asc' },
-    take: 100,
+    take: ENTRIES_CAP,
   });
+  // A whole day can hold more completions than one read: then a later
+  // receipt might be missed and its "before" left wrong, so the undo is
+  // refused (SUPERSEDED) rather than guessed.
+  const entriesCapped = entries.length >= ENTRIES_CAP;
   const laterEntries = entries
     .map((e) => ({ id: e.id, data: e.data, receipt: readReceipt(e.data) }))
     .filter((e): e is { id: string; data: Prisma.JsonValue; receipt: CompletionReceipt } =>
       e.receipt !== null && liveLater.has(e.receipt.xpEventId),
     );
-  if (laterEntries.length === 0) {
-    return { lastBefore: before?.createdAt ?? null, achievementEventSlugs, later: [], laterEntries: [] };
-  }
+  if (laterEntries.length === 0) return { ...none, entriesCapped };
 
   const subjectOf = new Map(entries.map((e) => [e.id, e.subjectId]));
   const now = Date.now();
@@ -1044,11 +1101,11 @@ async function laterHistory(
     };
     return { entryId: e.id, receipt: r, context };
   });
-  return { lastBefore: before?.createdAt ?? null, achievementEventSlugs, later, laterEntries };
+  return { lastBefore: before?.createdAt ?? null, achievementEventSlugs, later, laterEntries, entriesCapped };
 }
 
 /**
- * Take back a fresh completion of `quest` (a plain quest or a round): gather
+ * Take back today's completion of `quest` (a plain quest or a round): gather
  * what lib/undoCompletion.ts needs, let it decide, then reverse it in one
  * transaction. Time logged on the quest is real time spent and stays.
  */
@@ -1109,6 +1166,7 @@ async function undoCompletion(user: User, quest: Quest, kind: 'quest' | 'round',
   // this one (WD4): see lib/undoCompletion.ts.
   const history = receipt && receiptEvent ? await laterHistory(user, quest, kind, receipt, receiptEvent, eventsSince, tz) : null;
 
+  const { entriesCapped, ...historyInput } = history ?? { entriesCapped: false };
   const decision = planUndo({
     kind,
     now,
@@ -1119,9 +1177,10 @@ async function undoCompletion(user: User, quest: Quest, kind: 'quest' | 'round',
     receiptEvent,
     fallbackEvent,
     eventsSince,
-    eventsCapped: eventsSince.length >= EVENTS_CAP,
+    eventsCapped: eventsSince.length >= EVENTS_CAP || entriesCapped,
+    // Also what "today" means for the undo: the member's own day (lib/undoCompletion.ts).
     clock: { tzOffsetMin: tz, workingHours: getUserConfig(user).workingHours },
-    ...(history ?? {}),
+    ...historyInput,
   });
   if (!decision.ok) return decision;
   const plan: UndoPlan = decision.plan;
@@ -1218,20 +1277,20 @@ async function undoRoute(c: Context, kind: 'quest' | 'round') {
   const quest = await db.quest.findUnique({ where: { id: c.req.param('id') } });
   if (!quest || quest.userId !== user.id) return c.json(notFound(), 404);
   if (kind === 'quest' && quest.isRecurring) {
-    return c.json(refused('IS_RECURRING', 'This quest repeats: take back today\'s tick with /uncomplete-daily'), 400);
+    return c.json(refused('IS_RECURRING', 'This quest is a routine: take back today\'s tick on the routine instead.'), 400);
   }
   if (kind === 'round' && !quest.isRecurring) {
-    return c.json(refused('NOT_RECURRING', 'Quest is not recurring; use /uncomplete'), 400);
+    return c.json(refused('NOT_RECURRING', 'This quest is not a routine, so there is no tick for today to take back.'), 400);
   }
   // The member row as it is now, not as the auth middleware read it.
   const fresh = await db.user.findUnique({ where: { id: user.id } });
-  if (!fresh) return c.json(notFound('User not found'), 404);
+  if (!fresh) return c.json(notFound(NO_ACCOUNT), 404);
   const result = await undoCompletion(fresh, quest, kind, tzOf(c, c.req.query('tz')));
   if (!result.ok) return c.json(refused(result.code, UNDO_MESSAGE[result.code]), 409);
   return c.json({ success: true, data: result.data });
 }
 
-// POST /quests/:id/uncomplete — take back a mistaken tick, within minutes of it
+// POST /quests/:id/uncomplete — take back a mistaken tick, any time on the member's day it was made
 quests.post('/:id/uncomplete', (c) => undoRoute(c, 'quest'));
 
 // POST /quests/:id/uncomplete-daily — take back today's tick of a round
@@ -1244,23 +1303,23 @@ quests.post('/:id/complete', async (c) => {
   const quest = await db.quest.findUnique({ where: { id: questId } });
   // Someone else's quest is "not found", never completed on their behalf.
   if (!quest || quest.userId !== c.get('user').id) {
-    return c.json({ success: false, error: { code: 'NOT_FOUND', message: 'Quest not found' } }, 404);
+    return c.json(notFound(), 404);
   }
   if (quest.status === 'COMPLETE') {
-    return c.json({ success: false, error: { code: 'ALREADY_COMPLETE', message: 'Quest already completed' } }, 409);
+    return c.json(refused('ALREADY_COMPLETE', 'That quest is already finished.'), 409);
   }
   // A round is ticked for today (complete-daily) and comes back tomorrow.
   // Completed here it would be closed for good, which nobody means by a tick.
   if (quest.isRecurring) {
     return c.json(
-      { success: false, error: { code: 'IS_RECURRING', message: 'This quest repeats: tick it for today with /complete-daily' } },
+      refused('IS_RECURRING', 'This quest is a routine: tick it for today instead of finishing it.'),
       400,
     );
   }
 
   const user = await db.user.findUnique({ where: { id: quest.userId } });
   if (!user) {
-    return c.json({ success: false, error: { code: 'NOT_FOUND', message: 'User not found' } }, 404);
+    return c.json(notFound(NO_ACCOUNT), 404);
   }
 
   // The member's clock: their offset, and their day (see lib/memberDay.ts).
@@ -1438,7 +1497,7 @@ quests.post('/spin-wheel', async (c) => {
 
   if (active.length === 0) {
     return c.json(
-      { success: false, error: { code: 'NO_QUESTS', message: 'No active quests to spin' } },
+      refused('NO_QUESTS', 'There are no quests to pick from right now. Add one first.'),
       400,
     );
   }
@@ -1507,17 +1566,17 @@ quests.post('/:id/complete-daily', async (c) => {
   const questId = c.req.param('id');
   const quest = await db.quest.findUnique({ where: { id: questId } });
   if (!quest || quest.userId !== c.get('user').id) {
-    return c.json({ success: false, error: { code: 'NOT_FOUND', message: 'Quest not found' } }, 404);
+    return c.json(notFound(), 404);
   }
   if (!quest.isRecurring) {
     return c.json(
-      { success: false, error: { code: 'NOT_RECURRING', message: 'Quest is not recurring; use /complete' } },
+      refused('NOT_RECURRING', 'This quest is not a routine: finish it instead of ticking it for today.'),
       400,
     );
   }
   const user = await db.user.findUnique({ where: { id: quest.userId } });
   if (!user) {
-    return c.json({ success: false, error: { code: 'NOT_FOUND', message: 'User not found' } }, 404);
+    return c.json(notFound(NO_ACCOUNT), 404);
   }
 
   const tz = tzOf(c, c.req.query('tz'));
@@ -1655,7 +1714,8 @@ quests.post('/:id/complete-daily', async (c) => {
   });
 });
 
-// POST /quests/:id/focus — log a focus session's minutes against a quest.
+// POST /quests/:id/focus — log a focus session's minutes against a quest:
+// { minutes, idempotencyKey? }.
 // This is the only place real time enters the app: it lets the planner
 // subtract progress on multi-session quests (actualMinutes is already read
 // as "done so far"), and finished quests with logged time calibrate future
@@ -1663,24 +1723,34 @@ quests.post('/:id/complete-daily', async (c) => {
 quests.post('/:id/focus', async (c) => {
   const user = c.get('user');
   const id = c.req.param('id');
-  const parsed = z
-    .object({ minutes: z.number().int().min(1).max(600) })
-    .safeParse(await c.req.json().catch(() => ({})));
+  const body = await c.req.json().catch(() => ({}));
+  const parsed = z.object({ minutes: z.number().int().min(1).max(600) }).safeParse(body);
   if (!parsed.success) return c.json(invalid(parsed.error, FOCUS_FIELDS), 400);
+  const keyed = KeyBody.safeParse(body);
+  if (!keyed.success) return c.json(invalid(keyed.error, KEY_FIELDS), 400);
   const existing = await db.quest.findUnique({ where: { id } });
-  if (!existing || existing.userId !== user.id) {
-    return c.json({ success: false, error: { code: 'NOT_FOUND', message: 'Quest not found' } }, 404);
-  }
-  // The same write as an entry made by hand, so a timed session shows in the
-  // quest's time list and, on an hour log, earns what a written one would.
-  const { quest } = await logTime(user, existing, {
-    minutes: parsed.data.minutes,
-    at: new Date(),
-    kind: FOCUS_KIND,
-    isToday: true,
-    tz: tzOf(c),
+  if (!existing || existing.userId !== user.id) return c.json(notFound(), 404);
+  const key = keyed.data.idempotencyKey;
+
+  // A session sent again with the same key (a retry after a lost answer)
+  // is answered with the quest as it is, and its minutes are not counted twice.
+  return withKeyLock(key ? `${user.id}:${id}:${key}` : null, async () => {
+    if (key && (await earlierSend(user.id, id, FOCUS_KIND, key, new Date()))) {
+      const quest = await db.quest.findUnique({ where: { id } });
+      return c.json({ success: true, data: quest ?? existing });
+    }
+    // The same write as an entry made by hand, so a timed session shows in the
+    // quest's time list and, on an hour log, earns what a written one would.
+    const { quest } = await logTime(user, existing, {
+      minutes: parsed.data.minutes,
+      at: new Date(),
+      kind: FOCUS_KIND,
+      isToday: true,
+      tz: tzOf(c),
+      idempotencyKey: key,
+    });
+    return c.json({ success: true, data: quest });
   });
-  return c.json({ success: true, data: quest });
 });
 
 // POST /quests/:id/not-today — defer a quest to tomorrow
@@ -1689,7 +1759,7 @@ quests.post('/:id/not-today', async (c) => {
   const id = c.req.param('id');
   const existing = await db.quest.findUnique({ where: { id } });
   if (!existing || existing.userId !== user.id) {
-    return c.json({ success: false, error: { code: 'NOT_FOUND', message: 'Quest not found' } }, 404);
+    return c.json(notFound(), 404);
   }
   if (existing.status === 'COMPLETE') {
     return c.json(refused('ALREADY_COMPLETE', 'That quest is already finished, so there is nothing to put off.'), 409);
@@ -1728,7 +1798,7 @@ quests.delete('/:id', async (c) => {
   const id = c.req.param('id');
   const existing = await db.quest.findUnique({ where: { id } });
   if (!existing || existing.userId !== user.id) {
-    return c.json({ success: false, error: { code: 'NOT_FOUND', message: 'Quest not found' } }, 404);
+    return c.json(notFound(), 404);
   }
   // The whole subtree goes, deepest first. The column's own rule is SET NULL,
   // so without this the steps of a deleted quest would come back as main

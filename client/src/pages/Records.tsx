@@ -28,6 +28,7 @@ import {
   type PermafileState,
 } from '../lib/api';
 import { isNativeApp } from '../native/platform';
+import { PAGES } from '../lib/names';
 import { isConsentDeclined } from '../lib/aiConsent';
 import { useTrackerStore } from '../store/useTrackerStore';
 import { sfxClick } from '../lib/sfx';
@@ -78,10 +79,10 @@ export default function Records() {
   return (
     <div className="page flex flex-col gap-5">
       <header>
-        <Link to="/chronicle" className="back-link mb-2 inline-flex items-center gap-1 text-[13px] font-semibold text-(--color-muted) hover:text-(--color-text)">
-          <ChevronLeft size={14} aria-hidden /> Journal
+        <Link to={PAGES.advanced.path} className="back-link mb-2 inline-flex items-center gap-1 text-[13px] font-semibold text-(--color-muted) hover:text-(--color-text)">
+          <ChevronLeft size={14} aria-hidden /> {PAGES.advanced.label}
         </Link>
-        <h1 className="page-title">Records</h1>
+        <h1 className="page-title">{PAGES.records.label}</h1>
         <p className="mt-1 text-[13px]" style={muted}>
           What the app wrote down as you went, and the tools that hand it to an AI
         </p>

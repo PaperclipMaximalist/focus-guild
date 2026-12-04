@@ -3,7 +3,7 @@
  * three things to do, as a checklist that ticks itself.
  *
  * Without it, a fresh account opened on a greeting, a prompt to plot an
- * empty route, a prompt to do a "fuel check", a quick-add box and a panel of
+ * empty plan, a prompt to do an energy check, a quick-add box and a panel of
  * zeros, with nothing saying which came first or what the words meant.
  *
  * Shown only while the member has nothing at all (no quests, no routines, no
@@ -17,6 +17,7 @@ import { Check, ChevronRight, X } from 'lucide-react';
 import { useState } from 'react';
 
 import { hideWelcome } from '../lib/welcome';
+import { PAGES, WORDS } from '../lib/names';
 
 interface Props {
   hasQuests: boolean;
@@ -49,17 +50,17 @@ export function WelcomeGuide({ hasQuests, checkedIn, onHide, jot }: Props) {
     },
     {
       done: checkedIn,
-      title: 'Do a fuel check',
+      title: `Do the ${PAGES.energy.label.toLowerCase()}`,
       body: 'Say how much energy and free time you have today, so the plan fits you.',
-      to: '/checkin',
-      cta: 'Fuel check',
+      to: PAGES.energy.path,
+      cta: PAGES.energy.label,
     },
     {
       done: false,
-      title: 'Follow your route',
-      body: 'Your route is today’s plan: your quests in order, one stop at a time. Tick a quest when it is done to earn XP.',
-      to: '/feed',
-      cta: 'See the route',
+      title: `Follow your ${WORDS.plan}`,
+      body: `The ${PAGES.plan.label} is your day, in order: one quest at a time. Tick a quest when it is done to earn XP.`,
+      to: PAGES.plan.path,
+      cta: `See the ${WORDS.plan}`,
     },
   ];
   const next = steps.findIndex((s) => !s.done);

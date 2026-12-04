@@ -16,34 +16,53 @@ import {
   type WorkingHours,
 } from '../lib/api';
 
-export type PlannerOverrides = Partial<SchedulerConfigShape>;
+/**
+ * The planner settings this page edits. `workDays` (0 = Sunday to 6 =
+ * Saturday) is the round 2 days-off setting (WD12): the planner plans no
+ * work on other days. Default: all seven, today's behaviour.
+ */
+export type PlannerConfig = SchedulerConfigShape & { workDays: number[] };
+export type PlannerOverrides = Partial<PlannerConfig>;
+
+/** Every day of the week: the default for `workDays`. */
+export const EVERY_DAY: readonly number[] = [0, 1, 2, 3, 4, 5, 6];
+
+/** A list of weekdays as the server takes it: whole days 0 to 6, once each, in order. Null when unusable. */
+export function cleanDays(raw: unknown): number[] | null {
+  if (!Array.isArray(raw)) return null;
+  const days = [...new Set(raw.filter((d): d is number => Number.isInteger(d) && d >= 0 && d <= 6))].sort((a, b) => a - b);
+  return days;
+}
 
 /** Only the fields this page knows. Old saved sets may carry dead keys (weights, breakPolicy); they are dropped. */
 export function knownOverrides(raw: unknown): PlannerOverrides {
-  const { scoreWeights, workingHours, horizonDays, softMaxBlockMin, chronotype } =
+  const { scoreWeights, workingHours, horizonDays, softMaxBlockMin, chronotype, workDays } =
     (raw ?? {}) as PlannerOverrides;
+  const days = cleanDays(workDays);
   return {
     ...(scoreWeights ? { scoreWeights } : {}),
     ...(workingHours ? { workingHours } : {}),
     ...(horizonDays !== undefined ? { horizonDays } : {}),
     ...(softMaxBlockMin !== undefined ? { softMaxBlockMin } : {}),
     ...(chronotype ? { chronotype } : {}),
+    ...(days && days.length ? { workDays: days } : {}),
   };
 }
 
 /** The defaults with the member's own settings laid over them: what the planner uses. */
-export function mergeConfig(defaults: SchedulerConfigShape, overrides: PlannerOverrides): SchedulerConfigShape {
+export function mergeConfig(defaults: SchedulerConfigShape & { workDays?: number[] }, overrides: PlannerOverrides): PlannerConfig {
   return {
     scoreWeights: { ...defaults.scoreWeights, ...(overrides.scoreWeights ?? {}) },
     workingHours: { ...defaults.workingHours, ...(overrides.workingHours ?? {}) },
     horizonDays: overrides.horizonDays ?? defaults.horizonDays,
     softMaxBlockMin: overrides.softMaxBlockMin ?? defaults.softMaxBlockMin,
     chronotype: overrides.chronotype ?? defaults.chronotype ?? 'standard',
+    workDays: cleanDays(overrides.workDays) ?? cleanDays(defaults.workDays) ?? [...EVERY_DAY],
   };
 }
 
 /** Only what differs from the defaults: the set PUT /settings stores. */
-export function diffFromDefault(defaults: SchedulerConfigShape, current: SchedulerConfigShape): PlannerOverrides {
+export function diffFromDefault(defaults: SchedulerConfigShape & { workDays?: number[] }, current: PlannerConfig): PlannerOverrides {
   const out: PlannerOverrides = {};
 
   const weightDiff: Partial<ScoreWeights> = {};
@@ -61,11 +80,21 @@ export function diffFromDefault(defaults: SchedulerConfigShape, current: Schedul
   if (current.horizonDays !== defaults.horizonDays) out.horizonDays = current.horizonDays;
   if (current.softMaxBlockMin !== defaults.softMaxBlockMin) out.softMaxBlockMin = current.softMaxBlockMin;
   if (current.chronotype !== (defaults.chronotype ?? 'standard')) out.chronotype = current.chronotype;
+  const defaultDays = cleanDays(defaults.workDays) ?? [...EVERY_DAY];
+  const days = cleanDays(current.workDays) ?? defaultDays;
+  if (!sameValue(days, defaultDays)) out.workDays = days;
   return out;
 }
 
+/** Turn one weekday on or off. The last day on stays on: a week with no work days plans nothing at all. */
+export function toggleDay(days: readonly number[], day: number): number[] {
+  const on = days.includes(day);
+  if (on && days.length === 1) return [...days];
+  return (cleanDays(on ? days.filter((d) => d !== day) : [...days, day]) ?? []);
+}
+
 /** A stored set as the planner reads it: the same settings always give the same set (no keys that equal a default). */
-export function normalizeOverrides(defaults: SchedulerConfigShape, overrides: PlannerOverrides): PlannerOverrides {
+export function normalizeOverrides(defaults: SchedulerConfigShape & { workDays?: number[] }, overrides: PlannerOverrides): PlannerOverrides {
   return diffFromDefault(defaults, mergeConfig(defaults, knownOverrides(overrides)));
 }
 

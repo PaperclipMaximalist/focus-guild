@@ -57,9 +57,13 @@ import {
   normalizeOverrides,
   box,
   sameValue,
+  toggleDay,
+  type PlannerConfig,
   type PlannerOverrides,
   type SaveState,
 } from './settingsForm';
+import { PAGES } from '../lib/names';
+import { WEEK } from '../store/useBusyStore';
 
 // Clerk is mounted only on the website, and only with a key (main.tsx). Its
 // hooks throw without it, so they run only in a component used when this is true.
@@ -69,7 +73,7 @@ const CLERK_ON = Boolean(import.meta.env.VITE_CLERK_PUBLISHABLE_KEY) && !isNativ
 const SAVE_PAUSE_MS = 600;
 
 /** What Reset puts back, in the words the page uses for each control. */
-const RESET_WHAT = 'working hours, sharpest time, planning horizon, longest block and the eight dials';
+const RESET_WHAT = 'working hours, days you plan work, sharpest time, planning horizon, longest block and the eight dials';
 
 const WEIGHT_INFO: Record<keyof ScoreWeights, { label: string; help: string }> = {
   energy: {
@@ -124,7 +128,7 @@ export default function Settings() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [defaults, setDefaults] = useState<SchedulerConfigShape | null>(null);
   // The form: what the member sees. The autosaver knows what the server holds.
-  const [overrides, setOverrides] = useState<Partial<SchedulerConfigShape>>({});
+  const [overrides, setOverrides] = useState<PlannerOverrides>({});
   const [saveState, setSaveState] = useState<SaveState>({ kind: 'idle' });
   const [numberProblems, setNumberProblems] = useState<Partial<Record<'horizonDays' | 'softMaxBlockMin', string>>>({});
   const [resetting, setResetting] = useState(false);
@@ -174,7 +178,7 @@ export default function Settings() {
   }, [load]);
 
   // Merge defaults + overrides for display.
-  const current = useMemo<SchedulerConfigShape | null>(
+  const current = useMemo<PlannerConfig | null>(
     () => (defaults ? mergeConfig(defaults, overrides) : null),
     [defaults, overrides],
   );
@@ -251,7 +255,7 @@ export default function Settings() {
     return (
       <div className="page flex flex-col gap-5">
         <header>
-          <h1 className="page-title">Settings</h1>
+          <h1 className="page-title">{PAGES.settings.label}</h1>
         </header>
         <div className="panel p-5" role="alert">
           <p className="font-semibold">Your settings didn’t load.</p>
@@ -312,7 +316,7 @@ export default function Settings() {
   return (
     <div className="page flex flex-col gap-5">
       <header>
-        <h1 className="page-title">Settings</h1>
+        <h1 className="page-title">{PAGES.settings.label}</h1>
         <p className="mt-1.5 text-sm text-(--color-muted)">
           How the planner builds your day. Changes save to your account as you make them, and your plan updates
           to match. The defaults are good; only move what bothers you.
@@ -329,6 +333,7 @@ export default function Settings() {
           <HourInput value={current.workingHours.endHour} onChange={(v) => updateHours('endHour', v)} />
         </Row>
         <HoursNote hours={current.workingHours} />
+        <WorkDaysRow days={current.workDays} onChange={(workDays) => setOverrides((p) => ({ ...p, workDays }))} />
         <div>
           <div className="flex items-center gap-1.5 mb-2">
             <span className="text-sm" style={{ color: 'var(--color-text)' }}>Sharpest time of day</span>
@@ -435,14 +440,14 @@ export default function Settings() {
 
       {/* Set up once and left alone, so it sits last and stays quiet. */}
       <Link
-        to="/advanced"
+        to={PAGES.advanced.path}
         className="panel flex items-center gap-3 px-4 py-3 transition-colors hover:bg-(--color-surface2)"
       >
         <Wrench size={18} aria-hidden style={{ color: 'var(--color-muted)' }} />
         <span className="flex-1">
-          <span className="block text-sm font-semibold" style={{ color: 'var(--color-text)' }}>Advanced</span>
+          <span className="block text-sm font-semibold" style={{ color: 'var(--color-text)' }}>{PAGES.advanced.label}</span>
           <span className="block text-xs" style={{ color: 'var(--color-muted)' }}>
-            Quickstart, calendars and other apps, records
+            {PAGES.advanced.sub}
           </span>
         </span>
         <ChevronRight size={16} aria-hidden style={{ color: 'var(--color-muted)' }} />
@@ -853,6 +858,52 @@ function HoursNote({ hours }: { hours: WorkingHours }) {
       Runs past midnight: {fmtHour(startHour)} to {fmtHour(endHour)} the next day ({span} h).
       {endHour > 0 && <> Your day turns over at {fmtHour(endHour)} instead of midnight, so Not Today lasts until then.</>}
     </p>
+  );
+}
+
+/**
+ * "Days I plan work": seven toggles, Monday first, all on by default (WD12).
+ * The planner plans no work on a day that is off; the Plan page says so.
+ * The last day on cannot be turned off.
+ */
+function WorkDaysRow({ days, onChange }: { days: number[]; onChange: (days: number[]) => void }) {
+  const labelId = useId();
+  const off = WEEK.filter((w) => !days.includes(w.day)).map((w) => w.long);
+  return (
+    <div>
+      <div className="mb-2 flex items-center gap-1.5">
+        <span id={labelId} className="text-sm" style={{ color: 'var(--color-text)' }}>Days I plan work</span>
+        <InfoTip about="Days I plan work">The planner plans no work on a day that is off. Routines set to every day still show on their list.</InfoTip>
+      </div>
+      <div className="grid grid-cols-7 gap-1.5" role="group" aria-labelledby={labelId}>
+        {WEEK.map((w) => {
+          const on = days.includes(w.day);
+          const last = on && days.length === 1;
+          return (
+            <button
+              key={w.day}
+              type="button"
+              aria-pressed={on}
+              aria-label={last ? `${w.long} (the last day on)` : w.long}
+              title={last ? 'At least one day stays on' : undefined}
+              onClick={() => onChange(toggleDay(days, w.day))}
+              className={`min-h-11 rounded-lg border text-xs font-semibold transition-colors ${
+                on
+                  ? 'border-(--color-primary) bg-(--color-primary)/15 text-(--color-text)'
+                  : 'border-(--color-border) text-(--color-muted) hover:border-(--color-muted)'
+              }`}
+            >
+              {w.short}
+            </button>
+          );
+        })}
+      </div>
+      {off.length > 0 && (
+        <p className="mt-1.5 px-1 text-xs" style={{ color: 'var(--color-muted)' }}>
+          Days off: {off.join(', ')}. Nothing is planned on them.
+        </p>
+      )}
+    </div>
   );
 }
 

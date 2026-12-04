@@ -4,6 +4,7 @@ import {
   fallbackStatus,
   planUndo,
   readReceipt,
+  undoable,
   type CompletionReceipt,
   type UndoInput,
 } from './undoCompletion.js';
@@ -88,9 +89,71 @@ describe('planUndo: plain quests', () => {
     });
   });
 
-  it('is open for ten minutes, and no longer', () => {
-    expect(planUndo(input({ now: T0 + UNDO_WINDOW_MS })).ok).toBe(true);
-    expect(planUndo(input({ now: T0 + UNDO_WINDOW_MS + 1 }))).toEqual({ ok: false, code: 'TOO_LATE' });
+  // It used to be open for ten minutes only. Now: the whole of the member's
+  // own day, plus ten minutes of grace across their midnight.
+  describe('is open for the rest of the member’s day', () => {
+    const H = 3_600_000;
+    const M = 60_000;
+    const iso = (s: string) => new Date(s).getTime();
+    /** A quest completed at `doneAt`, undone at `now`, for a member at `tz` (getTimezoneOffset minutes). */
+    const undoAt = (doneAt: number, now: number, tz?: number, workingHours?: { startHour: number; endHour: number }) =>
+      planUndo(
+        input({
+          now,
+          quest: { status: 'COMPLETE', completedAt: new Date(doneAt), deadline: null },
+          ...(tz === undefined ? {} : { clock: { tzOffsetMin: tz, ...(workingHours ? { workingHours } : {}) } }),
+        }),
+      );
+    const TOO_LATE = { ok: false, code: 'TOO_LATE' };
+
+    it('UTC (no clock sent): hours later the same day is fine; after midnight it stands', () => {
+      expect(undoAt(T0, T0 + UNDO_WINDOW_MS + 1).ok).toBe(true);
+      expect(undoAt(T0, iso('2026-11-11T23:59:59Z')).ok).toBe(true);
+      expect(undoAt(T0, iso('2026-11-12T00:10:01Z'))).toEqual(TOO_LATE);
+    });
+
+    it('east of UTC (UTC+9): the day turns at 15:00 UTC', () => {
+      const tz = -540;
+      // 15:30 UTC is 00:30 on the 12th in Tokyo; 14:59 UTC the next day is 23:59 there.
+      expect(undoAt(iso('2026-11-11T15:30:00Z'), iso('2026-11-12T14:59:00Z'), tz).ok).toBe(true);
+      expect(undoAt(iso('2026-11-11T15:30:00Z'), iso('2026-11-12T15:11:00Z'), tz)).toEqual(TOO_LATE);
+      // 14:50 UTC was 23:50 on the 11th there: an earlier day by 18:00 UTC, though the same UTC date.
+      expect(undoAt(iso('2026-11-11T14:50:00Z'), iso('2026-11-11T18:00:00Z'), tz)).toEqual(TOO_LATE);
+    });
+
+    it('west of UTC (UTC-8): the day turns at 08:00 UTC', () => {
+      const tz = 480;
+      // 23:00 UTC on the 11th and 05:00 UTC on the 12th are 15:00 and 21:00 the same day in California.
+      expect(undoAt(iso('2026-11-11T23:00:00Z'), iso('2026-11-12T05:00:00Z'), tz).ok).toBe(true);
+      expect(undoAt(iso('2026-11-11T09:00:00Z'), iso('2026-11-12T07:59:00Z'), tz).ok).toBe(true);
+      expect(undoAt(iso('2026-11-11T09:00:00Z'), iso('2026-11-12T08:10:01Z'), tz)).toEqual(TOO_LATE);
+      // 07:30 UTC was 23:30 the night before there.
+      expect(undoAt(iso('2026-11-11T07:30:00Z'), iso('2026-11-11T18:00:00Z'), tz)).toEqual(TOO_LATE);
+    });
+
+    it('a tick just before midnight can still be undone just after it (ten minutes of grace)', () => {
+      const tz = 480;
+      const before = iso('2026-11-12T07:58:00Z'); // 23:58 local
+      expect(undoAt(before, before + 5 * M, tz).ok).toBe(true);
+      expect(undoAt(before, before + UNDO_WINDOW_MS + 1, tz)).toEqual(TOO_LATE);
+    });
+
+    it('working hours that run past midnight keep the small hours on the day the session began', () => {
+      const tz = 0;
+      const night = { startHour: 22, endHour: 6 };
+      const at2300 = iso('2026-11-11T23:00:00Z');
+      expect(undoAt(at2300, at2300 + 3 * H, tz, night).ok).toBe(true); // 02:00, same session
+      expect(undoAt(at2300, at2300 + 7 * H + 11 * M, tz, night)).toEqual(TOO_LATE); // 06:11, a new day
+    });
+
+    it('a completion stamped a little in the future (clock drift) counts as now', () => {
+      expect(undoAt(T0 + 30_000, T0).ok).toBe(true);
+    });
+
+    it('undoable() says the same thing on its own', () => {
+      expect(undoable(new Date(T0), { now: iso('2026-11-11T23:00:00Z') })).toBe(true);
+      expect(undoable(new Date(T0), { now: iso('2026-11-12T01:00:00Z') })).toBe(false);
+    });
   });
 
   // This used to refuse (SUPERSEDED) whenever anything had earned XP since,
@@ -163,13 +226,20 @@ describe('planUndo: rounds', () => {
     });
   });
 
-  it('nothing ticked: NOT_COMPLETE; a tick from earlier today: TOO_LATE; from another day: NOT_COMPLETE', () => {
+  // A tick from earlier today used to be refused (TOO_LATE) after ten minutes.
+  it('nothing ticked: NOT_COMPLETE; a tick from earlier today: undone; from another day: NOT_COMPLETE', () => {
     expect(planUndo(round({ tick: null }))).toEqual({ ok: false, code: 'NOT_COMPLETE' });
-    expect(planUndo(round({ now: T0 + UNDO_WINDOW_MS + 1 }))).toEqual({ ok: false, code: 'TOO_LATE' });
+    const later = planUndo(round({ now: T0 + 5 * 3_600_000 }));
+    expect(later.ok && later.plan.deleteTickId).toBe('t1');
     expect(planUndo(round({ now: T0 + UNDO_WINDOW_MS + 1, tick: { ...tick, isToday: false } }))).toEqual({
       ok: false,
       code: 'NOT_COMPLETE',
     });
+  });
+
+  it('a tick from yesterday, minutes ago (across midnight), can still be taken back', () => {
+    const d = planUndo(round({ now: T0 + 5 * 60_000, tick: { ...tick, isToday: false } }));
+    expect(d.ok && d.plan.deleteTickId).toBe('t1');
   });
 
   it('a receipt for another tick does not count: partial, with the tick’s own XP', () => {

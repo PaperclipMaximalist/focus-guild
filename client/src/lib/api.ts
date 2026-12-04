@@ -646,6 +646,13 @@ export const api = {
     delete: (id: string, opts: { keepalive?: boolean } = {}) =>
       request<null>(`/quests/${id}`, { method: 'DELETE', ...(opts.keepalive ? { keepalive: true } : {}) }),
   },
+  /** Busy times: meetings, classes, shifts. The planner plans nothing over them (round2-plan.md). */
+  busy: {
+    list: () => request<{ entries: BusyEntry[] }>('/busy'),
+    add: (entry: BusyEntryInput) =>
+      request<BusyEntry>('/busy', { method: 'POST', body: JSON.stringify(entry) }),
+    remove: (id: string) => request<null>(`/busy/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  },
   checkin: {
     today: (clerkId = getCurrentClerkId()) =>
       request<CheckIn | null>(`/checkin/today/${clerkId}`),
@@ -977,12 +984,34 @@ export interface SchedulerConfigShape {
 
 // ─── Schedule types ───────────────────────────────────────────────────────────
 
+/**
+ * A time the member is busy: once on `date` ('YYYY-MM-DD'), or every week on
+ * `days` (0 = Sunday to 6 = Saturday). Minutes from the member's local midnight.
+ */
+export interface BusyEntry {
+  id: string;
+  title: string;
+  startMin: number;
+  endMin: number;
+  date?: string;
+  days?: number[];
+}
+
+export type BusyEntryInput =
+  | { title: string; startMin: number; endMin: number; date: string }
+  | { title: string; startMin: number; endMin: number; days: number[] };
+
 export interface ScheduleBlock {
   id: string;
   start: string;
   end: string;
   durationMin: number;
-  type: 'work' | 'break' | 'fixed' | 'buffer';
+  /** `calendar`: a fixed time from a calendar or a busy entry (see `source`). */
+  type: 'work' | 'break' | 'fixed' | 'buffer' | 'calendar';
+  /** Where a fixed time came from: 'busy' for a busy entry the member made. */
+  source?: string;
+  /** The busy entry a `source: 'busy'` block shows. */
+  busyId?: string;
   taskId: string | null;
   locked: boolean;
   note: string | null;
@@ -1337,6 +1366,8 @@ export interface AiState {
   builtIn: string | null;
   /** Who answers right now, in words; null when no AI feature can run. */
   inUse: string | null;
+  /** False when the server cannot keep a key safely (no secret to seal it with): connecting is refused. */
+  canStore: boolean;
 }
 
 export type AiTestResult = { ok: true; reply: string; ms: number; via: string } | { ok: false; error: string; code: string; ms: number };

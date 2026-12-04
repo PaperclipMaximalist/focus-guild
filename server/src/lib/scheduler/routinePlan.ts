@@ -24,13 +24,15 @@
 
 import { placeDailyFillers, type DailyFiller } from './dailyFiller.js';
 import { repeatsOn } from './repeat.js';
-import { workDayKey, type HoursWindow } from './tz.js';
+import { isWorkDay, workDayKey, type HoursWindow } from './tz.js';
 import type { Block } from './types.js';
 
 export interface RoutineConfig {
   workingHours: HoursWindow;
   horizonDays: number;
   tzOffsetMin?: number;
+  /** Days work is planned on; routines are not planned on the others. */
+  workDays?: readonly number[];
 }
 
 const ROUTINE_PREFIX = 'Daily: ';
@@ -72,7 +74,10 @@ export function refreshRoutines(
   const today = workDayKey(now, tz, hours);
   const dayOf = (b: Block) => workDayKey(b.start, tz, hours);
   const enabled = fillers.filter((f) => f.enabled !== false);
-  const comesToday = new Set(enabled.filter((f) => !doneToday.has(f.id) && repeatsOn(f.repeat, today)).map(noteOf));
+  // Today a day off (set since the plan was made): today's routines go too.
+  const comesToday = new Set(
+    isWorkDay(today, cfg.workDays) ? enabled.filter((f) => !doneToday.has(f.id) && repeatsOn(f.repeat, today)).map(noteOf) : [],
+  );
 
   const kept = schedule.filter(
     (b) => !isRoutineBlock(b) || b.start <= now || (dayOf(b) === today && comesToday.has(b.note!)),
@@ -91,6 +96,7 @@ export function refreshRoutines(
       workingHours: hours,
       existingFixed: around,
       tzOffsetMin: tz,
+      workDays: cfg.workDays,
       idPrefix,
     }),
     enabled,

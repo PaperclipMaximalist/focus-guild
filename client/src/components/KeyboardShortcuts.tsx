@@ -3,13 +3,9 @@
  *
  * Shortcuts:
  *   N      — open the QuestModal for a new quest (lib/questEditor.ts).
- *   S      — emit `spin-wheel:open`. Today.tsx listens; opens the SpinWheel.
+ *   S      — emit `spin-wheel:open`. Today.tsx listens; opens the SpinWheel (so only on Today).
  *   ?      — toggle this overlay.
- *   G T    — go to /
- *   G F    — go to /feed
- *   G R    — go to /rescue
- *   G Q    — go to /quests
- *   G S    — go to /stats
+ *   G then a letter — go to a page (GO_TO below; names from lib/names.ts).
  *   Escape — close any overlay/modal (handled inside each)
  *
  * Shortcuts are ignored when focus is in an input / textarea / contenteditable.
@@ -21,6 +17,10 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { Keyboard } from 'lucide-react';
 import { openNewQuest } from '../lib/questEditor';
 import { dialogOpen, useDialog } from '../lib/useDialog';
+import { PAGES } from '../lib/names';
+import { paletteChord } from './paletteSearch';
+import { GO_TO } from './navModel';
+
 
 function inEditable(): boolean {
   const el = document.activeElement as HTMLElement | null;
@@ -45,14 +45,9 @@ export function KeyboardShortcuts() {
       if (pendingG) {
         e.preventDefault();
         setPendingG(false);
-        const k = e.key.toLowerCase();
-        if (k === 't') navigate('/');
-        else if (k === 'f') navigate('/feed');
-        else if (k === 'r') navigate('/rescue');
-        else if (k === 'q') navigate('/quests');
-        else if (k === 's') navigate('/stats');
-        else if (k === 'k') navigate('/tracker');
-        else if (k === ',' || k === '.') navigate('/settings');
+        const k = e.key.toLowerCase() === '.' ? ',' : e.key.toLowerCase();
+        const to = GO_TO.find((g) => g.key === k);
+        if (to) navigate(PAGES[to.page].path);
         return;
       }
 
@@ -136,22 +131,18 @@ export function KeyboardShortcuts() {
                 <span className="inline-flex items-center gap-2"><Keyboard size={18} aria-hidden /> Keyboard shortcuts</span>
               </h2>
               <div className="space-y-1.5 text-sm" style={{ color: 'var(--color-text)' }}>
-                <Row k="⌘ K" desc="Command palette (jump anywhere)" />
+                <Row k={paletteChord()} desc="Find a quest, a page or an action" />
                 <Row k="N" desc="New quest" />
-                <Row k="S" desc="Dealer’s choice" />
-                <Row k="/" desc="Focus search (on Quests page)" />
+                <Row k="S" desc={`Dealer’s choice: pick a quest for me (on ${PAGES.today.label})`} />
+                <Row k="/" desc={`Search (on ${PAGES.quests.label})`} />
                 <Row k="?" desc="Show this help" />
                 <Row k="Esc" desc="Close a modal or overlay" />
                 <p className="pt-2 pb-1 text-xs font-semibold" style={{ color: 'var(--color-muted)' }}>
-                  Navigate (press G then…)
+                  Go to a page (press G, then…)
                 </p>
-                <Row k="G T" desc="Today" />
-                <Row k="G F" desc="Route" />
-                <Row k="G R" desc="Stragglers" />
-                <Row k="G Q" desc="Quests" />
-                <Row k="G K" desc="Expeditions" />
-                <Row k="G S" desc="Mileage" />
-                <Row k="G ," desc="Settings" />
+                {GO_TO.map((g) => (
+                  <Row key={g.key} k={`G ${g.key.toUpperCase()}`} desc={PAGES[g.page].label} />
+                ))}
               </div>
               <p className="mt-4 text-xs text-center" style={{ color: 'var(--color-muted)' }}>
                 Press <kbd className="px-1 py-0.5 rounded bg-white/10 font-mono text-[12px]">?</kbd> any time to reopen this.

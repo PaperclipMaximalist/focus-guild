@@ -13,6 +13,7 @@
 import { Link } from 'react-router-dom';
 import { TriangleAlert, X } from 'lucide-react';
 import { oldLinkSeenDate } from '../lib/planFeed';
+import { PAGES } from '../lib/names';
 
 interface Props {
   seenAt: string | null;
@@ -40,38 +41,26 @@ export function OldFeedLinkNotice({ seenAt, onConnections = false, away = false,
       )}
       <TriangleAlert size={16} aria-hidden className="mt-0.5 shrink-0" style={{ color: 'var(--color-gold)' }} />
       <div className={`flex min-w-0 flex-col gap-1.5 ${onDismiss ? 'pr-8' : ''}`}>
-        <p className="font-semibold">A calendar is using an old plan link, and it has stopped working.</p>
-        <p>
-          It last asked on {date}. Old links held your personal token, which can change your whole Guild, so they
-          were switched off.
-        </p>
+        <p className="font-semibold">A calendar is still using an old plan link, and it has stopped working.</p>
         <ol className="list-decimal pl-4">
           <li>
+            Make a new plan link
             {away ? (
               <>
-                Make a new plan link on{' '}
-                <Link to="/connections" className="underline underline-offset-2">Connections</Link> and add it to your
-                calendar.
+                {' '}on <Link to={PAGES.connections.path} className="underline underline-offset-2">{PAGES.connections.label}</Link>
               </>
             ) : (
-              'Make a new plan link here and add it to your calendar.'
+              ' here'
             )}
+            .
           </li>
-          <li>Remove the old Focus Guild calendar there.</li>
-          <li>
-            Make a new personal token{' '}
-            {onConnections ? (
-              'under Inbox, below'
-            ) : away ? (
-              'on Connections too'
-            ) : (
-              <>
-                on <Link to="/connections" className="underline underline-offset-2">Connections</Link>
-              </>
-            )}
-            , and give it to anything that used the old one. This notice then goes away.
-          </li>
+          <li>In your calendar, remove the old Focus Guild calendar and subscribe again with the new link.</li>
         </ol>
+        {/* What clears this notice: a new personal token makes the old link worthless (server: integrations.ts). */}
+        <p className="text-(--color-muted)">
+          It last asked on {date}. This notice goes away once you make a new personal token
+          {onConnections ? ' under Inbox, below' : <> on <Link to={PAGES.connections.path} className="underline underline-offset-2">{PAGES.connections.label}</Link></>}.
+        </p>
       </div>
     </div>
   );

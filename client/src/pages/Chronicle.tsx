@@ -25,6 +25,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useSearchParams } from 'react-router-dom';
+import { PAGES } from '../lib/names';
 import { api, type JournalItem } from '../lib/api';
 import { useToastStore } from '../components/toastStore';
 import { formatMinutes } from '../lib/formatters';
@@ -205,8 +206,9 @@ export default function Journal() {
   return (
     <div className="page flex flex-col gap-6">
       <header>
-        <h1 className="page-title">Journal</h1>
-        <p className="mt-1 text-[13px] text-(--color-muted)">{today}</p>
+        <h1 className="page-title">{PAGES.journal.label}</h1>
+        <p className="mt-1.5 text-sm text-(--color-muted)">{PAGES.journal.sub}</p>
+        <p className="mt-0.5 text-[13px] text-(--color-muted)">{today}</p>
       </header>
 
       {/* Today's page. */}
@@ -347,10 +349,10 @@ export default function Journal() {
 
       {/* The Logbook's old tabs. Out of the way on purpose. */}
       <Link
-        to="/advanced/records"
+        to={PAGES.records.path}
         className="mt-4 flex items-center gap-2 self-start text-[12px] text-(--color-muted) transition-colors hover:text-(--color-text)"
       >
-        Records and AI tools
+        {PAGES.records.label}: activity log and AI tools
         <ChevronRight size={13} aria-hidden />
       </Link>
     </div>
