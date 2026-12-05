@@ -182,7 +182,7 @@ All in `C:/Users/User/AppData/Local/Temp/claude/e7ec494adb6af773/29b67bec-f6a0-4
 - Brand-new members: n-today-phone.png (`v4-new1`) and n-today-laptop.png (`v4-new2`).
 - Specs and seed: `.../live/r4/verify/s1.json`, `s2.json`, `seed.mjs`.
 
-## Director's notes for round 5 (2026-12-05 14:10)
+## Director's notes for round 5 (2026-12-05 14:00)
 
 Checked by the director after the verifier: server tsc clean, 947 tests (one
 run failed only `construction.test.ts` "well under 100ms" while the client
