@@ -4,6 +4,19 @@ The living roadmap: what's done, what's open, in priority order. Current
 state and how to run everything: `FocusGuildInstructions.md` → "Current
 Build Phase". History with hours: `WORKLOG.md`.
 
+**Status 2026-12-05:** `main` moved again, at the owner's word ("you need to deploy
+the previous rounds of changes, with the new mascot and major bug fixes into the
+actual website first"). It is the branch `live-fix` (worktree
+`.claude/worktrees/live-fix`), a fast-forward of `4c265c7`: three rounds of an
+audit-and-fix run that began on 2026-12-03. Round 1 repaired what hid or lost
+things (late and put-off quests back on the list and in the plan, logged time
+that adds up, saves that say when they fail); round 2 gave the app plain names
+and navigation, busy times, days off, and Tock, the guild courier robot, in the
+duck's place; round 3 fixed what five testers living a busy day found (67
+findings). One migration, data only (`20261203100000_rebuild_logged_minutes`).
+Rounds 4 and 5 and distinct phone and laptop layouts are still to come on the
+same branch. The whole record: `docs/live-fix/PROGRESS.md`.
+
 **Status 2026-11-13:** production is `main`, pushed on 2026-11-13 at the owner's
 word ("deploy") after they had tried it on a throwaway database. It is the
 branch that was `improve-loop`: this commit, a fast-forward of `08d40fb`
