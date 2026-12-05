@@ -361,3 +361,23 @@ carried into this walk's triage as they are; the robot is not walked again.
 The most damaging: R4.1, a member at UTC+13 or +14 (New Zealand in summer) is
 refused "Add time now" and new busy times, and "Fill the rest of today" is
 silently ignored, because the timezone bound in five schemas stops at 12 hours.
+
+## Two decisions by the owner, 2026-12-05 11:10 (settled; made by the director during round 4's walk)
+
+The owner, after seeing the live version in three looks: "the magical looking,
+ring line, also make the mascot not have those overly attention catching ears
+on the default page cuz it looks like a catgirl and is kinda out of place, it's
+good just not for the main page".
+
+1. **The Ring Line is the default look.** A device with no saved choice gets it
+   (`DEFAULT_LINE` in `client/src/lines/current.ts`); a saved choice is kept.
+   Pictures taken with a fresh browser changed from the Night Line to the Ring
+   Line part-way through round 4's walk: that is this change, not a bug.
+2. **On the main page (Today) Tock has no neon ears**: the figure in the panel
+   (`TockPanel.tsx` passes `ears={false}`) and the small head mark while the
+   page is Today (`MascotDock.tsx`). Each mount carries a small dark sensor
+   stud with one cyan light instead. Every other page keeps the ears (the
+   not-found page's figure, the head mark elsewhere). The switch is the
+   `ears` option of `courier()` and `tockMark()`, default on. Fixes to
+   Tock in this round keep it: do not put the ears back on Today, and any new
+   place Tock appears ON Today goes without them.
