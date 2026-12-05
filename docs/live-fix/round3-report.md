@@ -305,3 +305,59 @@ Seen by the director in pictures:
   daytime paths (a block that is on now, a missed block, late in the
   afternoon, the evening) have not been walked. Round 4's testers use the
   `tz` option to live at other times of day.
+
+## Added by the director on 2026-12-05, before round 4's walk
+
+**Rounds 1 to 3 are live.** The owner ordered it on 2026-12-05 ("you need to
+deploy the previous rounds of changes, with the new mascot and major bug fixes
+into the actual website first"), so `main` is now this branch at `210db67`.
+Round 4 and round 5 get a second deploy. From here on, real members' open tabs
+run the round 3 client: a change to what the API accepts or returns must still
+serve that client.
+
+**From the pre-deploy review** (existing data and mixed old and new versions;
+every finding was reproduced by a second reader). One was fixed before the push
+(logged time can no longer plan a quest shorter than its estimate:
+`server/src/lib/scheduler/insights.ts`, the lower bound of CLAMP is 1). These
+three are settled as "fix in round 4":
+
+- PD1. A Settings save from a client that does not know `workDays` erases the
+  member's days off: `server/src/routes/settings.ts` keeps `ROUTE_OWNED_KEYS`
+  across a save and `workDays` is not among them. Fix: in PUT /settings, when
+  the body has no `workDays` key, carry the stored `workDays` over; and the
+  client always sends `workDays` (all seven days when none is off:
+  `client/src/pages/Settings.tsx` near line 169, `settingsForm.ts` line 85)
+  so days off can still be cleared.
+- PD3. The energy check treats any number for `availableMinutes` as the member
+  moving the time-available slider, and moves today's end of work
+  (`server/src/routes/checkin.ts` lines 54-55). A client that always sends a
+  number (every tab from before round 2) moves it without being asked. Fix: the
+  client sends `setAvailable: true` with a deliberate value
+  (`client/src/lib/api.ts` checkin.submit, `client/src/pages/CheckIn.tsx`
+  near line 67), and the server writes `availableUntil` only when it is true.
+  The round 3 client, now live, sends null for an untouched slider and a
+  number for a deliberate one without the marker: keep serving it correctly
+  (a number WITH no marker from a client that sends `tz` and null-when-untouched
+  cannot be told from an old tab, so decide: the marker is required, and the
+  round 3 client's deliberate value still reaches the plan through its own
+  POST /schedule/:id/available right after, `CheckIn.tsx` line 80).
+- PD6. Every write of the settings JSON except the busy routes writes the whole
+  JSON from the copy read at the start of the request, so a busy time and a
+  Settings save (or the energy check, rests, the slider) within a few
+  milliseconds overwrite each other; reproduced in both directions (7 of 80
+  pairs lost the busy time, 41 of 80 lost the Settings save). Fix: move
+  `oneAtATime` and `storedSettings` out of `server/src/routes/busy.ts`
+  (lines 62-77) into a shared module (for example
+  `server/src/lib/settingsStore.ts`) and run every write of
+  `schedulerSettings` through it, reading the stored value inside the queue:
+  settings.ts PUT and DELETE, checkin.ts, schedule.ts `/rests` and
+  `/available`. Keep it apart from schedule.ts's own plan queue, and re-plan
+  after the queued write, not inside it. The reviewer's script:
+  scratchpad `live/predeploy/race.mjs`.
+
+**From round 4's first attempt** (2026-12-04 22:10, cut off by the usage
+limit): only the robot tester finished. Its nine findings (R4.1 to R4.9) are
+carried into this walk's triage as they are; the robot is not walked again.
+The most damaging: R4.1, a member at UTC+13 or +14 (New Zealand in summer) is
+refused "Add time now" and new busy times, and "Fill the rest of today" is
+silently ignored, because the timezone bound in five schemas stops at 12 hours.
