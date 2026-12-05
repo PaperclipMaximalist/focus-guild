@@ -24,6 +24,17 @@ throughout the night for 3 more token resets."
 
 So: deploying the fixed version is asked for, after five walk-and-fix rounds.
 
+2026-12-04 22:28 (after the restart): "continue and finish the aforementioned
+plan first and add a feature where we have a distinct layout for laptop from
+the phone so both layouts have UI that makes sense in terms of sizing because
+the phone on on laptop is really skinny whilst laptop doesn't fit at all on
+phone."
+
+So: the plan (rounds 4 and 5, final checks, deploy) comes first. Then the
+layouts feature: a laptop layout that is not a skinny phone column, a phone
+layout where everything fits. Its deploy was not asked for in so many words:
+ask before pushing it.
+
 ## The checklist
 
 - [x] 1. Quests not showing: diagnosed (round 1, 88 findings: `round1-findings.json`, decisions: `round1-decisions.md`).
@@ -36,6 +47,7 @@ So: deploying the fixed version is asked for, after five walk-and-fix rounds.
 - [x] 3. The robot: built in (round 2) and improved in round 3 (phone first screen, honest rings, the seal moment); it stays under test in rounds 4 and 5. CHOSEN 2026-12-03 22:00: the guild courier, working name Tock (four concepts each had two critique rounds; the owner had not picked). Source and pictures: `design/mascots/tock/` (`courier.js` draws it as one SVG string: face, pose hero/cheer/stamp, rings [0..1 x3], light, headOnly; `notes.md` says how it is built and what moves; the other three finals are in `alternatives/`). STILL TO DO, after fix wave 1 is committed (MascotDock.tsx is in a fixer's hands until then): build it into the app in place of the duck (a component with moods mapped to its faces, the head-only mark below 48px, the three day rings fed by real numbers on Today, the stamp pose on a completion, reduced motion), check in pictures.
 - [ ] Final checks: server tests, client tests, typecheck, lint, production build, the data migration tried on a throwaway database, and one last regression sweep of the production build (round 5's fixes get no walk of their own otherwise).
 - [ ] Deploy: fast-forward `main` to `live-fix` and push; confirm `/health` reports the new commit and the live site loads; update DEPLOY.md, WORKLOG.md, PLAN.md and the memory notes.
+- [ ] Layouts, AFTER the deploy above (the owner: "finish the aforementioned plan first"): distinct phone and laptop layouts. Cause found: `.page` in `client/src/index.css` caps every page at 46rem (only Today is wider), and there is one switch at 1024px (`lg:`), which most pages do not even use. Step 1, read-only and already running beside round 4: survey at eight sizes, three designs, one settled plan: run `wf_69d645ee-344`, script `.../workflows/scripts/layouts-survey-and-plan-wf_69d645ee-344.js`; it writes `layouts-survey.md` and `layouts-plan.md` here. Step 2, after the deploy: build package 0 (shared pieces and the shell) alone, then the page packages at the same time; a verifier measures every page at 320, 390, 430, 768, 1024, 1280, 1440 and 1920. Step 3: checks, commit, then ASK the owner before pushing.
 - [x] Afterwards (secondary): the design-directions gallery is published, private to the owner (2026-12-04 01:22): https://claude.ai/artifact/QyPh6oY4FHNXBYDi93Ex5e (slug `c221d309-39ef-470a-88f0-cc0d9bce7031`, source in the scratchpad `d3/gallery/`). Four looks (Clear, Starlight, Daybreak, Carriage), Tock and the three robots that lost, the tells table, the guild ideas. The owner has not answered yet which look they want. Update its robot note ("on the list for this round of fixes") once Tock's stamp and phone placement are fixed.
 
 ## How to carry on after a restart
@@ -73,3 +85,4 @@ So: deploying the fixed version is asked for, after five walk-and-fix rounds.
 - 2026-12-04 03:05 final check done early: the data migration `20261203100000_rebuild_logged_minutes` tried on a private in-memory Postgres (PGlite) with rows as the old code wrote them (NULL and 0 totals, a correct total, no rows, unusable minutes: strings, negative, over a day, missing; another member's rows; a quest deleted long ago; 2000 rows on one quest). Every total came out as expected, and a second run changed nothing. Script: scratchpad `live/final/migration-trial.mjs` (run with the worktree path as its argument). Run it again only if the migration file changes.
 - 2026-12-04 about 02:55: THE COMPUTER RESTARTED (Windows went from build 26200 to 26300, so an update) and took everything down: the test stack, round 4 (run `wf_77312bfa-def`, five minutes into its walk, nothing finished) and the pre-deploy review (run `wf_137dd050-4a7`, nothing finished). Nothing was lost in the code: the tree was clean at `8532d77`. The session came back only when the owner wrote "Try again" at 22:03 the same day. (The times in the two entries above this one are about fifteen minutes late: round 4 was launched at 02:48 and the migration trial ran at 02:52.)
 - 2026-12-04 22:07 started again: database, client and API as in "How to carry on after a restart"; round 4 launched afresh as run `wf_d88e2ced-a78` (same script `live-fix-iteration-v2.js`; new args, because the zones depend on the hour: saved in the scratchpad `live/r4/args.json`); the pre-deploy review as run `wf_53164b70-bfb`. A new timer re-prompts at :17 and :47 (job `62b8b1ee`; it dies with the app, like the first one). If the computer restarts again: the same steps, and for a round cut off in its WALK phase launch it afresh with zones that are working hours at that moment; for one cut off in its FIX phase, resume it with the same args (`resumeFromRunId`), since the fixers' half-done edits are in the tree.
+- 2026-12-04 22:28 the owner asked for distinct laptop and phone layouts, after the plan. 22:40 the layouts survey-and-plan (read-only) launched beside round 4 and the pre-deploy review.
