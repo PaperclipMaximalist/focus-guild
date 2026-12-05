@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { LucideIcon } from 'lucide-react';
+import { Star, type LucideIcon } from 'lucide-react';
 
 export type ToastVariant = 'xp' | 'streak' | 'badge' | 'levelup' | 'error';
 
@@ -12,6 +12,18 @@ export interface Toast {
   variant: ToastVariant;
   /** A single inline action, e.g. Undo. Tapping it also dismisses the toast. */
   action?: { label: string; run: () => void };
+  /** Draw Tock's head stamp in place of the icon. The XP notice (a star) gets it without asking. */
+  stamp?: 'tock';
+}
+
+/**
+ * Which mark a toast shows in place of its icon: Tock's head for the XP
+ * notice after a completion (useCompleteQuest pushes it with the star), or
+ * for any toast that asks; otherwise none, and the icon draws.
+ */
+export function toastStamp(t: Pick<Toast, 'icon' | 'variant' | 'stamp'>): 'tock' | null {
+  if (t.stamp === 'tock') return 'tock';
+  return t.icon === Star && t.variant === 'xp' ? 'tock' : null;
 }
 
 interface ToastStore {

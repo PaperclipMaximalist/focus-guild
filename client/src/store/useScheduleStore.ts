@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import {
   api,
   errorText,
+  setTimingSource,
   type ScheduleBlock,
   type ScheduleResponse,
   type ScheduleEdit,
@@ -14,7 +15,13 @@ import {
   type PlanDay,
 } from '../lib/api';
 import { onPlanInputsChanged } from '../lib/planEvents';
-import { nextStop, replanNotice } from './routePlan';
+import { firstMovableAhead, nextStop, replanNotice } from './routePlan';
+import { useTimerStore } from './useTimerStore';
+
+// Contract 4: while this device's timer runs, every plan request says which
+// quest it is on, so the planner keeps that block's start (a paused session
+// still holds its block).
+setTimingSource(() => useTimerStore.getState().active?.questId ?? null);
 
 /** Wait this long after the last change before re-planning: a burst of changes makes one re-plan. */
 export const PLAN_DEBOUNCE_MS = 1000;
@@ -68,6 +75,12 @@ interface ScheduleState {
   setRests: (rests: Partial<PlanRests>) => Promise<boolean>;
   insertQuest: (questId: string) => Promise<boolean>;
   applyEdit: (edit: ScheduleEdit) => Promise<boolean>;
+  /**
+   * "Do it today" (contract 6): move the quest's first block still ahead to the
+   * front of what is left today. `message` is for a toast: "Planned today
+   * 2:15 PM", or why it could not be done.
+   */
+  doToday: (questId: string) => Promise<{ ok: boolean; message: string }>;
   /** Mark a quest finished in the plan's own copy, so its blocks read Done before the re-plan answers. */
   markQuestStatus: (questId: string, status: Quest['status']) => void;
   clearNotice: () => void;
@@ -168,6 +181,39 @@ export const useScheduleStore = create<ScheduleState>((set, get) => ({
 
   applyEdit: async (edit) => !!(await planRequest(set, () => api.schedule.edit(edit))),
 
+  doToday: async (questId) => {
+    let target = questBlockAhead(get().schedule, get().blockQuests, questId, Date.now());
+    // Nothing planned for it yet: place it first, then move what was placed.
+    if (!target) {
+      if (!(await get().insertQuest(questId))) return { ok: false, message: get().error ?? NOT_MOVED_TEXT };
+      target = questBlockAhead(get().schedule, get().blockQuests, questId, Date.now());
+    }
+    if (!target) return { ok: false, message: NO_TIME_TODAY_TEXT };
+    const now = Date.now();
+    const today = todayBlocks(get().schedule, now);
+    const first = firstMovableAhead(today, now);
+    // Already today, at the front (or on now): nothing to move.
+    if (isToday(target, now) && (!first || first.id === target.id || startMs(target) <= startMs(first))) {
+      return { ok: true, message: plannedTodayText(startMs(target)) };
+    }
+    if (noTimeToday(get())) return { ok: false, message: NO_TIME_TODAY_TEXT };
+    let edit: ScheduleEdit;
+    if (first) {
+      edit = { kind: 'reorder_block', blockId: target.id, beforeId: first.id };
+    } else {
+      const last = lastWork(today, target.id);
+      if (!last) return { ok: false, message: NO_TIME_TODAY_TEXT };
+      edit = { kind: 'reorder_block', blockId: target.id, afterId: last.id };
+    }
+    if (!(await get().applyEdit(edit))) return { ok: false, message: get().error ?? NOT_MOVED_TEXT };
+    const after = Date.now();
+    const placed = get()
+      .schedule.filter((b) => isQuestBlock(b, get().blockQuests, questId) && endMs(b) > after)
+      .sort((a, b) => startMs(a) - startMs(b))[0];
+    if (!placed || !isToday(placed, after)) return { ok: false, message: NO_TIME_TODAY_TEXT };
+    return { ok: true, message: plannedTodayText(startMs(placed)) };
+  },
+
   markQuestStatus: (questId, status) =>
     set((s) => {
       const q = s.blockQuests[questId];
@@ -185,6 +231,75 @@ export const useScheduleStore = create<ScheduleState>((set, get) => ({
 
   setActiveBlock: (id) => set({ activeBlockId: id }),
 }));
+
+// ─── Do it today (contract 6) ────────────────────────────────────────────────
+
+/** What doToday says when today cannot take the quest. "Work until …" is the Plan's own button. */
+export const NO_TIME_TODAY_TEXT = 'Today has no time left: Work until … on the Plan';
+const NOT_MOVED_TEXT = "Couldn't move it. Try again.";
+
+const startMs = (b: Pick<ScheduleBlock, 'start'>) => Date.parse(b.start);
+const endMs = (b: Pick<ScheduleBlock, 'end'>) => Date.parse(b.end);
+
+function dayBounds(now: number): [number, number] {
+  const d = new Date(now);
+  d.setHours(0, 0, 0, 0);
+  const start = d.getTime();
+  d.setDate(d.getDate() + 1);
+  return [start, d.getTime()];
+}
+
+function isToday(b: ScheduleBlock, now: number): boolean {
+  const [from, to] = dayBounds(now);
+  const s = startMs(b);
+  return s >= from && s < to;
+}
+
+function todayBlocks(schedule: ScheduleBlock[], now: number): ScheduleBlock[] {
+  return schedule.filter((b) => isToday(b, now));
+}
+
+/** A work block of the quest or of one of its steps. */
+function isQuestBlock(b: ScheduleBlock, quests: Record<string, Quest | undefined>, questId: string): boolean {
+  if (b.type !== 'work' || !b.taskId) return false;
+  return b.taskId === questId || quests[b.taskId]?.parentQuestId === questId;
+}
+
+/** The quest's first work block that has not ended (the one on now counts: it is already today). */
+function questBlockAhead(
+  schedule: ScheduleBlock[],
+  quests: Record<string, Quest | undefined>,
+  questId: string,
+  now: number,
+): ScheduleBlock | null {
+  let best: ScheduleBlock | null = null;
+  for (const b of schedule) {
+    if (!isQuestBlock(b, quests, questId) || endMs(b) <= now) continue;
+    if (!best || startMs(b) < startMs(best)) best = b;
+  }
+  return best;
+}
+
+/** Today's last work block other than `exceptId`: where a block goes when nothing ahead today can move. */
+function lastWork(today: ScheduleBlock[], exceptId: string): ScheduleBlock | null {
+  let best: ScheduleBlock | null = null;
+  for (const b of today) {
+    if (b.type !== 'work' || b.id === exceptId) continue;
+    if (!best || startMs(b) > startMs(best)) best = b;
+  }
+  return best;
+}
+
+/** The server says today holds no more time. */
+function noTimeToday(s: Pick<ScheduleState, 'summary' | 'available'>): boolean {
+  if (s.summary?.today.dayOff) return true;
+  if (s.available && s.available.minutes <= 0) return true;
+  return s.summary ? s.summary.today.availableMin <= 0 : false;
+}
+
+export function plannedTodayText(at: number): string {
+  return `Planned today ${new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
+}
 
 /** This tab holds a plan (one that never read the plan has none to re-make). */
 function hasPlan(): boolean {

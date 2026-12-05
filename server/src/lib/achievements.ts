@@ -130,7 +130,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   },
   {
     slug: 'rescue-ranger',
-    title: 'Rescue Ranger',
+    title: 'Back on Track',
     description: 'Cleared every Rescue Mode quest in a single session.',
     icon: '🚑',
     xpReward: 125,

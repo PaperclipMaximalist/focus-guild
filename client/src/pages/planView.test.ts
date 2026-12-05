@@ -5,13 +5,24 @@
 
 import { describe, expect, it } from 'vitest';
 import type { ScheduleBlock } from '../lib/api';
+import { energyWord } from '../lib/names';
 import {
   backOnText,
   blockTitle,
   busyRowsForDay,
+  categoryLabel,
+  dayProgress,
   deadlineMarks,
-  energyWord,
+  energyLimitText,
+  fillChangedNothing,
   fillNotice,
+  firstOnText,
+  isMealRow,
+  mealRowsForDay,
+  rowMeta,
+  workUntilFor,
+  workdayEndText,
+  workedLabel,
   nextWorkDay,
   planDayTabs,
   isDayOff,
@@ -166,10 +177,23 @@ describe('Fill the rest of today is honest (S3.2, X3.2)', () => {
     expect(offerFill({ schedule: [], available, quests, now: night, summary: { ...summary, openMin: 95, canFill: true, dayOff: true } })).toBeNull();
   });
 
-  it('is hidden while a quest won’t finish before its deadline', () => {
+  it('with the server’s summary it follows canFill even while a quest won’t finish (W4.5); without one it stays hidden then', () => {
     const summary = { availableMin: 540, plannedMin: 0, openMin: 300, waitingMin: 120, canFill: true };
-    expect(offerFill({ schedule: [], available, quests, now: night, summary, feasible: false })).toBeNull();
+    expect(offerFill({ schedule: [], available, quests, now: night, summary, feasible: false })).toEqual({ spare: 300 });
     expect(offerFill({ schedule: [], available, quests, now: night, feasible: false })).toBeNull();
+  });
+
+  it('shows whenever canFill is true, from the free time when openMin is 0 (W4.5)', () => {
+    // 6h 30m free, 4h planned, the energy cap holding today back.
+    const summary = { availableMin: 390, busyMin: 0, plannedMin: 240, openMin: 0, waitingMin: 130, canFill: true };
+    expect(offerFill({ schedule: [], available, quests, now: night, summary })).toEqual({ spare: 150 });
+    expect(offerFill({ schedule: [], available, quests, now: night, summary: { ...summary, plannedMin: 390 } })).toBeNull();
+  });
+
+  it('after a Fill that brought nothing in, the card hides (X4.4)', () => {
+    expect(fillChangedNothing(120, 120)).toBe(true);
+    expect(fillChangedNothing(120, 123)).toBe(true);
+    expect(fillChangedNothing(120, 150)).toBe(false);
   });
 
   it('says "keeps the rest for later days" only when work is still waiting', () => {
@@ -180,10 +204,131 @@ describe('Fill the rest of today is honest (S3.2, X3.2)', () => {
 });
 
 describe('a missed block already re-planned, or put off', () => {
-  it('reads Moved or Later, not Missed', () => {
+  it('reads Missed (quietly) when it got a new time, never Moved (S4.3); Later when put off', () => {
     const past = block('p', [9, 0], [10, 0]);
-    expect(rowStatus(past, null, NOW, 'moved', null)).toEqual({ label: 'Moved', tone: 'dim' });
+    expect(rowStatus(past, null, NOW, 'refit', null)).toEqual({ label: 'Missed', tone: 'dim' });
+    expect(rowStatus(past, null, NOW, 'missed', null)).toEqual({ label: 'Missed', tone: 'warn' });
     expect(rowStatus(past, null, NOW, 'later', null)).toEqual({ label: 'Later', tone: 'dim' });
+  });
+
+  it('a worked block reads "Worked 14m" (S4.3, contract 2)', () => {
+    const past = block('p', [9, 0], [10, 0], { workedMin: 14 });
+    expect(rowStatus(past, null, NOW, 'worked', null)).toEqual({ label: 'Worked 14m', tone: 'ok' });
+    expect(workedLabel(75)).toBe('Worked 1h 15m');
+    expect(workedLabel(undefined)).toBe('Worked');
+  });
+});
+
+describe('the header: % done (W4.3, N4.3)', () => {
+  it('is doneMin / goalMin from the server, with goalMin as the hours', () => {
+    expect(dayProgress({ doneMin: 60, goalMin: 240 }, 300)).toEqual({ hoursText: '4h of work today', pct: 25 });
+  });
+
+  it('a missed block is not done: nothing done reads 0%', () => {
+    expect(dayProgress({ doneMin: 0, goalMin: 10 }, 10)).toEqual({ hoursText: '0.2h of work today', pct: 0 });
+  });
+
+  it('shows no percentage without the server’s numbers', () => {
+    expect(dayProgress(null, 276)).toEqual({ hoursText: '4.6h of work today', pct: null });
+    expect(dayProgress({ doneMin: 30 }, 276)).toEqual({ hoursText: '4.6h of work today', pct: null });
+    expect(dayProgress({ doneMin: 0, goalMin: 0 }, 0)).toEqual({ hoursText: null, pct: null });
+  });
+});
+
+describe('why today is shorter (W4.5)', () => {
+  it('says the energy cap holds today back, in the check’s word', () => {
+    const summary = { limit: 'energy' as const, plannedMin: 240, availableMin: 420, busyMin: 30 };
+    expect(energyLimitText(summary, 3)).toBe('Energy Meh: planned 4h of 6h 30m');
+    expect(energyLimitText(summary, null)).toBe('Your energy check: planned 4h of 6h 30m');
+  });
+
+  it('says nothing for another reason, or with no summary', () => {
+    expect(energyLimitText({ limit: 'held', plannedMin: 240, availableMin: 420 }, 3)).toBeNull();
+    expect(energyLimitText({ limit: null, plannedMin: 240, availableMin: 420 }, 3)).toBeNull();
+    expect(energyLimitText(null, 3)).toBeNull();
+  });
+});
+
+describe('the Lunch row (W4.8)', () => {
+  const days = [{ date: '2026-12-03', dayOff: false, meal: { start: at(12, 30), end: at(13, 0) } }];
+  const work = [block('a', [11, 0], [12, 0]), block('b', [13, 0], [14, 0])];
+
+  it('draws the meal the planner keeps free as a dim row', () => {
+    const rows = mealRowsForDay(days, NOW, work);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ note: 'Lunch', durationMin: 30, start: at(12, 30), end: at(13, 0), taskId: null });
+    expect(isMealRow(rows[0]!)).toBe(true);
+    expect(isFixedTime(rows[0]!)).toBe(false);
+  });
+
+  it('none without a meal, on another day, on a day with no quest blocks, or under a busy time', () => {
+    expect(mealRowsForDay([{ date: '2026-12-03', dayOff: false, meal: null }], NOW, work)).toEqual([]);
+    expect(mealRowsForDay(undefined, NOW, work)).toEqual([]);
+    expect(mealRowsForDay(days, NOW + 24 * 3_600_000, work)).toEqual([]);
+    expect(mealRowsForDay(days, NOW, [])).toEqual([]);
+    const lunchMeeting = block('m', [12, 0], [13, 0], { type: 'calendar', source: 'busy', busyId: 'e', taskId: null });
+    expect(mealRowsForDay(days, NOW, [...work, lunchMeeting])).toEqual([]);
+  });
+});
+
+describe('a row’s quiet line (S4.11, Deep work only when true)', () => {
+  it('puts the deadline first, then the quest a step belongs to', () => {
+    const m = rowMeta({ parentTitle: 'Chem lab report 2', category: 'deep_work', reason: 'Due today · this finishes it', isPast: false });
+    expect(m.lead).toEqual(['Due today', 'Chem lab report 2']);
+    expect(m.category).toBe('Deep work');
+    expect(m.rest).toEqual(['this finishes it']);
+  });
+
+  it('never makes up "Deep work" for a quest with no kind', () => {
+    expect(rowMeta({ category: null, reason: 'High priority', isPast: false })).toEqual({ lead: [], category: null, rest: ['High priority'] });
+    expect(categoryLabel(undefined)).toBeNull();
+    expect(categoryLabel('comms')).toBe('Comms');
+    expect(categoryLabel('side_quest')).toBe('side quest');
+  });
+
+  it('leaves the reason out of a past block, and reads "2d late" as a deadline', () => {
+    expect(rowMeta({ parentTitle: 'Essay', reason: 'Due today', isPast: true }).lead).toEqual(['Essay']);
+    expect(rowMeta({ reason: 'Past deadline · 2d late', isPast: false }).lead).toEqual(['2d late']);
+  });
+});
+
+describe('after hours: work until when (N4.2, N4.7)', () => {
+  it('takes the planner’s suggestion for one of these quests first', () => {
+    const issues = [
+      { taskId: 'other', suggestions: [`work_until:${at(22, 0)}`] },
+      { taskId: 'mine', suggestions: [`work_until:${at(23, 0)}`] },
+    ];
+    expect(workUntilFor({ issues, taskIds: ['mine'], needMin: 10, now: NOW })?.until).toBe(Date.parse(at(23, 0)));
+    expect(workUntilFor({ issues, taskIds: ['none'], needMin: 10, now: NOW })?.until).toBe(Date.parse(at(22, 0)));
+  });
+
+  it('else long enough for the missed work, on the next quarter hour, never past today', () => {
+    const c = workUntilFor({ issues: [], taskIds: ['x'], needMin: 10, now: new Date(2026, 11, 3, 18, 4).getTime() });
+    expect(c?.until).toBe(new Date(2026, 11, 3, 18, 30).getTime());
+    expect(c?.label).toMatch(/^Work until /);
+    expect(workUntilFor({ issues: [], taskIds: ['x'], needMin: 90, now: new Date(2026, 11, 3, 23, 0).getTime() })).toBeNull();
+    expect(workUntilFor({ issues: [], taskIds: [], needMin: 0, now: NOW })).toBeNull();
+  });
+
+  it('says when the working day ended', () => {
+    expect(workdayEndText({ endHour: 18 }, null, NOW)).toMatch(/^(6:00\s?PM|18:00)$/);
+    expect(workdayEndText(null, at(17, 30), NOW)).toMatch(/^(5:30\s?PM|17:30)$/);
+    expect(workdayEndText(null, null, NOW)).toBeNull();
+  });
+});
+
+describe('"First thing <day>" (W4.6)', () => {
+  it('says where the block landed on that day', () => {
+    const sun = new Date(2026, 11, 6).getTime();
+    const plan = [
+      block('x', [9, 0], [9, 30], { start: new Date(2026, 11, 6, 9).toISOString(), end: new Date(2026, 11, 6, 9, 30).toISOString(), taskId: 'cfo' }),
+      block('y', [9, 30], [10, 0], { start: new Date(2026, 11, 6, 9, 30).toISOString(), end: new Date(2026, 11, 6, 10).toISOString(), taskId: 'other' }),
+    ];
+    expect(firstOnText(plan, { id: 'old', taskId: 'cfo' }, sun)).toMatch(/^First on Sunday (9:00\s?AM|09:00)$/);
+    expect(firstOnText(plan, { id: 'gone', taskId: 'nope' }, sun)).toBeNull();
+    // The planner kept the High quest first: it says so rather than "First on".
+    expect(firstOnText(plan, { id: 'y', taskId: 'other' }, sun, (id) => (id === 'cfo' ? 'Send CFO the numbers' : undefined)))
+      .toMatch(/^Sunday (9:30\s?AM|09:30), after Send CFO the numbers$/);
   });
 });
 

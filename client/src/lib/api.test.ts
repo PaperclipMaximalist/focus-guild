@@ -17,6 +17,7 @@ import {
   REQUEST_TIMEOUT_MS,
   SessionEndedError,
   setAuthTokenGetter,
+  setTimingSource,
   setUnauthorizedHandler,
   TIMEOUT_TEXT,
   GENERIC_ERROR_TEXT,
@@ -181,5 +182,47 @@ describe('errorText', () => {
     expect(errorText(new ApiRequestError('INVALID_LINK', 'Open the link on your iPhone again'))).toBe(
       'Open the link on your iPhone again.',
     );
+  });
+});
+
+describe('the timing hint (contract 4)', () => {
+  const plan = { schedule: [], feasibilityReport: { ok: true, issues: [] }, generatedAt: null };
+  const bodyOf = (call: number) => JSON.parse(String(fetchMock.mock.calls[call]![1]!.body)) as Record<string, unknown>;
+  const urlOf = (call: number) => String(fetchMock.mock.calls[call]![0]);
+  afterEach(() => setTimingSource(null));
+
+  it('says nothing while no timer runs (as the round 3 client did)', async () => {
+    fetchMock.mockImplementation(async () => ok(plan));
+    setTimingSource(() => null);
+    await api.schedule.get('m1');
+    await api.schedule.replan({}, 'm1');
+    expect(urlOf(0)).not.toMatch(/timing=/);
+    expect(bodyOf(1)).not.toHaveProperty('timingQuestId');
+  });
+
+  it('names the timed quest on the read and on every request that makes a plan', async () => {
+    fetchMock.mockImplementation(async () => ok(plan));
+    setTimingSource(() => 'q 1');
+    await api.schedule.get('m1');
+    expect(urlOf(0)).toMatch(/\/schedule\/m1\?tz=-?\d+&timing=q%201$/);
+    await api.schedule.replan({ fillToday: true }, 'm1');
+    await api.schedule.generate('m1');
+    await api.schedule.insert('q2', 'm1');
+    await api.schedule.edit({ kind: 'pin_block', blockId: 'b1' }, 'm1');
+    await api.schedule.setAvailable(60, 'm1');
+    for (const call of [1, 2, 3, 4, 5]) expect(bodyOf(call)).toMatchObject({ timingQuestId: 'q 1' });
+    expect(bodyOf(1)).toMatchObject({ fillToday: true });
+  });
+});
+
+describe('the energy check (PD3)', () => {
+  it('marks only a value the member chose', async () => {
+    fetchMock.mockImplementation(async () => ok({ id: 'c', energyLevel: 3, availableMinutes: 0, date: '' }));
+    await api.checkin.submit({ energyLevel: 3, availableMinutes: null }, 'm1');
+    await api.checkin.submit({ energyLevel: 4, availableMinutes: 120 }, 'm1');
+    const b0 = JSON.parse(String(fetchMock.mock.calls[0]![1]!.body)) as Record<string, unknown>;
+    const b1 = JSON.parse(String(fetchMock.mock.calls[1]![1]!.body)) as Record<string, unknown>;
+    expect(b0).toEqual({ clerkId: 'm1', energyLevel: 3, availableMinutes: null });
+    expect(b1).toEqual({ clerkId: 'm1', energyLevel: 4, availableMinutes: 120, setAvailable: true });
   });
 });

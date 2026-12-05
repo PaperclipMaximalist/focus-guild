@@ -112,7 +112,11 @@ describe('W3.2 a High quest added to a day that already has a plan', () => {
       high('cfo', { remainingMin: 30 }),
     ];
     const first = generateSchedule(tasks, [], cfg(), NOW).schedule;
-    const again = replan(first, tasks, cfg(), NOW + 2 * MIN).schedule;
+    // Two minutes into the first block, which the member is working on (round 4:
+    // a block nobody started would move whole to now, and the day with it).
+    const under = first.find((b) => b.type === 'work' && b.start <= NOW && b.end > NOW)!;
+    const worked = [{ taskId: under.taskId!, start: NOW, end: NOW + 2 * MIN }];
+    const again = replan(first, tasks, cfg(), NOW + 2 * MIN, { worked }).schedule;
     const key = (s: typeof first) => s.filter((b) => b.type === 'work' && b.start > NOW + 2 * MIN).map((b) => `${b.taskId}@${b.start}`);
     expect(key(again)).toEqual(key(first));
   });
@@ -135,7 +139,9 @@ describe('W3.2 "why this" for a High quest that sits after other work', () => {
     const tasks = [task('Expense report', { remainingMin: 60, totalMin: 60, deadline: NOW + 7 * DAY, undated: false })];
     const first = generateSchedule(tasks, [], cfg(), NOW).schedule;
     const at = NOW + 20 * MIN;
-    const { schedule } = replan(first, [...tasks, high('Send CFO the numbers', { remainingMin: 30 })], cfg(), at, { addTaskIds: ['Send CFO the numbers'] });
+    // (Under way: the member has worked on it since 9:00. Round 4: a block nobody started gives the High quest its place.)
+    const worked = [{ taskId: 'Expense report', start: NOW, end: at }];
+    const { schedule } = replan(first, [...tasks, high('Send CFO the numbers', { remainingMin: 30 })], cfg(), at, { addTaskIds: ['Send CFO the numbers'], worked });
     const cfo = schedule.find((b) => b.taskId === 'Send CFO the numbers')!;
     expect(why(cfo)).toMatch(/^High priority, after "Expense report" \(under way\)/);
   });

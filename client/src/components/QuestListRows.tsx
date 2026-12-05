@@ -1,13 +1,14 @@
 /**
- * The Quests page's other rows, beside QuestCard (the open quests' row):
+ * The Quests page's other rows, beside QuestCard (the open quests' row) and
+ * pages/QuestsDoneRow (a finished quest's row):
  *
  *   RoutineRow  a routine: tick for today, its repeat rule in words, when it next comes round
  *   LaterRow    a quest put off with "Not today": back tomorrow, or now with Bring back
- *   DoneRow     a finished quest: when it was finished, and Not done to reopen it
  *
  * Same shape as QuestCard (circle, title, one quiet line of facts, the status
  * column), so the page reads as one list in groups. Put them inside
- * `<div className="panel rows">`.
+ * `<div className="panel rows">`. The routine's 22px circle is drawn inside a
+ * 44px button (hitArea.ts, X4.7).
  */
 
 import { useState } from 'react';
@@ -15,7 +16,8 @@ import { motion } from 'framer-motion';
 import type { Quest } from '../lib/api';
 import { formatDeadline, formatHour, formatMinutes } from '../lib/formatters';
 import { describeRepeat, nextLabel, repeatsOn, todayKey } from '../lib/repeat';
-import { CalendarClock, Check, RotateCcw, Undo2 } from 'lucide-react';
+import { CalendarClock, Check, Undo2 } from 'lucide-react';
+import { HIT } from './hitArea';
 
 const rowMotion = {
   layout: true,
@@ -81,14 +83,18 @@ export function RoutineRow({
           title={done ? 'Done for today' : 'Complete for today'}
           aria-label={done ? `${quest.title}: done for today` : `Complete ${quest.title} for today`}
           aria-pressed={done}
-          className={`quest-check mt-px grid h-[22px] w-[22px] shrink-0 place-items-center rounded-full border-2 transition-colors ${done ? 'is-done' : ''}`}
-          style={
-            done
-              ? { borderColor: 'var(--color-green)', background: 'var(--color-green)', color: 'var(--color-on-primary)' }
-              : { borderColor: 'var(--color-border-strong)', color: 'var(--color-green)' }
-          }
+          className={HIT}
         >
-          <Check size={13} strokeWidth={3} className={done ? '' : 'opacity-0 transition-opacity'} aria-hidden />
+          <span
+            className={`quest-check grid h-[22px] w-[22px] place-items-center rounded-full border-2 transition-colors ${done ? 'is-done' : ''}`}
+            style={
+              done
+                ? { borderColor: 'var(--color-green)', background: 'var(--color-green)', color: 'var(--color-on-primary)' }
+                : { borderColor: 'var(--color-border-strong)', color: 'var(--color-green)' }
+            }
+          >
+            <Check size={13} strokeWidth={3} className={done ? '' : 'opacity-0 transition-opacity'} aria-hidden />
+          </span>
         </button>
         <div className="min-w-0 flex-1" onClick={onOpen} style={{ cursor: onOpen ? 'pointer' : 'default' }}>
           <RowTitle title={quest.title} onOpen={onOpen} muted={!!quest.doneToday} />
@@ -152,53 +158,6 @@ export function LaterRow({
           className="btn-quiet h-8 min-h-0 shrink-0 px-2.5 text-xs disabled:opacity-50"
         >
           <Undo2 size={13} aria-hidden /> Bring back
-        </button>
-      </div>
-    </motion.div>
-  );
-}
-
-export function DoneRow({ quest, onNotDone }: { quest: Quest; onNotDone: () => Promise<unknown> }) {
-  const [busy, setBusy] = useState(false);
-  const at = quest.completedAt ? new Date(quest.completedAt) : null;
-  const reopen = () => {
-    if (busy) return;
-    setBusy(true);
-    onNotDone().catch(() => undefined).finally(() => setBusy(false));
-  };
-  return (
-    <motion.div {...rowMotion}>
-      <div className="group flex items-start gap-3 px-3.5 py-3">
-        <span
-          className="mt-px grid h-[22px] w-[22px] shrink-0 place-items-center rounded-full border-2"
-          style={{ borderColor: 'var(--color-green)', background: 'var(--color-green)', color: 'var(--color-on-primary)' }}
-          aria-hidden
-        >
-          <Check size={13} strokeWidth={3} />
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="text-[15px] font-semibold leading-snug text-(--color-muted)">
-            <span className="sr-only">Done: </span>
-            {quest.title}
-          </div>
-          <div className="tnum mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[13px] text-(--color-muted)">
-            {at && <span>Finished {at.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>}
-            <span>{formatMinutes(quest.estimatedMinutes)}</span>
-            {quest.tags?.map((t) => (
-              <span key={t} className="opacity-80">
-                #{t}
-              </span>
-            ))}
-          </div>
-        </div>
-        <button
-          type="button"
-          onClick={reopen}
-          disabled={busy}
-          aria-label={`Mark ${quest.title} as not done`}
-          className="btn-quiet h-8 min-h-0 shrink-0 px-2.5 text-xs disabled:opacity-50"
-        >
-          <RotateCcw size={13} aria-hidden /> Not done
         </button>
       </div>
     </motion.div>

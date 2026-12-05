@@ -5,11 +5,22 @@
 import { Hono } from 'hono';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const saved: { schedulerSettings: unknown } = { schedulerSettings: null };
+const saved = vi.hoisted(() => ({
+  schedulerSettings: null as unknown,
+  /** Round 4: serve the stored value to the settings store's fresh read, slowly; off, it falls back to the request's copy. */
+  live: false,
+}));
+const pause = () => new Promise((r) => setTimeout(r, 3));
 vi.mock('../db/client.js', () => ({
   db: {
     user: {
+      findUnique: async () => {
+        if (!saved.live) return null;
+        await pause();
+        return { schedulerSettings: saved.schedulerSettings };
+      },
       update: async ({ data }: { data: { schedulerSettings: unknown } }) => {
+        if (saved.live) await pause();
         saved.schedulerSettings = data.schedulerSettings;
         return {};
       },
@@ -22,6 +33,7 @@ const replanMember = vi.fn(async (_userId: string, _tz?: number) => true);
 vi.mock('./schedule.js', () => ({ replanMember: (userId: string, tz?: number) => replanMember(userId, tz) }));
 
 const { settings, routeOwned } = await import('./settings.js');
+const { busy } = await import('./busy.js');
 
 function appFor(stored: unknown) {
   const app = new Hono();
@@ -35,6 +47,7 @@ function appFor(stored: unknown) {
 
 beforeEach(() => {
   saved.schedulerSettings = 'untouched';
+  saved.live = false;
   replanMember.mockClear();
   replanMember.mockImplementation(async () => true);
 });
@@ -138,5 +151,70 @@ describe('round 3: a save re-plans on the server and says so (S3.3, contract 3)'
     const res = await appFor({ chronotype: 'owl' }).request('/settings', { method: 'DELETE', headers: { 'X-Tz-Offset': '-60' } });
     expect(replanMember).toHaveBeenCalledWith('u1', -60);
     expect((await res.json()).data).toEqual({ overrides: {}, replanned: true });
+  });
+});
+
+describe('round 4: a save from an old tab keeps the days off (PD1)', () => {
+  const put = (stored: unknown, body: unknown) =>
+    appFor(stored).request('/settings', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+
+  it('a body with no workDays key carries the stored days over, and says so', async () => {
+    const res = await put({ workDays: [1, 2, 3, 4, 5], chronotype: 'lark' }, { chronotype: 'owl', workingHours: { startHour: 8, endHour: 17 } });
+    expect(res.status).toBe(200);
+    expect(saved.schedulerSettings).toEqual({ chronotype: 'owl', workingHours: { startHour: 8, endHour: 17 }, workDays: [1, 2, 3, 4, 5] });
+    expect((await res.json()).data.overrides).toEqual({ chronotype: 'owl', workingHours: { startHour: 8, endHour: 17 }, workDays: [1, 2, 3, 4, 5] });
+  });
+
+  it('a body that sends workDays replaces them (all seven clears the days off)', async () => {
+    await put({ workDays: [1, 2, 3, 4, 5] }, { workDays: [0, 1, 2, 3, 4, 5, 6] });
+    expect(saved.schedulerSettings).toEqual({ workDays: [0, 1, 2, 3, 4, 5, 6] });
+  });
+
+  it('with no stored days off, nothing is added', async () => {
+    await put({ chronotype: 'lark' }, { chronotype: 'owl' });
+    expect(saved.schedulerSettings).toEqual({ chronotype: 'owl' });
+  });
+});
+
+describe('round 4: a busy time and a Settings save at once both land (PD6)', () => {
+  function both() {
+    const app = new Hono();
+    // Each request carries the copy read when it started, as in the server.
+    const stale = saved.schedulerSettings;
+    app.use('*', async (c, next) => {
+      c.set('user' as never, { id: 'u1', schedulerSettings: stale } as never);
+      await next();
+    });
+    app.route('/settings', settings);
+    app.route('/busy', busy);
+    return app;
+  }
+  const json = (method: string, body: unknown) => ({ method, headers: { 'content-type': 'application/json', 'X-Tz-Offset': '480' }, body: JSON.stringify(body) });
+
+  it('in either order, ten times over: the busy time, the new hours and the days off are all kept', async () => {
+    saved.live = true;
+    for (let i = 0; i < 10; i += 1) {
+      saved.schedulerSettings = { workDays: [1, 2, 3, 4, 5], gapMin: 10 };
+      const app = both();
+      const busyReq = () => app.request('/busy', json('POST', { title: `Meet ${i}`, startMin: 600, endMin: 660, date: '2099-01-05' }));
+      const saveReq = () => app.request('/settings', json('PUT', { chronotype: 'owl' }));
+      const results = i % 2 ? await Promise.all([busyReq(), saveReq()]) : await Promise.all([saveReq(), busyReq()]);
+      for (const r of results) expect(r.status).toBe(200);
+      expect(saved.schedulerSettings).toMatchObject({ chronotype: 'owl', workDays: [1, 2, 3, 4, 5], gapMin: 10, busy: [{ title: `Meet ${i}` }] });
+    }
+  });
+
+  it('a reset at the same moment as a busy time keeps the busy time', async () => {
+    saved.live = true;
+    saved.schedulerSettings = { chronotype: 'owl' };
+    const app = both();
+    const [a, b] = await Promise.all([
+      app.request('/busy', json('POST', { startMin: 600, endMin: 660, date: '2099-01-05' })),
+      app.request('/settings', { method: 'DELETE' }),
+    ]);
+    expect(a.status).toBe(200);
+    expect(b.status).toBe(200);
+    expect(saved.schedulerSettings).toMatchObject({ busy: [{ title: 'Busy' }] });
+    expect(saved.schedulerSettings).not.toHaveProperty('chronotype');
   });
 });

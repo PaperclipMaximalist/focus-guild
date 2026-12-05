@@ -26,9 +26,12 @@
  *     something you find by hitting an error.
  *   - Ticking a step that still has open steps under it closes those too, so
  *     it asks once, in place, by changing what the row says.
+ *   - Minutes logged on open steps show ("14m focused · 46m left") and come
+ *     off what is left, on each step and in the count line (S4.7).
+ *   - A finished quest's list has no field for a new step (S4.4).
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiRequestError, MAX_QUEST_DEPTH, api, errorText, type Quest, type QuestNode, type QuestRollup } from '../lib/api';
 import { useQuestStore } from '../store/useQuestStore';
 import { useToastStore } from './toastStore';
@@ -38,6 +41,7 @@ import { parseQuickAdd, questFields } from '../lib/quickAdd';
 import { planInputsChanged } from '../lib/planEvents';
 import { formatDeadline, formatMinutes } from '../lib/formatters';
 import { lengthChoices, splitForNewStep } from './stepLength';
+import { minutesLine, treeLogged, workLeft } from './questTime';
 import { findStep, stepAsQuest } from './stepTree';
 import { CalendarDays, Check, ChevronDown, ChevronRight, CornerDownRight, Plus, TriangleAlert, X } from 'lucide-react';
 
@@ -51,13 +55,17 @@ interface Props {
   reloadKey?: number;
   /** Opens a step in the quest sheet. Without it a step's name only opens its own steps. */
   onOpenStep?: (step: Quest) => void;
+  /** The quest is finished: no field for a new step (S4.4). */
+  finished?: boolean;
+  /** Told the tree each time it loads, so the sheet can count its steps' minutes and plan. */
+  onTree?: (tree: QuestNode[], rollup: QuestRollup | undefined) => void;
 }
 
 /** How long a deleted step can still be brought back; matches the quest store's Undo. */
 // Outlasts the Undo toast (TOAST_ACTION_MS), so an Undo tapped while it shows always works.
 const UNDO_MS = 8500;
 
-export function SubQuestList({ quest, onChanged, reloadKey = 0, onOpenStep }: Props) {
+export function SubQuestList({ quest, onChanged, reloadKey = 0, onOpenStep, finished = false, onTree }: Props) {
   const { add: addQuest, update, removeWithUndo } = useQuestStore();
   const completeQuest = useCompleteQuest();
   const pushToast = useToastStore((s) => s.push);
@@ -73,6 +81,11 @@ export function SubQuestList({ quest, onChanged, reloadKey = 0, onOpenStep }: Pr
   /** Ticked or deleted a moment ago: shown that way before the server answers. */
   const [ticked, setTicked] = useState<Set<string>>(new Set());
   const [gone, setGone] = useState<Set<string>>(new Set());
+  // The latest onTree, read after a load without making the load depend on it.
+  const onTreeRef = useRef(onTree);
+  useEffect(() => {
+    onTreeRef.current = onTree;
+  }, [onTree]);
 
   const load = useCallback(
     () =>
@@ -81,6 +94,7 @@ export function SubQuestList({ quest, onChanged, reloadKey = 0, onOpenStep }: Pr
           setTree(fetched.subQuests);
           setRollup(fetched.rollup);
           setFailed(false);
+          onTreeRef.current?.(fetched.subQuests, fetched.rollup);
         },
         () => setFailed(true),
       ),
@@ -238,7 +252,15 @@ export function SubQuestList({ quest, onChanged, reloadKey = 0, onOpenStep }: Pr
   }
 
   const shown = tree.filter((n) => !gone.has(n.id));
-  const left = Math.max(0, (rollup?.estimatedMinutes ?? 0) - (rollup?.doneMinutes ?? 0));
+  // Minutes logged on open steps (and on the quest itself) come off what is left (S4.7).
+  const logged = treeLogged(shown);
+  const ownLogged = quest.actualMinutes ?? 0;
+  const left = workLeft({
+    planned: rollup?.estimatedMinutes ?? 0,
+    doneMin: rollup?.doneMinutes ?? 0,
+    loggedOpen: ownLogged + logged.open,
+  });
+  const focused = ownLogged + logged.all;
 
   return (
     <div>
@@ -248,11 +270,15 @@ export function SubQuestList({ quest, onChanged, reloadKey = 0, onOpenStep }: Pr
             {rollup.done}/{rollup.total}
           </span>{' '}
           steps complete
-          {left > 0 && (
-            <>
-              {' · '}
-              <span className="tnum">{formatMinutes(left)}</span> left
-            </>
+          {focused > 0 ? (
+            <span className="tnum">{` · ${minutesLine({ planned: left, focused, left })}`}</span>
+          ) : (
+            left > 0 && (
+              <>
+                {' · '}
+                <span className="tnum">{formatMinutes(left)}</span> left
+              </>
+            )
           )}
         </p>
       )}
@@ -278,10 +304,15 @@ export function SubQuestList({ quest, onChanged, reloadKey = 0, onOpenStep }: Pr
         ))}
       </ul>
 
-      <AddStep
-        placeholder={shown.length ? 'Add another step, e.g. Outline 1h by fri' : 'Add a first step, e.g. Outline 1h by fri'}
-        onSubmit={(title) => add(quest.id, title)}
-      />
+      {/* A finished quest takes no new steps: reopen it first (Not done). */}
+      {finished ? (
+        shown.length === 0 && <p className="py-1 text-[13px] text-(--color-muted)">No steps.</p>
+      ) : (
+        <AddStep
+          placeholder={shown.length ? 'Add another step, e.g. Outline 1h by fri' : 'Add a first step, e.g. Outline 1h by fri'}
+          onSubmit={(title) => add(quest.id, title)}
+        />
+      )}
     </div>
   );
 }
@@ -314,6 +345,14 @@ function Step(props: StepProps) {
   const deadline = node.deadline ? formatDeadline(node.deadline) : null;
   // formatDeadline words a passed deadline as "2d late".
   const late = !done && !!deadline && deadline.endsWith(' late');
+  // An open step's logged minutes, and what is left of it (S4.7).
+  const stepLogged = treeLogged([node]);
+  const stepFocused = done ? 0 : stepLogged.all;
+  const stepLeft = workLeft({
+    planned: kids.length > 0 ? node.rollup.estimatedMinutes : node.estimatedMinutes,
+    doneMin: kids.length > 0 ? node.rollup.doneMinutes : 0,
+    loggedOpen: stepLogged.open,
+  });
 
   return (
     <li>
@@ -366,6 +405,9 @@ function Step(props: StepProps) {
                   </option>
                 ))}
               </select>
+            )}
+            {stepFocused > 0 && (
+              <span>{minutesLine({ planned: stepLeft, focused: stepFocused, left: stepLeft })}</span>
             )}
             {deadline && (
               <span className="inline-flex items-center gap-1" style={late ? { color: 'var(--color-fire)' } : undefined}>

@@ -10,60 +10,151 @@
  *   "Planned today 3:35 PM"
  *   "Planned tomorrow 9:00 AM"
  *   "Planned Sat 9:00 AM (not today)"
+ *   "Added. It doesn't fit before Sun 9:00 AM: open the Plan"   (S4.6)
  *   "Added. Not planned yet"
  *
- * and, for a High quest that did not land today, says that plainly.
+ * Round 4 (W4.1, S4.6) made it say only what is true:
+ *  - a quest the plan reports as not fitting before its deadline says so,
+ *    with a link to the Plan, instead of "Not planned yet";
+ *  - "High priority, but it did not fit today" only when today really has
+ *    fewer free minutes left than the quest needs (summary.today.openMin);
+ *    otherwise the title says where it went, and when the energy check is
+ *    what holds today short, the notice says that.
  *
  * placedNotice is pure and tested in addedWhere.test.ts.
  */
 
-import type { PriorityTier } from './api';
+import type { FeasibilityIssue, PriorityTier, TodaySummary } from './api';
 import { plannedStart } from './questForm';
 import { clockFull } from './quickAdd';
-import { useScheduleStore } from '../store/useScheduleStore';
+import { PAGES } from './names';
+
+/**
+ * The plan store, loaded when a notice is due: it pulls in the app's api and
+ * native layers, which the pure notice (and its test) does not need.
+ */
+const planStore = async () => (await import('../store/useScheduleStore')).useScheduleStore;
 
 const SHORT_DAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTH = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+const daysFrom = (d: Date, now: Date) => Math.round((startOfDay(d) - startOfDay(now)) / 86_400_000);
+const clockOf = (d: Date) => clockFull(d.getHours() * 60 + d.getMinutes());
 
-/** The toast after a to-do is added: a title (where) and a quieter line (the quest, and a High quest's warning). */
-export function placedNotice(o: { planned: Date | null; title: string; priorityTier?: PriorityTier | null; now?: Date }): { title: string; sub: string } {
+/** "3:35 PM" today, "tomorrow 9:00 AM", "Sat 9:00 AM", "Mon 14 Dec 9:00 AM". */
+export function dayAndTime(d: Date, now: Date): string {
+  const diff = daysFrom(d, now);
+  const time = clockOf(d);
+  if (diff === 0) return time;
+  if (diff === 1) return `tomorrow ${time}`;
+  if (diff > 1 && diff < 7) return `${SHORT_DAY[d.getDay()]} ${time}`;
+  return `${SHORT_DAY[d.getDay()]} ${d.getDate()} ${MONTH[d.getMonth()]} ${time}`;
+}
+
+/** The text that warns about a High quest, said only when it is true. */
+export const HIGH_MISSED = 'High priority, but it did not fit today';
+/** Said when the energy check is what keeps today short. */
+export const ENERGY_HELD = 'today is held to your energy check';
+
+export interface PlacedNotice {
+  title: string;
+  sub: string;
+  /** Offer a link to the Plan (the quest does not fit: the Plan shows why and what to do). */
+  openPlan?: boolean;
+}
+
+export interface PlacedInput {
+  planned: Date | null;
+  title: string;
+  priorityTier?: PriorityTier | null;
+  /** The quest's minutes (its estimate), to tell whether today had room for it. */
+  minutes?: number | null;
+  /** Its deadline (ISO), for the "doesn't fit before" line. */
+  deadline?: string | null;
+  /** The plan reports the quest as not fitting before its deadline (feasibilityReport.issues). */
+  doesNotFit?: boolean;
+  /** Today after the re-plan, from the server's summary. Absent: say nothing about today's room. */
+  today?: Pick<TodaySummary, 'openMin' | 'limit'> | null;
+  now?: Date;
+}
+
+/** The toast after a to-do is added: a title (where), a quieter line, and whether to link to the Plan. */
+export function placedNotice(o: PlacedInput): PlacedNotice {
   const now = o.now ?? new Date();
   const high = o.priorityTier === 'HIGH';
-  const missedToday = `High priority, but it did not fit today: ${o.title}`;
-  if (!o.planned) return { title: 'Added. Not planned yet', sub: high ? missedToday : o.title };
-  const time = clockFull(o.planned.getHours() * 60 + o.planned.getMinutes());
-  const diff = Math.round((startOfDay(o.planned) - startOfDay(now)) / 86_400_000);
+  const minutes = o.minutes ?? 30;
+  const landedToday = !!o.planned && daysFrom(o.planned, now) <= 0;
+  // Only true when today, after the re-plan, has less room than the quest needs.
+  const noRoomToday = !!o.today && o.today.openMin < minutes;
+  const energyHeld = o.today?.limit === 'energy';
+  const sub = (lead?: string) => (lead ? `${lead}: ${o.title}` : o.title);
+
+  if (o.doesNotFit) {
+    const deadline = o.deadline ? new Date(o.deadline) : null;
+    const before = deadline && !Number.isNaN(deadline.getTime()) ? `before ${dayAndTime(deadline, now)}` : 'in the plan';
+    const part = o.planned ? `Part of it is planned ${landedToday ? 'today ' : ''}${dayAndTime(o.planned, now)}` : undefined;
+    return { title: `Added. It doesn't fit ${before}: open the ${PAGES.plan.label}`, sub: sub(part), openPlan: true };
+  }
+
+  // Why it is not today, when that is known and true.
+  const whyNotToday = high && noRoomToday ? HIGH_MISSED : energyHeld && !landedToday ? cap(ENERGY_HELD) : undefined;
+
+  if (!o.planned) return { title: 'Added. Not planned yet', sub: sub(whyNotToday) };
+  const time = clockOf(o.planned);
+  const diff = daysFrom(o.planned, now);
   if (diff <= 0) return { title: `Planned today ${time}`, sub: o.title };
-  const day = diff === 1 ? 'tomorrow' : diff < 7 ? SHORT_DAY[o.planned.getDay()]! : `${SHORT_DAY[o.planned.getDay()]} ${o.planned.getDate()} ${MONTH[o.planned.getMonth()]}`;
   return {
-    title: diff === 1 ? `Planned tomorrow ${time}` : `Planned ${day} ${time} (not today)`,
-    sub: high ? missedToday : o.title,
+    title: diff === 1 ? `Planned tomorrow ${time}` : `Planned ${dayAndTime(o.planned, now)} (not today)`,
+    sub: sub(whyNotToday),
   };
 }
+
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /** The store's whenPlanned (contract 4), when the build has it. */
 type WithWhenPlanned = { whenPlanned?: () => Promise<void> };
 
+/** Waits for the re-plan that follows an add (at most about five seconds). */
+async function afterPlan(questId: string, timeoutMs: number): Promise<void> {
+  const useScheduleStore = await planStore();
+  const read = () => plannedStart(useScheduleStore.getState().schedule, questId);
+  const store = useScheduleStore.getState() as unknown as WithWhenPlanned;
+  if (typeof store.whenPlanned === 'function') {
+    await Promise.race([store.whenPlanned().catch(() => undefined), sleep(timeoutMs)]);
+    return;
+  }
+  // Without whenPlanned: look until the quest shows up, or the time is up.
+  const until = Date.now() + timeoutMs;
+  while (!read() && Date.now() < until) await sleep(250);
+}
+
 /**
  * The first planned start of a quest once the plan has caught up with it, or
  * null when it is not in the plan after about five seconds.
  */
 export async function whereItLanded(questId: string, timeoutMs = 5500): Promise<Date | null> {
-  const read = () => plannedStart(useScheduleStore.getState().schedule, questId);
-  const store = useScheduleStore.getState() as unknown as WithWhenPlanned;
-  if (typeof store.whenPlanned === 'function') {
-    await Promise.race([store.whenPlanned().catch(() => undefined), sleep(timeoutMs)]);
-    return read();
-  }
-  // Without whenPlanned: look until the quest shows up, or the time is up.
-  const until = Date.now() + timeoutMs;
-  for (;;) {
-    const at = read();
-    if (at || Date.now() >= until) return at;
-    await sleep(250);
-  }
+  await afterPlan(questId, timeoutMs);
+  return plannedStart((await planStore()).getState().schedule, questId);
+}
+
+export interface Landing {
+  planned: Date | null;
+  /** The plan's report for this quest, when it does not fit before its deadline. */
+  issue: FeasibilityIssue | null;
+  /** Today after the re-plan, when the server sent its summary. */
+  today: TodaySummary | null;
+}
+
+/** Where a new quest landed, with what placedNotice needs to say why. */
+export async function landing(questId: string, timeoutMs = 5500): Promise<Landing> {
+  await afterPlan(questId, timeoutMs);
+  const s = (await planStore()).getState();
+  return {
+    planned: plannedStart(s.schedule, questId),
+    issue: s.feasibilityReport?.issues?.find((i) => i.taskId === questId) ?? null,
+    today: s.summary?.today ?? null,
+  };
 }

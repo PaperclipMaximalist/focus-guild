@@ -288,6 +288,15 @@ export interface ReplanOptions {
    * Rests, one-go quests and the longest session still hold.
    */
   fillToday?: boolean;
+  /**
+   * Where work really happened (contract 1, round 4): spans of focus or
+   * logged hours, epoch ms. The routes fill it. A block that began before
+   * now "was worked" when a span of its quest (or of a step whose root quest
+   * is that quest) overlaps [block.start, now]. Only a worked block keeps its
+   * start and leaves the part behind now as a block of its own; one nobody
+   * started moves whole to now. Absent = nothing counts as worked.
+   */
+  worked?: ReadonlyArray<{ taskId: string; start: number; end: number }>;
 }
 
 // ---------- Edits ----------

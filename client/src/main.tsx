@@ -2,10 +2,10 @@
 import './demo/boot'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { ClerkProvider } from '@clerk/clerk-react'
 import './index.css'
 import App from './App.tsx'
 import { initLine } from './lines/current'
+import { ClerkWithLook } from './ClerkWithLook'
 import { isNativeApp } from './native/platform'
 import { forgetSessionOnFirstLaunch, startNativeAuth } from './native/auth'
 import { startShell } from './native/shell'
@@ -23,22 +23,9 @@ const PUBLISHABLE_KEY = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY as string | u
 // The iOS app never mounts Clerk, key or no key: it cannot work in the
 // WebView, and the app signs in with a device token instead (native/auth.ts).
 const Root = PUBLISHABLE_KEY && !isNativeApp ? (
-  <ClerkProvider
-    publishableKey={PUBLISHABLE_KEY}
-    afterSignOutUrl="/"
-    appearance={{ variables: { colorPrimary: '#F2B33D' } }}
-    // Clerk's default greets everyone with "Welcome back!", which tells a first-time visitor they are in the wrong place.
-    localization={{
-      signIn: {
-        start: {
-          subtitle: 'First time here? Choose Sign up at the bottom.',
-          subtitleCombined: 'First time here? Enter your email to join.',
-        },
-      },
-    }}
-  >
+  <ClerkWithLook publishableKey={PUBLISHABLE_KEY}>
     <App />
-  </ClerkProvider>
+  </ClerkWithLook>
 ) : (
   <App />
 )

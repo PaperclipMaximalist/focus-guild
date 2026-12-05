@@ -11,13 +11,22 @@
  * The split matters: a "I added one quest" call hitting plan() would
  * shuffle the user's entire afternoon. reflow() preserves visual
  * continuity by treating stable blocks as additional locked blocks.
+ *
+ * Both plan a quest's open steps as one quest and cut its time into steps
+ * at the end (steps.ts foldSteps / unfoldSteps, S4.1).
  */
 
+import { buildDayInfo } from './budget.js';
 import { routinesAside, type DailyFiller } from './dailyFiller.js';
+import { explainPlan } from './explain.js';
+import { applyFloor } from './floor.js';
 import { planLate } from './late.js';
 import { plan } from './planner.js';
-import { reflow } from './reflow.js';
+import { reflow, type ReflowCarry } from './reflow.js';
+import { foldBlock, foldSteps, unfoldSteps, type StepFold } from './steps.js';
 import type { Block, Schedule, SchedulerResult, Task, UserConfig, ReplanOptions } from './types.js';
+
+const MS_PER_MIN = 60_000;
 
 const shortfall = (r: SchedulerResult) => r.feasibilityReport.issues.reduce((m, i) => m + i.shortfallMin, 0);
 
@@ -61,14 +70,18 @@ export function generateSchedule(
   /** The user's routines, so untimed ones can step aside for a deadline. */
   routines?: readonly DailyFiller[],
 ): SchedulerResult {
+  const { tasks: folded, fold } = foldSteps(tasks);
   // Late quests are planned first, not left out (late.ts).
-  tasks = planLate(tasks, fixedBlocks, config, now);
-  const build = (fixed: Block[]) => plan({ tasks, fixedBlocks: fixed, lockedBlocks: [], config, now });
-  const fresh = aroundRoutines(build(fixedBlocks), fixedBlocks, routines, tasks, config, now, build);
+  const late = planLate(folded, fixedBlocks, config, now);
+  const build = (fixed: Block[]) => plan({ tasks: late, fixedBlocks: fixed, lockedBlocks: [], config, now });
+  const fresh = aroundRoutines(build(fixedBlocks), fixedBlocks, routines, late, config, now, build);
   // With packing, a fresh plan is settled the way a replan is (see replan
   // below), so that the first replan after it, with nothing changed, keeps it.
-  if (config.gapMin === undefined && !config.fillDays) return fresh;
-  return replan(fresh.schedule, tasks, config, now, routines ? { routines } : {});
+  const carry: ReflowCarry = { underWay: new Set() };
+  const settled = config.gapMin === undefined && !config.fillDays
+    ? { result: fresh, tasks: late }
+    : replanFolded(fresh.schedule, late, config, now, routines ? { routines } : {}, carry);
+  return unfold(settled.result, fold, new Map(), tasks, settled.tasks, config, now, carry.underWay);
 }
 
 /**
@@ -87,11 +100,34 @@ export function replan(
   now: number,
   options: ReplanOptions = {},
 ): SchedulerResult {
+  const { tasks: folded, fold } = foldSteps(tasks);
+  if (!fold.groups.size) return replanFolded(currentSchedule, tasks, config, now, options).result;
+  const original = new Map(currentSchedule.filter((b) => b.taskId).map((b) => [b.id, b.taskId!]));
+  const to = (id: string) => fold.toFolded.get(id) ?? id;
+  const mapped: ReplanOptions = {
+    ...options,
+    ...(options.addTaskIds ? { addTaskIds: options.addTaskIds.map(to) } : {}),
+    ...(options.worked ? { worked: options.worked.map((s) => ({ ...s, taskId: to(s.taskId) })) } : {}),
+  };
+  const carry: ReflowCarry = { underWay: new Set() };
+  const settled = replanFolded(currentSchedule.map((b) => foldBlock(b, fold)), folded, config, now, mapped, carry);
+  return unfold(settled.result, fold, original, tasks, settled.tasks, config, now, carry.underWay);
+}
+
+/** replan's work, on tasks whose steps may be folded. Also gives the tasks as planned (late ones with their stand-in deadlines). */
+function replanFolded(
+  currentSchedule: Schedule,
+  tasks: Task[],
+  config: UserConfig,
+  now: number,
+  options: ReplanOptions = {},
+  carry: ReflowCarry = { underWay: new Set() },
+): { result: SchedulerResult; tasks: Task[] } {
   // Late quests are planned first, not left out (late.ts). Room is judged
   // around what can't move (calendar, busy times, routines, pins), so the
   // same inputs give the same stand-in deadlines on every replan.
   tasks = planLate(tasks, currentSchedule.filter((b) => b.type === 'fixed' || b.locked), config, now);
-  const flow = (blocks: Block[]) => reflow(blocks, tasks, config, now, options);
+  const flow = (blocks: Block[]) => reflow(blocks, tasks, config, now, options, carry);
   const once = (blocks: Schedule) => aroundRoutines(flow(blocks), blocks, options.routines, tasks, config, now, flow);
   let result = once(currentSchedule);
   // With packing (a fixed gap, filled days: what the app runs with), one pass
@@ -108,7 +144,51 @@ export function replan(
       result = again;
     }
   }
-  return result;
+  return { result, tasks };
+}
+
+/**
+ * Cut the folded quests' time back into steps (steps.ts unfoldSteps), then
+ * hold the plan to the five-minute floor and write its reasons again for the
+ * steps, at the quest's level (S4.9).
+ */
+function unfold(
+  result: SchedulerResult,
+  fold: StepFold,
+  original: ReadonlyMap<string, string>,
+  tasks: Task[],
+  planned: Task[],
+  config: UserConfig,
+  clock: number,
+  held: ReadonlySet<string>,
+): SchedulerResult {
+  if (!fold.groups.size) return result;
+  const now = Math.ceil(clock / MS_PER_MIN) * MS_PER_MIN;
+  const taken = new Set(result.schedule.map((b) => b.id));
+  let n = 0;
+  const mint = (piece: Omit<Block, 'id'>): Block => {
+    let id = `blk-s${(n += 1)}`;
+    while (taken.has(id)) id = `blk-s${(n += 1)}`;
+    taken.add(id);
+    return { ...piece, id };
+  };
+  const cut = unfoldSteps(result.schedule, fold, original, now, mint, held, result.feasibilityReport.issues);
+  // The steps as planned: a late quest's steps are late, with its stand-in deadline.
+  const byId = new Map(planned.map((t) => [t.id, t]));
+  const real = tasks.map((t) => {
+    const src = byId.get(fold.toFolded.get(t.id) ?? t.id);
+    return src ? { ...t, deadline: src.deadline, ...(src.late ? { late: true } : {}) } : t;
+  });
+  const ahead = cut.schedule.filter((b) => b.end > now);
+  const behind = cut.schedule.filter((b) => b.end <= now);
+  const days = buildDayInfo(config, now, ahead.filter((b) => b.type === 'fixed' || b.locked));
+  const floored = applyFloor(ahead, real, cut.issues, now, days, (b) => held.has(b.id));
+  const explained = explainPlan(floored.blocks, real, days, floored.issues, config, now, held);
+  const issues = floored.issues;
+  return {
+    schedule: [...behind, ...explained].sort((a, b) => a.start - b.start || a.end - b.end),
+    feasibilityReport: { ok: issues.length === 0, issues },
+  };
 }
 
 /** The blocks ahead of `now`, where they are: enough to tell two plans apart. */

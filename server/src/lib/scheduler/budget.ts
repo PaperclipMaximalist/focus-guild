@@ -57,6 +57,12 @@ export interface DayInfo {
   freeMinutes: number;
   /** Pre-existing immovable blocks landing on this day (fixed + locked). */
   immovableThisDay: Block[];
+  /**
+   * The half hour kept free for a meal this day (config.mealGap), when one is
+   * kept (contract 3, round 4: the routes send it as days[].meal, and the Plan
+   * draws a dim "Lunch" row there).
+   */
+  meal?: { start: number; end: number };
 }
 
 export interface DayBudget {
@@ -163,9 +169,9 @@ export function buildDayInfo(
         }
       }
     }
-    if (config.mealGap && !crossesMidnight(config.workingHours)) {
-      keepMealFree(free, todayImmov, midnight, wStart, wEnd, config.mealGap, (config.gapMin ?? 0) * MS_PER_MIN);
-    }
+    const meal = config.mealGap && !crossesMidnight(config.workingHours)
+      ? keepMealFree(free, todayImmov, midnight, wStart, wEnd, config.mealGap, (config.gapMin ?? 0) * MS_PER_MIN)
+      : null;
 
     const freeMinutes = free.reduce((s, iv) => s + (iv.end - iv.start) / MS_PER_MIN, 0);
     out.push({
@@ -173,6 +179,7 @@ export function buildDayInfo(
       workStart: wStart, workEnd: wEnd,
       freeIntervals: free, freeMinutes,
       immovableThisDay: todayImmov,
+      ...(meal ? { meal } : {}),
     });
   }
   return out;
@@ -182,9 +189,10 @@ export function buildDayInfo(
  * Take the meal out of a day's free time. A day of quests from 9 to 6 was
  * planned straight through midday: a third of simulated people had no half
  * hour without a quest between 11:30 and 14:00 on such a day. Nothing is
- * taken when the span is mostly gone or outside quest hours, or when
- * something that isn't quest work already breaks it (a class, a lunch
- * date, a routine). The meal sits as near the middle of the span as the
+ * taken when the span is mostly gone or outside quest hours, or when a meal
+ * is already in it (a lunch date, a "Lunch" routine). A class or a gym
+ * routine is not a meal (S4.8): a student with Gym at 12:00 and a lecture at
+ * 13:00 went from 8 AM to 3 PM without one. The meal sits as near the middle of the span as the
  * day allows, so a replan finds the same half hour between its kept blocks.
  * With a fixed gap, the meal is the gap as well: the free time between two
  * kept blocks is already short a gap at either end, and a 35-minute hole
@@ -200,34 +208,46 @@ function keepMealFree(
   wEnd: number,
   meal: { fromHour: number; toHour: number; minutes: number },
   gap = 0,
-): void {
+): { start: number; end: number } | null {
   const len = meal.minutes * MS_PER_MIN;
   const spanStart = userHourUtc(midnight, meal.fromHour);
   const spanEnd = userHourUtc(midnight, meal.toHour);
   const from = Math.max(spanStart, wStart);
   const to = Math.min(spanEnd, wEnd);
-  if (len <= 0 || to - from < 2 * len) return;
-  const busy = immovable.reduce(
-    (m, b) => (b.type === 'work' ? m : m + Math.max(0, Math.min(b.end, to) - Math.max(b.start, from))),
+  if (len <= 0 || to - from < 2 * len) return null;
+  const eating = immovable.reduce(
+    (m, b) => (b.type === 'work' || !isMealBlock(b) ? m : m + Math.max(0, Math.min(b.end, to) - Math.max(b.start, from))),
     0,
   );
-  if (busy >= len) return;
+  if (eating >= len) return null;
 
   const ideal = spanStart + (spanEnd - spanStart - len) / 2;
   let best: { i: number; start: number } | null = null;
+  // The gap is shared only with work: beside a class or a routine the meal
+  // stays out of it (it read "Lunch 11:35–12:05" over a gym at 12:00).
+  const fixedEndsAt = (t: number) =>
+    immovable.some((b) => b.type !== 'work' && b.end <= t && t - b.end <= (TRANSITION_MIN + 1) * MS_PER_MIN);
+  const fixedStartsAt = (t: number) => immovable.some((b) => b.type !== 'work' && Math.abs(b.start - t) <= MS_PER_MIN);
   for (let i = 0; i < free.length; i += 1) {
-    const lo = Math.max(free[i]!.start - gap, from);
-    const hi = Math.min(free[i]!.end + gap, to) - len;
+    const lo = Math.max(free[i]!.start - (fixedEndsAt(free[i]!.start) ? 0 : gap), from);
+    const hi = Math.min(free[i]!.end + (fixedStartsAt(free[i]!.end) ? 0 : gap), to) - len;
     if (hi < lo) continue;
     const start = Math.min(hi, Math.max(lo, ideal));
     if (!best || Math.abs(start - ideal) < Math.abs(best.start - ideal)) best = { i, start };
   }
-  if (!best) return;
+  if (!best) return null;
   const iv = free[best.i]!;
   const parts: FreeInterval[] = [];
   if (best.start > iv.start) parts.push({ ...iv, end: best.start });
   if (best.start + len < iv.end) parts.push({ ...iv, start: best.start + len });
   free.splice(best.i, 1, ...parts);
+  return { start: best.start, end: best.start + len };
+}
+
+/** A fixed block that is itself a meal: a lunch date, a "Dinner" routine. */
+const MEAL_WORDS = /\b(lunch|meal|dinner|breakfast|brunch|eat|eating|food)\b/i;
+export function isMealBlock(b: Pick<Block, 'note'>): boolean {
+  return MEAL_WORDS.test(b.note ?? '');
 }
 
 /**

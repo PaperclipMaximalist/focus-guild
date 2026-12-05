@@ -25,6 +25,21 @@ export function StatsRow() {
   const completed = useQuestStore((s) => s.completed);
   const quests = useQuestStore((s) => s.quests);
   const user = useUserStore((s) => s.user);
+  // Never zeros while the lists load (S4.10): grey bars in the same places until both have.
+  const ready = useQuestStore((s) => s.loaded && s.completedLoaded);
+
+  if (!ready || !user) {
+    return (
+      <div className="panel grid grid-cols-4 px-1 py-3.5 lg:grid-cols-2 lg:gap-y-4 lg:px-2 lg:py-4" aria-busy="true" aria-label="Your numbers: loading">
+        {[0, 1, 2, 3].map((i) => (
+          <div key={i} className="px-2 text-center lg:text-left">
+            <div className="skeleton mx-auto h-5 w-8 lg:mx-0" />
+            <div className="skeleton mx-auto mt-1.5 h-3 w-14 lg:mx-0" />
+          </div>
+        ))}
+      </div>
+    );
+  }
 
   const today = toLocalDateStr(new Date());
   const weekStart = startOfWeekStr();

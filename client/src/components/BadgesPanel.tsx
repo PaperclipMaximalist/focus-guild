@@ -22,6 +22,20 @@ export function BadgesPanel() {
   });
   const preview = ordered.slice(0, 9);
 
+  // Not "0 of 14" before the trophies have loaded (S4.10): the grid's shape in grey.
+  if (!loaded) {
+    return (
+      <div className="panel p-4" aria-busy="true" aria-label={`${PAGES.trophies.label}: loading`}>
+        <h2 className="section-label">{PAGES.trophies.label}</h2>
+        <div className="mt-2.5 grid grid-cols-3 gap-2">
+          {preview.map((b) => (
+            <div key={b.slug} className="skeleton h-[62px] rounded-lg" />
+          ))}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="panel p-4">
       <div className="flex items-center justify-between gap-1.5">

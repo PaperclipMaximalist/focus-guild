@@ -19,11 +19,21 @@
  * "Not today" puts the quest off until tomorrow; its toast has Undo, and a
  * quest already put off shows "Bring back" instead. The store re-plans after
  * either (planInputsChanged).
+ *
+ * Round 4:
+ *   - Under the title, its time: "14m focused · 3h 46m left" once time is
+ *     logged on it or its steps (S4.7), and when the plan holds it ("Planned
+ *     Sun 11:00 AM", "No time planned"; W4.6). Not planned today, it offers
+ *     "Do it today" in place of "Not today" (useScheduleStore doToday,
+ *     round 4 contract 6), with the store's message in a toast.
+ *   - A finished quest says so ("Finished today 12:06 PM · 2h 30m focused")
+ *     and offers "Not done" (reopenQuest) instead of Start, Complete and the
+ *     new-step field (S4.4).
  */
 
-import { useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { ApiRequestError, aiApi, aiFeatures, api, errorText, type Quest, type XPEventDTO } from '../lib/api';
+import { ApiRequestError, aiApi, aiFeatures, api, errorText, type Quest, type QuestNode, type QuestRollup, type XPEventDTO } from '../lib/api';
 import { isPutOff } from '../lib/questState';
 import { planInputsChanged } from '../lib/planEvents';
 import { isConsentDeclined } from '../lib/aiConsent';
@@ -34,12 +44,14 @@ import { backDay, questFacts } from './questWords';
 import { sfxStart } from '../lib/sfx';
 import { useCompleteQuest } from '../lib/useCompleteQuest';
 import { useToastStore } from './toastStore';
-import { formatDeadline, formatDeadlineExact, formatMinutes } from '../lib/formatters';
+import { formatDeadline, formatDeadlineExact } from '../lib/formatters';
+import { finishedLine, minutesLine, plannedWhen, treeIds, treeLogged, workLeft } from './questTime';
+import { reopenQuest } from './reopenQuest';
 import { SubQuestList } from './SubQuestList';
 import { findStep, stepAsQuest } from './stepTree';
 import { QuestModal } from './QuestModal';
 import { useDialog } from '../lib/useDialog';
-import { ArrowLeft, CalendarClock, Check, Pencil, Play, Timer, Trash2, TriangleAlert, Undo2, WandSparkles, X } from 'lucide-react';
+import { ArrowLeft, CalendarCheck, CalendarClock, Check, Pencil, Play, RotateCcw, Timer, Trash2, TriangleAlert, Undo2, WandSparkles, X } from 'lucide-react';
 
 interface Props {
   open: boolean;
@@ -74,6 +86,9 @@ export function QuestDetail({ open, quest: parentQuest, onClose, onEdit, onCompl
   const timerRunning = useTimerStore((s) => !!s.active);
   // The plan's days and which are off (round3 contract 2), for "back Monday".
   const planDays = useScheduleStore((s) => s.days);
+  // When the plan holds this quest (W4.6). Nothing is said until the plan has loaded.
+  const schedule = useScheduleStore((s) => s.schedule);
+  const planLoaded = useScheduleStore((s) => s.loaded);
 
   const [xpEvents, setXpEvents] = useState<XPEventDTO[]>([]);
   const [loading, setLoading] = useState(false);
@@ -91,6 +106,14 @@ export function QuestDetail({ open, quest: parentQuest, onClose, onEdit, onCompl
   const [trail, setTrail] = useState<Quest[]>([]);
   /** The step being edited in the editor over this sheet. */
   const [editingStep, setEditingStep] = useState<Quest | null>(null);
+  /** What the steps list last read: its ids and minutes, for the time and planned lines. */
+  const [stepInfo, setStepInfo] = useState<{ questId: string; ids: string[]; loggedAll: number; loggedOpen: number; doneMin: number } | null>(null);
+  const [reopening, setReopening] = useState(false);
+  const [movingToday, setMovingToday] = useState(false);
+  const onTree = useCallback((questId: string, tree: QuestNode[], rollup: QuestRollup | undefined) => {
+    const logged = treeLogged(tree);
+    setStepInfo({ questId, ids: treeIds(tree), loggedAll: logged.all, loggedOpen: logged.open, doneMin: rollup?.doneMinutes ?? 0 });
+  }, []);
 
   // A new quest (or a step picked from a list) starts the sheet afresh.
   const sheetKey = open && parentQuest ? `${parentQuest.id}:${initialStep?.id ?? ''}` : null;
@@ -104,6 +127,12 @@ export function QuestDetail({ open, quest: parentQuest, onClose, onEdit, onCompl
   const quest: Quest | null = trail.length > 0 ? trail[trail.length - 1]! : parentQuest;
   const isStep = trail.length > 0;
   const backTo = trail.length > 1 ? trail[trail.length - 2]! : parentQuest;
+  const steps = stepInfo && quest && stepInfo.questId === quest.id ? stepInfo : null;
+  // The quest's own blocks and its steps' blocks.
+  const planned = useMemo(
+    () => (quest ? plannedWhen(schedule, new Set([quest.id, ...(steps?.ids ?? [])])) : null),
+    [schedule, quest, steps],
+  );
 
   // Load the XP history on open; the steps load themselves. "Loading…" is set
   // while rendering, keyed on which quest is open, so a reopen shows it again.
@@ -125,6 +154,12 @@ export function QuestDetail({ open, quest: parentQuest, onClose, onEdit, onCompl
     return () => {
       live = false;
     };
+  }, [open]);
+  // The planned line needs the plan: read it (a read, never a new plan) when no page has yet.
+  useEffect(() => {
+    if (!open) return;
+    const s = useScheduleStore.getState();
+    if (!s.loaded && !s.loading) void s.fetch();
   }, [open]);
   useEffect(() => {
     if (!openId) return;
@@ -264,6 +299,41 @@ export function QuestDetail({ open, quest: parentQuest, onClose, onEdit, onCompl
     }
   };
 
+  // A finished quest (or step) back on the list; the sheet stays open on it, now open (S4.4).
+  const handleNotDone = async () => {
+    if (reopening) return;
+    setReopening(true);
+    try {
+      const ok = await reopenQuest(quest.id, quest.title);
+      if (ok && isStep) {
+        setStepsKey((k) => k + 1);
+        await refreshTrail();
+      }
+    } finally {
+      setReopening(false);
+    }
+  };
+
+  // First in what is left of today (W4.6): the plan store moves its first block ahead.
+  const handleDoToday = async () => {
+    if (movingToday) return;
+    setMovingToday(true);
+    try {
+      // The store finds the quest's first block ahead, its steps' included (contract 6).
+      const r = await useScheduleStore.getState().doToday(quest.id);
+      pushToast({
+        icon: r.ok ? CalendarCheck : TriangleAlert,
+        title: r.ok ? 'On today’s plan' : "Couldn't fit it today",
+        sub: r.message,
+        variant: r.ok ? 'xp' : 'error',
+      });
+    } catch (e) {
+      pushToast({ icon: TriangleAlert, title: "Couldn't move it to today", sub: errorText(e), variant: 'error' });
+    } finally {
+      setMovingToday(false);
+    }
+  };
+
   const handleComplete = async () => {
     try {
       if (isStep) {
@@ -306,6 +376,23 @@ export function QuestDetail({ open, quest: parentQuest, onClose, onEdit, onCompl
   const totalXP = xpEvents.reduce((s, e) => s + e.amount, 0);
 
   const now = new Date();
+  const finished = quest.status === 'COMPLETE';
+  const hourLog = quest.estimatedMinutes === 0;
+  // Its length, less what is finished and logged (S4.7).
+  const plannedMin = quest.rolledUpMinutes ?? quest.estimatedMinutes;
+  const ownLogged = quest.actualMinutes ?? 0;
+  const timeLine = finished
+    ? null
+    : minutesLine({
+        planned: plannedMin,
+        focused: ownLogged + (steps?.loggedAll ?? 0),
+        left: workLeft({ planned: plannedMin, doneMin: steps?.doneMin ?? 0, loggedOpen: ownLogged + (steps?.loggedOpen ?? 0) }),
+      });
+  // "Planned …" once the plan has loaded; hour logs have nothing to plan.
+  const plannedLine = !finished && !hourLog && planLoaded && planned ? planned.text : null;
+  // Open, a main quest, and nothing of it ahead today: Do it today in place of Not today (W4.6).
+  const offerToday =
+    !finished && !hourLog && !isStep && !quest.isRecurring && !isPutOff(quest) && planLoaded && !!planned && (planned.kind === 'later' || planned.kind === 'none');
   const deadlineLine = !quest.deadline
     ? 'No deadline'
     : new Date(quest.deadline) < now
@@ -366,13 +453,28 @@ export function QuestDetail({ open, quest: parentQuest, onClose, onEdit, onCompl
                 >
                   {quest.title}
                 </h2>
-                <p className="text-xs mt-1" style={{ color: 'var(--color-muted)' }}>
-                  {isStep && 'Step · '}
-                  {isPutOff(quest) && `Back ${backDay(planDays)} · `}
-                  {formatMinutes(quest.rolledUpMinutes ?? quest.estimatedMinutes)}
-                  {` · ${deadlineLine}`}
-                  {quest.category && ` · ${CATEGORY_LABEL[quest.category] ?? quest.category}`}
-                </p>
+                {finished ? (
+                  <p className="tnum text-xs mt-1 font-semibold" style={{ color: 'var(--color-green)' }}>
+                    {isStep && 'Step · '}
+                    {finishedLine(quest, now)}
+                  </p>
+                ) : (
+                  <p className="tnum text-xs mt-1" style={{ color: 'var(--color-muted)' }}>
+                    {isStep && 'Step · '}
+                    {isPutOff(quest) && `Back ${backDay(planDays)} · `}
+                    {timeLine}
+                    {` · ${deadlineLine}`}
+                    {quest.category && ` · ${CATEGORY_LABEL[quest.category] ?? quest.category}`}
+                  </p>
+                )}
+                {plannedLine && (
+                  <p
+                    className="tnum mt-1 inline-flex items-center gap-1 text-xs font-medium"
+                    style={{ color: planned?.kind === 'none' ? 'var(--color-gold)' : 'var(--color-muted)' }}
+                  >
+                    <CalendarClock size={12} aria-hidden /> {plannedLine}
+                  </p>
+                )}
               </div>
               <button
                 type="button"
@@ -405,8 +507,8 @@ export function QuestDetail({ open, quest: parentQuest, onClose, onEdit, onCompl
               </div>
             )}
 
-            {/* Sub-quests */}
-            <section className="mb-5">
+            {/* Sub-quests; a finished quest that never had steps leaves the section out. */}
+            <section className="mb-5" hidden={finished && !!steps && steps.ids.length === 0}>
               <div className="flex items-center justify-between mb-2">
                 <h3
                   className="text-xs uppercase font-bold tracking-wide"
@@ -516,7 +618,14 @@ export function QuestDetail({ open, quest: parentQuest, onClose, onEdit, onCompl
                 </div>
               )}
 
-              <SubQuestList quest={quest} reloadKey={stepsKey} onChanged={stepsChanged} onOpenStep={openStep} />
+              <SubQuestList
+                quest={quest}
+                reloadKey={stepsKey}
+                onChanged={stepsChanged}
+                onOpenStep={openStep}
+                finished={finished}
+                onTree={(tree, rollup) => onTree(quest.id, tree, rollup)}
+              />
             </section>
 
             {/* XP history */}
@@ -568,21 +677,32 @@ export function QuestDetail({ open, quest: parentQuest, onClose, onEdit, onCompl
             */}
             <div className="flex flex-col gap-2 pt-3 border-t" style={{ borderColor: 'var(--color-border)' }}>
               <div className="flex flex-col gap-2 sm:flex-row">
-                {quest.status !== 'COMPLETE' && (
-                  <button type="button" onClick={handleStart} className="btn-primary w-full sm:flex-1">
-                    {timerRunning ? (
-                      <><Timer size={15} aria-hidden /> Open timer</>
-                    ) : (
-                      <><Play size={15} aria-hidden /> Start</>
-                    )}
+                {finished ? (
+                  // Finished: the one thing to do is take it back (S4.4).
+                  <button type="button" onClick={() => void handleNotDone()} disabled={reopening} className="btn-quiet w-full sm:flex-1 disabled:opacity-50">
+                    <RotateCcw size={15} aria-hidden /> Not done
                   </button>
+                ) : (
+                  <>
+                    <button type="button" onClick={handleStart} className="btn-primary w-full sm:flex-1">
+                      {timerRunning ? (
+                        <><Timer size={15} aria-hidden /> Open timer</>
+                      ) : (
+                        <><Play size={15} aria-hidden /> Start</>
+                      )}
+                    </button>
+                    <button type="button" onClick={handleComplete} className="btn-quiet w-full sm:flex-1">
+                      <Check size={15} strokeWidth={2.5} aria-hidden style={{ color: 'var(--color-green)' }} /> Complete
+                    </button>
+                  </>
                 )}
-                <button type="button" onClick={handleComplete} className="btn-quiet w-full sm:flex-1">
-                  <Check size={15} strokeWidth={2.5} aria-hidden style={{ color: 'var(--color-green)' }} /> Complete
-                </button>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                {!quest.isRecurring && !isStep && quest.status !== 'COMPLETE' && (
+                {offerToday ? (
+                  <button type="button" onClick={() => void handleDoToday()} disabled={movingToday} className="btn-quiet disabled:opacity-50">
+                    <CalendarCheck size={15} aria-hidden /> Do it today
+                  </button>
+                ) : !quest.isRecurring && !isStep && !finished && (
                   isPutOff(quest) ? (
                     <button type="button" onClick={() => void handleBringBack(quest.id, quest.title)} className="btn-quiet">
                       <Undo2 size={15} aria-hidden /> Bring back

@@ -20,6 +20,7 @@ import { unloggedMinutes, useTimerStore } from '../store/useTimerStore';
 import { useScheduleStore } from '../store/useScheduleStore';
 import { useQuestStore } from '../store/useQuestStore';
 import { useToastStore } from './toastStore';
+import { duckReact } from '../store/useMascotStore';
 import { Check, Clock, Minus, Pause, Play, Trash2 } from 'lucide-react';
 import { useArmed } from '../lib/useArmed';
 import { useNotificationsOff } from '../native/notify';
@@ -109,7 +110,11 @@ export function FocusTimer({ open, onClose, onComplete }: Props) {
       if (logged === false) return;
       stop();
       onClose();
-      if (logged > 0) pushToast({ icon: Clock, title: `${logged} min saved`, sub: `Logged on ${title}`, variant: 'xp' });
+      if (logged > 0) {
+        pushToast({ icon: Clock, title: `${logged} min saved`, sub: `Logged on ${title}`, variant: 'xp' });
+        // Time saved, nothing finished: Tock's time line, never the seal (contract 9).
+        duckReact('timeLogged');
+      }
     } finally {
       setCompleting(false);
     }

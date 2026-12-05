@@ -96,6 +96,48 @@ function tzOffset(): number {
   return new Date().getTimezoneOffset();
 }
 
+/**
+ * The quest this device's focus timer is running on, if any (contract 4 of
+ * round 4). Registered by the plan store, so this file need not know the
+ * timer. Sent with every plan request: the planner then treats that quest's
+ * block as worked and keeps its start, instead of moving it whole to now.
+ */
+let _timingSource: (() => string | null | undefined) | null = null;
+
+export function setTimingSource(fn: (() => string | null | undefined) | null): void {
+  _timingSource = fn;
+}
+
+function timingQuestId(): string | null {
+  try {
+    return _timingSource?.() || null;
+  } catch {
+    return null;
+  }
+}
+
+/** `{ timingQuestId }` while the timer runs, else nothing: spread into a plan request's body. */
+function timingBody(): { timingQuestId?: string } {
+  const id = timingQuestId();
+  return id ? { timingQuestId: id } : {};
+}
+
+/** The energy check's body: `setAvailable: true` only with a value the member chose (PD3). */
+export function checkinBody(
+  clerkId: string,
+  input: { energyLevel: number; availableMinutes: number | null },
+): { clerkId: string; energyLevel: number; availableMinutes: number | null; setAvailable?: true } {
+  return input.availableMinutes === null
+    ? { clerkId, energyLevel: input.energyLevel, availableMinutes: null }
+    : { clerkId, energyLevel: input.energyLevel, availableMinutes: input.availableMinutes, setAvailable: true };
+}
+
+/** `&timing=<questId>` while the timer runs, for GET /schedule. */
+function timingQuery(): string {
+  const id = timingQuestId();
+  return id ? `&timing=${encodeURIComponent(id)}` : '';
+}
+
 interface ApiSuccess<T> { success: true; data: T }
 interface ApiError    { success: false; error: { code: string; message: string } }
 type ApiResponse<T> = ApiSuccess<T> | ApiError;
@@ -655,24 +697,30 @@ export const api = {
   busy: {
     list: () => request<{ entries: BusyEntry[] }>('/busy'),
     add: (entry: BusyEntryInput) =>
-      request<BusyEntry>('/busy', { method: 'POST', body: JSON.stringify(entry) }),
+      // The timing hint rides along: the busy add re-plans (round 4, contract 4).
+      request<BusyEntry>('/busy', { method: 'POST', body: JSON.stringify({ ...entry, ...timingBody() }) }),
     remove: (id: string) => request<null>(`/busy/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   },
   checkin: {
     today: (clerkId = getCurrentClerkId()) =>
       request<CheckIn | null>(`/checkin/today/${clerkId}`),
-    /** `availableMinutes: null` saves the energy level only: the time available stays as it is. */
+    /**
+     * `availableMinutes: null` saves the energy level only: the time available
+     * stays as it is. A number is a value the member chose on the slider, so it
+     * goes with `setAvailable: true` (PD3): only then does the server move
+     * today's end of work.
+     */
     submit: (input: { energyLevel: number; availableMinutes: number | null }, clerkId = getCurrentClerkId()) =>
-      request<CheckIn>('/checkin', { method: 'POST', body: JSON.stringify({ clerkId, ...input }) }),
+      request<CheckIn>('/checkin', { method: 'POST', body: JSON.stringify(checkinBody(clerkId, input)) }),
   },
   schedule: {
     generate: (clerkId = getCurrentClerkId()) =>
       request<ScheduleResponse>('/schedule/generate', {
         method: 'POST',
-        body: JSON.stringify({ clerkId, tzOffsetMin: tzOffset() }),
+        body: JSON.stringify({ clerkId, tzOffsetMin: tzOffset(), ...timingBody() }),
       }),
     get: (clerkId = getCurrentClerkId()) =>
-      request<ScheduleResponse>(`/schedule/${clerkId}?tz=${tzOffset()}`),
+      request<ScheduleResponse>(`/schedule/${clerkId}?tz=${tzOffset()}${timingQuery()}`),
     /** The gap between quests and the long break, from the Route's menu. Reroutes. */
     setRests: (rests: Partial<PlanRests>, clerkId = getCurrentClerkId()) =>
       request<ScheduleResponse>(`/schedule/${clerkId}/rests`, {
@@ -683,24 +731,24 @@ export const api = {
     setAvailable: (minutes: number | null, clerkId = getCurrentClerkId()) =>
       request<ScheduleResponse>(`/schedule/${clerkId}/available`, {
         method: 'POST',
-        body: JSON.stringify({ minutes, tzOffsetMin: tzOffset() }),
+        body: JSON.stringify({ minutes, tzOffsetMin: tzOffset(), ...timingBody() }),
       }),
     /** `fillToday`: also fill today's free time ("Fill the rest of today"). */
     replan: (opts: { fillToday?: boolean } = {}, clerkId = getCurrentClerkId()) =>
       request<ScheduleResponse>(`/schedule/${clerkId}/replan`, {
         method: 'POST',
-        body: JSON.stringify({ tzOffsetMin: tzOffset(), ...(opts.fillToday ? { fillToday: true } : {}) }),
+        body: JSON.stringify({ tzOffsetMin: tzOffset(), ...(opts.fillToday ? { fillToday: true } : {}), ...timingBody() }),
       }),
     edit: (edit: ScheduleEdit, clerkId = getCurrentClerkId()) =>
       request<ScheduleResponse>(`/schedule/${clerkId}/edit`, {
         method: 'POST',
-        body: JSON.stringify({ edit, tzOffsetMin: tzOffset() }),
+        body: JSON.stringify({ edit, tzOffsetMin: tzOffset(), ...timingBody() }),
       }),
     /** Place one quest into the schedule incrementally. */
     insert: (questId: string, clerkId = getCurrentClerkId()) =>
       request<ScheduleResponse>(`/schedule/${clerkId}/insert/${questId}`, {
         method: 'POST',
-        body: JSON.stringify({ tzOffsetMin: tzOffset() }),
+        body: JSON.stringify({ tzOffsetMin: tzOffset(), ...timingBody() }),
       }),
     /** Sampled energy-meter trace across today's working hours. */
     energy: (clerkId = getCurrentClerkId()) =>
@@ -1025,6 +1073,8 @@ export interface ScheduleBlock {
   note: string | null;
   /** Plain-language "why now" for work blocks, e.g. "Due tomorrow · this finishes it" (48 characters at most). */
   reason?: string | null;
+  /** Minutes of its quest's logged or timed work inside this block, for past and under-way work blocks (round 4). */
+  workedMin?: number;
 }
 
 export interface FeasibilityIssue {
@@ -1046,6 +1096,8 @@ export interface AvailableTime {
   set: boolean;
   /** When the window starts (ISO): the work start while it is still ahead, else now. */
   from?: string;
+  /** Busy, calendar and fixed minutes inside the window. `minutes` still counts the whole window. */
+  busyMin?: number;
 }
 
 /** The server's own count of today (todaySummary.ts): what the Plan's free-time card reads. */
@@ -1059,12 +1111,22 @@ export interface TodaySummary {
   canFill: boolean;
   /** Minutes of focus and hours logged today, in the member's day. */
   loggedMin?: number;
+  /** Busy, calendar and fixed minutes inside today's window. */
+  busyMin?: number;
+  /** Quests finished today (at their estimate, or their logged minutes if more) plus minutes logged on open quests. Passed time never counts. */
+  doneMin?: number;
+  /** `doneMin` plus the work planned ahead today: "N% done" is doneMin / goalMin. */
+  goalMin?: number;
+  /** Why today holds fewer minutes than its free time: the energy cap, or a held day. */
+  limit?: 'energy' | 'held' | null;
 }
 
 export interface PlanDay {
   /** Local `YYYY-MM-DD`. */
   date: string;
   dayOff: boolean;
+  /** The meal break the planner keeps free that day (ISO), if any. */
+  meal?: { start: string; end: string } | null;
 }
 
 export interface ScheduleResponse {

@@ -17,8 +17,9 @@
  *   - with `fillDays`, a day takes the next day's blocks while it has room;
  *     without it a block only ever moves to a later day, when its own is full.
  *
- * The order is the plan's own (or the one a drag gave it), with one exception:
- * a block that would miss its deadline by waiting its turn goes first. With
+ * The order is the plan's own (or the one a drag gave it), with two exceptions:
+ * a block that would miss its deadline by waiting its turn goes first, and a
+ * day after the one under way opens with its late and High work (W4.7). With
  * `rotate`, a block that would follow one of its own quest gives way to the
  * next in line of another quest, if one fits. A quest done in one go
  * (`Task.oneGo`) is never cut: it waits for a stretch that holds all of it.
@@ -27,8 +28,9 @@
  * toward the run of work a break is measured from.
  */
 
-import { WHOLE_TASK_MAX_MIN, type DayInfo } from './budget.js';
+import { TRANSITION_MIN, WHOLE_TASK_MAX_MIN, type DayInfo } from './budget.js';
 import type { ConstructedDay } from './constructor.js';
+import { tierRank } from './planner.js';
 import type { Block, Task, UserConfig } from './types.js';
 
 const MS_PER_MIN = 60_000;
@@ -51,6 +53,13 @@ const DEADLINE_SPARE_SHARE = 0.5;
 const DEADLINE_SPARE_MIN = 60;
 /** Work between long breaks when the config doesn't say. */
 export const DEFAULT_BREAK_EVERY_MIN = 120;
+/**
+ * The shortest piece of a quest worth putting between two fixed blocks (a
+ * routine and a lecture), unless it is all of a small quest (S4.8): a
+ * 15-minute crumb of a 3-hour problem set between Gym and a lecture is no
+ * sitting.
+ */
+export const SQUEEZED_PIECE_MIN = 25;
 
 type Work = Omit<Block, 'id'>;
 
@@ -64,6 +73,13 @@ export interface PackOptions {
   /** Minutes of quest work already behind `now` with no long pause in them. */
   runBefore?: number;
   now?: number;
+  /**
+   * High quests that had nothing today when the replan began (reflow's "High
+   * first"): on the day under way they go before work that can wait (W4.1).
+   * Only these: a High quest already in today's plan keeps the order the
+   * member gave the day (a drag to the top of today stays there).
+   */
+  firstToday?: ReadonlySet<string>;
 }
 
 export function packDays(
@@ -133,8 +149,35 @@ export function packDays(
      * between its two sittings and the second fell off the end of the day.
      */
     const lastChance = (due: number) => (days.slice(i + 1).some((d) => d.workStart < due) ? due : Math.min(due, day.workEnd));
+    /**
+     * A day the member is not in yet opens with its late and High work, not an
+     * "easy start" on something with no deadline (W4.7): the morning after a
+     * late report read "review vendor contract, 9:00", the report at 9:35.
+     * (The day under way keeps the order it has, except that High work goes
+     * before work that can wait for another day: W4.1.)
+     */
+    const opensPressing = options.now === undefined || day.workStart > options.now;
+    const pressing = (it: Item) => {
+      const t = taskOf(it.b);
+      return !!t && (!!t.late || tierRank(t) === 2);
+    };
+    /** A High quest reflow is putting first today (it had nothing today when the replan began). */
+    const goesFirst = (it: Item) => !!options.firstToday?.has(it.b.taskId!);
+    const isHigh = (it: Item) => {
+      const t = taskOf(it.b);
+      return !!t && tierRank(t) === 2;
+    };
+    /** Work that could wait for another day: not late, not High, not due by the end of this one. */
+    const canWaitHere = (it: Item) => !pressing(it) && lastChance(dueOf(it.b)) > day.workEnd;
+    const fixedHere = day.immovableThisDay.filter((b) => b.type !== 'work');
 
     for (const iv of day.freeIntervals) {
+      // Between two fixed blocks (a routine, then a lecture): only a real
+      // sitting, or all of a small quest, goes there (S4.8).
+      const squeezed =
+        fixedHere.some((b) => b.end <= iv.start && iv.start - b.end <= (TRANSITION_MIN + 1) * MS_PER_MIN) &&
+        fixedHere.some((b) => b.start >= iv.end && b.start - iv.end <= MS_PER_MIN);
+      const leastHere = (b: Work) => (squeezed && !whole(b) ? Math.max(needOf(b), SQUEEZED_PIECE_MIN * MS_PER_MIN) : needOf(b));
       // Work already in place before this stretch (a pin, the sitting under way) is part of the run.
       // Does this stretch open exactly one gap after such a block? Then a break
       // due at once starts when that block ends, not a gap later.
@@ -155,8 +198,23 @@ export function packDays(
       // so one awkward block doesn't leave the end of a stretch empty.
       const passed = new Set<Item>();
       for (let guard = 0; guard < 1000; guard += 1) {
-        const fits = (it: Item) => Math.max(cursor, startOf(it.b)) + needOf(it.b) <= iv.end;
-        const ready = queue.filter((it) => !passed.has(it) && mayTake(it) && fits(it));
+        const fits = (it: Item) => leastHere(it.b) <= lengthOf(it.b) && Math.max(cursor, startOf(it.b)) + leastHere(it.b) <= iv.end;
+        const fitting = queue.filter((it) => !passed.has(it) && mayTake(it) && fits(it));
+        if (!fitting.length) break;
+        // A High quest that doesn't fit what is left of this stretch, and does
+        // fit a later one today, holds back work that can wait (W4.1): a
+        // 16-minute gap before lunch went to "review vendor contract", and the
+        // urgent invoice came after it.
+        // (The day under way only: it depends on nothing but the plan, so a
+        // re-plan of this plan lays it out the same way.)
+        const highLater = !opensPressing && queue.some(
+          (it) =>
+            isHigh(it) &&
+            it.home <= i &&
+            !fitting.includes(it) &&
+            day.freeIntervals.some((later) => later.start >= iv.end && Math.min(later.end, dueOf(it.b)) - Math.max(later.start, startOf(it.b)) >= needOf(it.b)),
+        );
+        const ready = highLater ? fitting.filter((it) => !canWaitHere(it)) : fitting;
         if (!ready.length) break;
 
         // The next in order, unless work due soon is running out of room to spare:
@@ -191,12 +249,24 @@ export function packDays(
             const other = ready.find((it) => it.b.taskId !== lastTask);
             if (other) pick = other;
           }
+          // Late and High work first on a day not yet begun (W4.7): the day's
+          // first block, and after it any other late or High quest waiting.
+          if (opensPressing && !pressing(pick) && !pressed) {
+            const first = lastTask === null
+              ? ready.find((it) => pressing(it) && it.home <= i)
+              : ready.find((it) => pressing(it) && it.home <= i && it.b.taskId !== lastTask);
+            if (first) pick = first;
+          } else if (!opensPressing && canWaitHere(pick) && !pressed) {
+            // The day under way: High work before work that can wait (W4.1).
+            const first = ready.find((it) => goesFirst(it) && it.home <= i && it.b.taskId !== lastTask);
+            if (first) pick = first;
+          }
         }
 
         const b = pick.b;
         const len = lengthOf(b);
         const due = dueOf(b);
-        const first = needOf(b);
+        const first = leastHere(b);
         const piece = pieceOf(b);
         let start = Math.max(cursor, startOf(b));
         // Straight on from a block of the same quest, with no break between:

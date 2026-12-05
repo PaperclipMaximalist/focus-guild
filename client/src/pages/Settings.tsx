@@ -59,6 +59,7 @@ import {
   knownOverrides,
   mergeConfig,
   normalizeOverrides,
+  settingsBody,
   box,
   sameValue,
   toggleDay,
@@ -158,6 +159,8 @@ export default function Settings() {
   const [serverReplanned] = useState(() => box(false));
   // Counts saves, so the answer for an older save cannot speak for a newer one.
   const [saveSeq] = useState(() => box(0));
+  // The defaults, for the save: it always sends workDays (PD1).
+  const [defaultsBox] = useState(() => box<SchedulerConfigShape | null>(null));
   // "Plan updated" only once a re-plan has answered (S3.3).
   const [planUpdated, setPlanUpdated] = useState(false);
 
@@ -166,7 +169,8 @@ export default function Settings() {
       initial: {},
       save: async (v) => {
         saveSeq.set(saveSeq.get() + 1);
-        const r = await api.settings.save(v);
+        // Always with workDays, all seven when none is off (PD1).
+        const r = await api.settings.save(settingsBody(defaultsBox.get(), v));
         serverReplanned.set(r?.replanned === true);
       },
       same: sameValue,
@@ -194,6 +198,7 @@ export default function Settings() {
       .get()
       .then(({ defaults, overrides }) => {
         setDefaults(defaults);
+        defaultsBox.set(defaults);
         // Old persisted overrides may carry legacy keys (weights, breakPolicy)
         // — keep only the fields this UI knows so we never re-save dead knobs.
         const known = knownOverrides(overrides);
@@ -202,7 +207,7 @@ export default function Settings() {
       })
       .catch((e: unknown) => setLoadError(errorText(e)))
       .finally(() => setLoaded(true));
-  }, [saver]);
+  }, [saver, defaultsBox]);
 
   useEffect(() => {
     load();
@@ -556,6 +561,11 @@ function ExperienceSection() {
       <p className="text-xs mb-2 px-1" style={{ color: 'var(--color-muted)' }}>
         Saved instantly, on this device only.
       </p>
+      {/* The looks are called Lines (Night Line, Ring Line…): say plainly that they are themes (N4.11). */}
+      <div className="px-1">
+        <h3 className="text-sm font-semibold text-(--color-text)">Look (theme)</h3>
+        <p className="text-xs text-(--color-muted)">The colours and style of the whole app.</p>
+      </div>
       <LinePicker />
       <Toggle
         label="Scenery"

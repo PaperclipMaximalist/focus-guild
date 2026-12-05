@@ -32,6 +32,13 @@ export interface UserScheduleState {
   insights?: PlanInsights;
   /** The quests as last planned, for the plan's summary of today ("Fill the rest of today"). */
   tasks?: Task[];
+  /**
+   * The clock offset (`getTimezoneOffset()`) the plan was made in (X4.1,
+   * round 4). A member who opens the app in another zone gets a plan made
+   * again for that zone's day. Unknown (a plan read back after a restart)
+   * counts as made in another zone.
+   */
+  planTz?: number;
 }
 
 const stateByUserId = new Map<string, UserScheduleState>();

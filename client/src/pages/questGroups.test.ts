@@ -137,14 +137,17 @@ describe('By priority (W3.2)', () => {
   });
 });
 
-describe('questsCountLine (W3.9)', () => {
-  it('names the parts rather than folding them into one number', () => {
+describe('questsCountLine (W3.9, round 4)', () => {
+  it('counts every open quest, then names the parts', () => {
     expect(questsCountLine({ late: 0, active: 9, routines: 1, later: 2, done: 1, open: 12, all: 13 })).toBe(
-      "9 on today's list · 2 later · 1 routine · 1 done",
+      '11 open · 2 later · 1 routine · 1 done',
     );
     expect(questsCountLine({ late: 2, active: 1, routines: 3, later: 0, done: 0, open: 6, all: 6 })).toBe(
-      "1 on today's list · 2 late · 3 routines",
+      '3 open · 2 late · 3 routines',
     );
+  });
+  it('says when nothing is open', () => {
+    expect(questsCountLine({ late: 0, active: 0, routines: 0, later: 0, done: 4, open: 0, all: 4 })).toBe('Nothing open · 4 done');
   });
 });
 

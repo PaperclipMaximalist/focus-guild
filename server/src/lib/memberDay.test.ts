@@ -8,6 +8,7 @@ import {
   planRoundTick,
   tzHint,
   tzOf,
+  TZ_OFFSET,
 } from './memberDay.js';
 
 const PST = 480; // getTimezoneOffset() in Pacific standard time
@@ -151,5 +152,17 @@ describe('fuel check: pickTodaysCheckIn', () => {
       { id: 'y', createdAt: new Date('2026-11-12T02:00:00Z') },
     ];
     expect(pickTodaysCheckIn(rows, now)?.id).toBe('later');
+  });
+});
+
+describe('TZ_OFFSET: the one body schema for an offset (round 4, X4.2, R4.1)', () => {
+  it('takes every offset a browser reports, UTC+14 (-840) to UTC-12 (720), as parseTz does', () => {
+    for (const v of [-840, -780, -765, -720, -330, 0, 300, 480, 720, 840]) {
+      expect(TZ_OFFSET.safeParse(v).success, String(v)).toBe(true);
+      expect(parseTz(v)).toBe(v);
+    }
+  });
+  it('refuses past 14 hours either way, and what is not a whole number', () => {
+    for (const v of [-841, 841, 12.5, '480', null]) expect(TZ_OFFSET.safeParse(v).success, String(v)).toBe(false);
   });
 });

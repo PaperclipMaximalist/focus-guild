@@ -38,6 +38,10 @@ function quests(now: number): QuestLike[] {
 const future = (s: Block[], from: number) =>
   s.filter((b) => b.type === 'work' && b.start >= from).map((b) => `${b.taskId}@${new Date(b.start).toISOString().slice(11, 16)}-${new Date(b.end).toISOString().slice(11, 16)}`);
 
+/** The focus spans of a member who followed the plan up to `now` (ReplanOptions.worked). */
+const spansBefore = (s: Block[], now: number) =>
+  s.filter((b) => b.type === 'work' && b.taskId && b.start < now).map((b) => ({ taskId: b.taskId!, start: b.start, end: Math.min(b.end, now) }));
+
 /** Minutes of `id` the plan had before `now`: what a member who followed it has logged. */
 const workedBefore = (s: Block[], id: string, now: number) =>
   s.filter((b) => b.type === 'work' && b.taskId === id && b.start < now).reduce((m, b) => m + (Math.min(b.end, now) - b.start) / MIN, 0);
@@ -51,14 +55,15 @@ describe('the same inputs give the same plan (WD7)', () => {
       const tasksAt = (now: number, plan: Block[]) =>
         questsToTasks(quests(t0).map((q) => ({ ...q, actualMinutes: Math.round(workedBefore(plan, q.id, now)) })), {}, now, tz, null, cfg.workingHours);
       const first = generateSchedule(tasksAt(t0, []), [], cfg, t0).schedule;
-      const second = replan(first, tasksAt(at(9, 12), first), cfg, at(9, 12)).schedule;
-      const third = replan(second, tasksAt(at(9, 44), first), cfg, at(9, 44)).schedule;
+      // (Round 4: the routes hand the planner where work happened; a block worked keeps its place.)
+      const second = replan(first, tasksAt(at(9, 12), first), cfg, at(9, 12), { worked: spansBefore(first, at(9, 12)) }).schedule;
+      const third = replan(second, tasksAt(at(9, 44), first), cfg, at(9, 44), { worked: spansBefore(first, at(9, 44)) }).schedule;
       expect(future(second, at(9, 12) + MIN)).toEqual(future(first, at(9, 12) + MIN));
       expect(future(third, at(9, 44) + MIN)).toEqual(future(first, at(9, 44) + MIN));
     });
   }
 
-  it('with nothing logged, the stops keep their order: the minutes not logged go after them', () => {
+  it('with nothing logged, the sitting nobody started moves whole to now and the stops keep their order (round 4)', () => {
     const t0 = at(9, 6);
     const cfg = getUserConfig({ schedulerSettings: {} }, tz);
     // Since round 3 (W3.2) the High quest "prep slides" opens the day. Due at
@@ -70,9 +75,19 @@ describe('the same inputs give the same plan (WD7)', () => {
     const tasks = questsToTasks(list, {}, t0, tz, null, cfg.workingHours);
     const first = generateSchedule(tasks, [], cfg, t0).schedule;
     const third = replan(replan(first, tasks, cfg, at(9, 12)).schedule, tasks, cfg, at(9, 44)).schedule;
-    // A sitting with 12 minutes left is kept, not dropped and placed again elsewhere.
-    const order = (s: Block[]) => s.filter((b) => b.type === 'work' && b.start > at(9, 44) && b.start < at(15, 30)).map((b) => b.taskId);
-    expect(order(third)).toEqual(order(first));
+    // Round 4 (W4.2): nothing was logged, so the first sitting was never begun.
+    // It is not kept as "12 minutes left": it starts at now with its whole
+    // length, and the stops after it keep their order.
+    const firstStop = first.filter((b) => b.type === 'work' && b.start >= t0).sort((a, b) => a.start - b.start)[0]!;
+    const opening = third.filter((b) => b.type === 'work' && b.end > at(9, 44)).sort((a, b) => a.start - b.start)[0]!;
+    expect(opening.taskId).toBe(firstStop.taskId);
+    expect(opening.start).toBe(at(9, 44));
+    expect(opening.end - opening.start).toBe(firstStop.end - firstStop.start);
+    // No part of it is left behind now as a block of its own (X4.3).
+    expect(third.some((b) => b.type === 'work' && b.end <= at(9, 44) && b.end > t0)).toBe(false);
+    const order = (s: Block[], from: number, n: number) =>
+      [...new Set(s.filter((b) => b.type === 'work' && b.start >= from).sort((a, b) => a.start - b.start).map((b) => b.taskId))].slice(0, n);
+    expect(order(third, at(9, 44), 4)).toEqual(order(first, t0, 4));
   });
 
   it('the order quests are handed in does not change the plan', () => {

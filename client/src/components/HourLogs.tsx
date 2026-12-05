@@ -148,7 +148,7 @@ export function HourLogs({ onEdit }: { onEdit: (quest: Quest) => void }) {
         <h2 className="section-label flex-1">Hour logs</h2>
         {!naming && (
           <button type="button" onClick={() => setNaming(true)} className="btn-quiet h-8 min-h-0 px-2.5 text-xs">
-            <Plus size={14} aria-hidden /> New log
+            <Plus size={14} aria-hidden /> New hour log
           </button>
         )}
       </div>
@@ -321,13 +321,12 @@ function HourLogSheet({
     setSaving(true);
     try {
       // One key per entry, the same on a retry (round3 contract 9).
-      const input: Parameters<typeof api.quests.logHours>[1] & { idempotencyKey?: string } = {
+      const result = await api.quests.logHours(log.id, {
         minutes,
         note: note.trim() || undefined,
         date,
         idempotencyKey: entryKey,
-      };
-      const result = await api.quests.logHours(log.id, input);
+      });
       setEntries((prev) => (prev ? [result.entry, ...prev.filter((e) => e.id !== result.entry.id)].sort((a, b) => b.at.localeCompare(a.at)) : prev));
       setLength('');
       setNote('');
@@ -335,7 +334,8 @@ function HourLogSheet({
       // Tock's focus ring counts it until the next plan read (round3 contract 6).
       window.dispatchEvent(new CustomEvent('fg:focus-logged', { detail: { minutes } }));
       applyXPGain(result.totalXP, result.newStreak, result.newMultiplier);
-      duckReact('questDone');
+      // Time written down, nothing finished: Tock's time line, not the seal (S4.13, contract 9).
+      duckReact('timeLogged');
       pushToast({
         icon: Star,
         title: result.xpAwarded > 0 ? `+${result.xpAwarded} XP` : 'Written down',

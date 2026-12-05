@@ -12,6 +12,7 @@ import {
   mergeConfig,
   normalizeOverrides,
   sameValue,
+  settingsBody,
   toggleDay,
   type PlannerOverrides,
   type SaveState,
@@ -295,5 +296,20 @@ describe('settings form: "Plan updated" only when a re-plan answered (S3.3)', ()
   it('the bar’s words', () => {
     expect(savedText(true)).toBe('Saved. Plan updated.');
     expect(savedText(false)).toBe('Saved.');
+  });
+});
+
+describe('settingsBody: a save always says which days are on (PD1)', () => {
+  it('sends all seven days when none is off, so clearing a day off reaches the server', () => {
+    expect(settingsBody(DEFAULTS, {})).toEqual({ workDays: [0, 1, 2, 3, 4, 5, 6] });
+    expect(settingsBody(null, { chronotype: 'owl' })).toEqual({ chronotype: 'owl', workDays: [0, 1, 2, 3, 4, 5, 6] });
+  });
+
+  it('keeps the member’s own days, cleaned', () => {
+    expect(settingsBody(DEFAULTS, { workDays: [5, 1, 2, 3, 4] })).toEqual({ workDays: [1, 2, 3, 4, 5] });
+  });
+
+  it('falls back to the server’s default week when it has one', () => {
+    expect(settingsBody({ ...DEFAULTS, workDays: [1, 2, 3, 4, 5] } as never, {})).toEqual({ workDays: [1, 2, 3, 4, 5] });
   });
 });

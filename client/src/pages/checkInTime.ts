@@ -8,6 +8,10 @@
  * work start while it is still ahead, else now) and runs for the minutes.
  * Untouched, the check saves no time at all: only the energy level, and the
  * working hours stay.
+ *
+ * The shown minutes are never rounded (the Plan's slider shows them the same
+ * way, N4.8), and the busy part of the window is said in the same line:
+ * "49m, 30m of it busy, from now until 6:00 PM".
  */
 
 import type { AvailableTime, BusyEntry, CheckIn } from '../lib/api';
@@ -48,7 +52,9 @@ export interface CheckInWindow {
   endMs: number;
   /** True when the window starts now rather than later today. */
   fromNow: boolean;
-  /** "9h, 9:00 AM to 6:00 PM", "3h, from now until 4:18 PM", or "none". */
+  /** Busy, calendar and fixed minutes inside the window. */
+  busyMin: number;
+  /** "9h, 9:00 AM to 6:00 PM", "3h, 1h of it busy, from now until 4:18 PM", or "none". */
   label: string;
   /** What the check sends as availableMinutes: null (untouched) keeps the working hours. */
   save: number | null;
@@ -56,13 +62,16 @@ export interface CheckInWindow {
 
 /**
  * The window the check shows and the value it saves, from one place.
- * `picked` is null until the member moves the slider.
+ * `picked` is null until the member moves the slider. The busy minutes are the
+ * server's (`available.busyMin`, which also counts calendar events) while the
+ * window is the plan's own, else counted from `busyEntries`.
  */
 export function checkInWindow(
   picked: number | null,
-  available: Pick<AvailableTime, 'minutes' | 'until' | 'from'> | null | undefined,
+  available: Pick<AvailableTime, 'minutes' | 'until' | 'from' | 'busyMin'> | null | undefined,
   today: Pick<CheckIn, 'availableMinutes'> | null | undefined,
   now: number,
+  busyEntries: Array<Pick<BusyEntry, 'date' | 'days' | 'startMin' | 'endMin'>> = [],
 ): CheckInWindow {
   const minutes = checkInMinutes(picked, available, today);
   const from = available?.from ? Date.parse(available.from) : NaN;
@@ -70,6 +79,7 @@ export function checkInWindow(
   let startMs: number;
   let endMs: number;
   let shown = minutes;
+  const plansOwn = picked === null && !!available && Number.isFinite(until);
   if (picked === null && available && Number.isFinite(until)) {
     // Untouched: the plan's own window, word for word the Plan's.
     shown = Math.max(0, Math.round(available.minutes));
@@ -82,13 +92,22 @@ export function checkInWindow(
   }
 
   const fromNow = startMs - now < NOW_SLACK_MS;
+  const counted =
+    shown <= 0
+      ? 0
+      : plansOwn && typeof available?.busyMin === 'number'
+        ? available.busyMin
+        : busyMinutesIn(busyEntries, startMs, endMs);
+  const busyMin = Math.max(0, Math.min(shown, Math.round(counted)));
+  const busy = busyOfWindowText(busyMin);
+  const head = busy ? `${spellMinutes(shown)}, ${busy}` : spellMinutes(shown);
   const label =
     shown <= 0
       ? 'none'
       : fromNow
-        ? `${spellMinutes(shown)}, from now until ${clock(endMs)}`
-        : `${spellMinutes(shown)}, ${clock(startMs)} to ${clock(endMs)}`;
-  return { minutes, startMs, endMs, fromNow, label, save: picked === null ? null : minutes };
+        ? `${head}, from now until ${clock(endMs)}`
+        : `${head}, ${clock(startMs)} to ${clock(endMs)}`;
+  return { minutes, startMs, endMs, fromNow, busyMin, label, save: picked === null ? null : minutes };
 }
 
 /** Minutes of the window taken by busy entries (meetings, classes) on the window's day. */

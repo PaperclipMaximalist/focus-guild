@@ -11,6 +11,10 @@ vi.hoisted(() => {
   (globalThis as { window?: unknown }).window = new EventTarget();
 });
 
+// The timer, as the plan store reads it (the real one loads the iPhone plugins).
+const timer = vi.hoisted(() => ({ active: null as { questId: string } | null }));
+vi.mock('./useTimerStore', () => ({ useTimerStore: { getState: () => timer } }));
+
 vi.mock('../lib/api', () => ({
   api: {
     schedule: {
@@ -23,12 +27,13 @@ vi.mock('../lib/api', () => ({
       edit: vi.fn(),
     },
   },
+  setTimingSource: vi.fn(),
   errorText: (e: unknown) => (e instanceof Error && e.message.startsWith('PLAIN:') ? e.message.slice(6) : 'Something went wrong. Try again.'),
 }));
 
-import { api, type ScheduleResponse } from '../lib/api';
+import { api, setTimingSource, type ScheduleResponse } from '../lib/api';
 import { planInputsChanged } from '../lib/planEvents';
-import { PLAN_DEBOUNCE_MS, useScheduleStore } from './useScheduleStore';
+import { NO_TIME_TODAY_TEXT, PLAN_DEBOUNCE_MS, plannedTodayText, useScheduleStore } from './useScheduleStore';
 
 const plan = (blocks: number, generatedAt = new Date().toISOString()): ScheduleResponse => ({
   schedule: Array.from({ length: blocks }, (_, i) => ({
@@ -46,6 +51,9 @@ const plan = (blocks: number, generatedAt = new Date().toISOString()): ScheduleR
   available: { minutes: 240, until: new Date(Date.now() + 240 * 60_000).toISOString(), set: true },
   generatedAt,
 });
+
+// Read before any test clears the mocks: the store registers it on import.
+const timingSource = vi.mocked(setTimingSource).mock.calls[0]?.[0];
 
 const get = vi.mocked(api.schedule.get);
 const replan = vi.mocked(api.schedule.replan);
@@ -200,5 +208,119 @@ describe('markQuestStatus', () => {
     expect(useScheduleStore.getState().blockQuests.q1?.status).toBe('COMPLETE');
     useScheduleStore.getState().markQuestStatus('missing', 'COMPLETE');
     expect(useScheduleStore.getState().blockQuests.missing).toBeUndefined();
+  });
+});
+
+describe('the timing hint (contract 4)', () => {
+  it('registers the running timer’s quest as the timing source', () => {
+    const source = timingSource;
+    expect(source).toBeTypeOf('function');
+    timer.active = null;
+    expect(source!()).toBeNull();
+    timer.active = { questId: 'q7' };
+    expect(source!()).toBe('q7');
+    timer.active = null;
+  });
+});
+
+describe('doToday (contract 6)', () => {
+  const MIN = 60_000;
+  /** A work block `fromNow` minutes ahead, `len` long. */
+  const block = (id: string, taskId: string, fromNow: number, len = 30, extra: Record<string, unknown> = {}) => ({
+    id,
+    taskId,
+    start: new Date(Date.now() + fromNow * MIN).toISOString(),
+    end: new Date(Date.now() + (fromNow + len) * MIN).toISOString(),
+    durationMin: len,
+    type: 'work' as const,
+    locked: false,
+    note: null,
+    ...extra,
+  });
+  const edit = vi.mocked(api.schedule.edit);
+  const insert = vi.mocked(api.schedule.insert);
+  const summary = (availableMin: number) => ({
+    today: { dayOff: false, availableMin, plannedMin: 0, openMin: availableMin, usedShare: 0, waitingMin: 0, canFill: false },
+  });
+
+  beforeEach(() => {
+    // Late morning, so "today" has room on both sides whatever the machine's zone.
+    const d = new Date(clock);
+    d.setHours(10, 0, 0, 0);
+    if (d.getTime() < clock) d.setDate(d.getDate() + 1);
+    clock = d.getTime();
+    vi.setSystemTime(clock);
+  });
+
+  it('moves the quest’s first block ahead in front of the first movable block today, and names the new time', async () => {
+    const tomorrow = 24 * 60;
+    const today = [block('a', 'qa', 30), block('pin', 'qp', 10, 15, { locked: true }), block('b', 'qb', 90)];
+    useScheduleStore.setState({ schedule: [...today, block('x', 'qx', tomorrow)], summary: summary(300), available: null } as never);
+    const moved = [block('x', 'qx', 30), block('a', 'qa', 65), block('pin', 'qp', 10, 15, { locked: true })];
+    edit.mockResolvedValueOnce({ ...plan(0), schedule: moved });
+    const r = await useScheduleStore.getState().doToday('qx');
+    expect(edit).toHaveBeenCalledWith({ kind: 'reorder_block', blockId: 'x', beforeId: 'a' });
+    expect(r).toEqual({ ok: true, message: plannedTodayText(Date.now() + 30 * MIN) });
+    expect(r.message).toMatch(/^Planned today \d{1,2}:\d{2}/);
+  });
+
+  it('goes after today’s last block when nothing ahead today can move', async () => {
+    const today = [block('done', 'qd', -120), block('pin', 'qp', 20, 30, { locked: true })];
+    useScheduleStore.setState({ schedule: [...today, block('x', 'qx', 24 * 60)], summary: summary(120) } as never);
+    edit.mockResolvedValueOnce({ ...plan(0), schedule: [...today, block('x', 'qx', 60)] });
+    const r = await useScheduleStore.getState().doToday('qx');
+    expect(edit).toHaveBeenCalledWith({ kind: 'reorder_block', blockId: 'x', afterId: 'pin' });
+    expect(r.ok).toBe(true);
+  });
+
+  it('says so, and sends nothing, when today has no time left', async () => {
+    useScheduleStore.setState({ schedule: [block('a', 'qa', 30), block('x', 'qx', 24 * 60)], summary: summary(0) } as never);
+    expect(await useScheduleStore.getState().doToday('qx')).toEqual({ ok: false, message: NO_TIME_TODAY_TEXT });
+    expect(edit).not.toHaveBeenCalled();
+    expect(NO_TIME_TODAY_TEXT).toBe('Today has no time left: Work until … on the Plan');
+  });
+
+  it('is not ok when the planner still put the block on another day', async () => {
+    useScheduleStore.setState({ schedule: [block('a', 'qa', 30), block('x', 'qx', 24 * 60)], summary: summary(60) } as never);
+    edit.mockResolvedValueOnce({ ...plan(0), schedule: [block('a', 'qa', 30), block('x', 'qx', 24 * 60)] });
+    expect(await useScheduleStore.getState().doToday('qx')).toEqual({ ok: false, message: NO_TIME_TODAY_TEXT });
+  });
+
+  it('leaves a quest that is already first today where it is', async () => {
+    useScheduleStore.setState({ schedule: [block('x', 'qx', 15), block('a', 'qa', 60)], summary: summary(200) } as never);
+    const r = await useScheduleStore.getState().doToday('qx');
+    expect(edit).not.toHaveBeenCalled();
+    expect(r).toEqual({ ok: true, message: plannedTodayText(Date.now() + 15 * MIN) });
+  });
+
+  it('finds a step’s block for its quest', async () => {
+    useScheduleStore.setState({
+      schedule: [block('a', 'qa', 30), block('s', 'step1', 24 * 60)],
+      blockQuests: { step1: { id: 'step1', parentQuestId: 'qx', title: 's', status: 'ACTIVE' } as never },
+      summary: summary(200),
+    } as never);
+    edit.mockResolvedValueOnce({
+      ...plan(0),
+      schedule: [block('s', 'step1', 30), block('a', 'qa', 70)],
+      quests: [{ id: 'step1', parentQuestId: 'qx', title: 's', status: 'ACTIVE' } as never],
+    });
+    const r = await useScheduleStore.getState().doToday('qx');
+    expect(edit).toHaveBeenCalledWith({ kind: 'reorder_block', blockId: 's', beforeId: 'a' });
+    expect(r.ok).toBe(true);
+  });
+
+  it('places a quest with no block first, then moves it', async () => {
+    useScheduleStore.setState({ schedule: [block('a', 'qa', 30)], summary: summary(200) } as never);
+    insert.mockResolvedValueOnce({ ...plan(0), schedule: [block('a', 'qa', 30), block('x', 'qx', 24 * 60)], summary: summary(200) });
+    edit.mockResolvedValueOnce({ ...plan(0), schedule: [block('x', 'qx', 30), block('a', 'qa', 70)] });
+    const r = await useScheduleStore.getState().doToday('qx');
+    expect(insert).toHaveBeenCalledWith('qx');
+    expect(r.ok).toBe(true);
+  });
+
+  it('a refused move reads as the store’s plain error', async () => {
+    useScheduleStore.setState({ schedule: [block('a', 'qa', 30), block('x', 'qx', 24 * 60)], summary: summary(200) } as never);
+    edit.mockRejectedValueOnce(new Error('PLAIN:Can’t move it past Lecture.'));
+    expect(await useScheduleStore.getState().doToday('qx')).toEqual({ ok: false, message: 'Can’t move it past Lecture.' });
   });
 });

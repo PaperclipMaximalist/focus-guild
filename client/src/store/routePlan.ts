@@ -5,8 +5,8 @@
  *     date: from another day, or a block ahead belongs to a quest that is
  *     finished, gone or put off), never on every visit;
  *   - which block is next, and what to say when a re-plan moves it;
- *   - how a past block reads (Done or Missed), and which missed blocks still
- *     need fitting back in;
+ *   - how a past block reads (Done, Worked or Missed), and which missed
+ *     blocks still need fitting back in; past pieces of one quest as one row;
  *   - the line that says what the time available now is;
  *   - moving a block (Earlier, Later, "Do this next"), and what to say when
  *     the planner cannot move it.
@@ -107,13 +107,21 @@ export function replanNotice(
   return 'Plan updated';
 }
 
-export type PastOutcome = 'done' | 'missed';
+export type PastOutcome = 'done' | 'worked' | 'missed';
+
+/** Minutes of work the server found inside a block (contract 2); 0 when it sent none. */
+export function workedMinOf(block: Pick<ScheduleBlock, 'workedMin'>): number {
+  const m = block.workedMin;
+  return typeof m === 'number' && Number.isFinite(m) && m > 0 ? m : 0;
+}
 
 /**
- * How a past quest block reads: Done when its quest is finished, Missed when
- * it is still open. Null for anything else (a routine, a break, a block that
- * has not ended, a quest the plan no longer knows), which keeps the clock's
- * word. A block the member started a timer on is not called missed.
+ * How a past quest block reads: Done when its quest is finished, Worked when
+ * time was logged or timed on its quest inside it (the server's `workedMin`),
+ * Missed when it is still open and nothing was done in it. Null for anything
+ * else (a routine, a break, a block that has not ended, a quest the plan no
+ * longer knows), which keeps the clock's word. A block the member started a
+ * timer on is not called missed.
  */
 export function pastOutcome(
   block: ScheduleBlock,
@@ -123,6 +131,7 @@ export function pastOutcome(
 ): PastOutcome | null {
   if (block.type !== 'work' || !block.taskId || endMs(block) > now || !quest) return null;
   if (quest.status === 'COMPLETE') return 'done';
+  if (workedMinOf(block) > 0) return 'worked';
   if (block.id === opts.startedBlockId || block.taskId === opts.timingQuestId) return null;
   return 'missed';
 }
@@ -149,11 +158,13 @@ export function missedStops(
 }
 
 /**
- * How a block's row reads once it is past, so the rows say Missed for
- * exactly the blocks `missedStops` counts ("Fit them back in" shows the same
- * number): a missed block of today whose quest already has a new time ahead
- * is `moved`; one whose quest is put off is `later`. `missedIds` are the ids
- * of `missedStops(...).blocks`.
+ * How a block's row reads once it is past. An unworked past block is always
+ * Missed, never "Moved" (S4.3, X4.3): nothing was moved, the member did not
+ * get to it. Missed comes in two strengths so the rows still agree with "Fit
+ * them back in" (W3.7): `missed` for exactly the blocks `missedStops` counts
+ * (and any day before today), `refit` for a missed block whose quest already
+ * has a new time ahead (the same word, quieter). One whose quest is put off is
+ * `later`. `missedIds` are the ids of `missedStops(...).blocks`.
  */
 export function boardOutcome(
   block: ScheduleBlock,
@@ -161,12 +172,64 @@ export function boardOutcome(
   now: number,
   opts: { startedBlockId?: string | null; timingQuestId?: string | null },
   missedIds: ReadonlySet<string>,
-): PastOutcome | 'moved' | 'later' | null {
+): PastOutcome | 'refit' | 'later' | null {
   const o = pastOutcome(block, quest, now, opts);
   if (o !== 'missed') return o;
   // Days before today keep the plain word: Fit them back in is about today.
   if (startMs(block) < startOfLocalDay(now) || missedIds.has(block.id)) return 'missed';
-  return quest?.status === 'NOT_TODAY' ? 'later' : 'moved';
+  return quest?.status === 'NOT_TODAY' ? 'later' : 'refit';
+}
+
+/** A row on the board: a block, or several past pieces of one quest shown as one. */
+export type BoardBlock = ScheduleBlock & { memberIds?: string[] };
+
+/**
+ * Past pieces of the same quest that follow each other become one row
+ * (X4.3): a 30-minute quest is not four rows of stubs. Only blocks that have
+ * ended merge, and only when nothing but breaks lies between them; those
+ * breaks go with them. The row keeps the first piece's id and start, the last
+ * piece's end, and adds up the planned and worked minutes. `memberIds` lists
+ * every piece, so a caller can tell whether any of them was counted missed.
+ */
+export function mergePastRuns(dayBlocks: ScheduleBlock[], now: number): BoardBlock[] {
+  const sorted = [...dayBlocks].sort((a, b) => startMs(a) - startMs(b));
+  const out: BoardBlock[] = [];
+  let run: BoardBlock | null = null;
+  let held: ScheduleBlock[] = [];
+  for (const b of sorted) {
+    const past = endMs(b) <= now;
+    if (run !== null && past && (b.type === 'break' || b.type === 'buffer')) {
+      held.push(b);
+      continue;
+    }
+    if (run !== null && past && b.type === 'work' && b.taskId === run.taskId) {
+      const worked: number = workedMinOf(run) + workedMinOf(b);
+      const merged: BoardBlock = {
+        ...run,
+        end: b.end,
+        durationMin: run.durationMin + b.durationMin,
+        memberIds: [...(run.memberIds ?? [run.id]), b.id],
+      };
+      if (worked > 0) merged.workedMin = worked;
+      run = merged;
+      held = [];
+      continue;
+    }
+    if (run !== null) out.push(run);
+    out.push(...held);
+    run = null;
+    held = [];
+    if (past && b.type === 'work' && b.taskId) run = { ...b };
+    else out.push(b);
+  }
+  if (run !== null) out.push(run);
+  out.push(...held);
+  return out;
+}
+
+/** The ids a row stands for: its pieces when merged, else its own. */
+export function rowIds(b: BoardBlock): string[] {
+  return b.memberIds ?? [b.id];
 }
 
 // ─── Moving a block ──────────────────────────────────────────────────────────

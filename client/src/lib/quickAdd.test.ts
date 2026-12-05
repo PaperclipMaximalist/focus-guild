@@ -609,8 +609,18 @@ describe('busy times typed in the box (W3.6)', () => {
     expect(busy('meeting next fri 2pm')).toMatchObject({ date: '2026-12-11' });
   });
 
-  it('a time already over today, with no day said, is tomorrow', () => {
-    expect(busy('meeting at 9am', new Date(2026, 11, 4, 15, 0))).toMatchObject({ date: '2026-12-05', dayLabel: 'tomorrow' });
+  it('a time already over today, with no day said, stays today and is marked over (W4.10)', () => {
+    // Saturday 5 December, 11:07: the morning's meeting, typed after it.
+    const late = new Date(2026, 11, 5, 11, 7);
+    expect(busy('team meeting 10-11am', late)).toEqual({ title: 'team meeting', startMin: 600, endMin: 660, date: '2026-12-05', dayLabel: 'today', over: true });
+    expect(busy('meeting at 9am', new Date(2026, 11, 4, 15, 0))).toMatchObject({ date: '2026-12-04', dayLabel: 'today', over: true });
+    // Under way or still ahead: today, not over.
+    expect(busy('team meeting 11am-12pm', late)).not.toHaveProperty('over');
+    expect(busy('meeting at 2pm', late)).toMatchObject({ date: '2026-12-05', dayLabel: 'today' });
+    expect(busy('meeting at 2pm', late)).not.toHaveProperty('over');
+    // A day said keeps its own day: "tomorrow" is never over.
+    expect(busy('meeting 10-11am tomorrow', late)).toMatchObject({ date: '2026-12-06', dayLabel: 'tomorrow' });
+    expect(busy('meeting 10-11am tomorrow', late)).not.toHaveProperty('over');
   });
 
   it('takes a weekly rhythm', () => {
@@ -639,5 +649,70 @@ describe('busy times typed in the box (W3.6)', () => {
     expect(clockLabel(17 * 60)).toBe('5 PM');
     expect(clockLabel(9 * 60 + 30)).toBe('9:30 AM');
     expect(clockLabel(0)).toBe('12 AM');
+  });
+});
+
+describe('titles keep no leftover words (W4.9)', () => {
+  // Saturday 5 December 2026, 11:19.
+  const SAT = new Date(2026, 11, 5, 11, 19);
+  const p = (line: string) => parseQuickAdd(line, SAT);
+
+  it('cuts every urgency word once the priority is set', () => {
+    const r = p('urgent: fix invoice error for client 20m asap');
+    expect(r.title).toBe('fix invoice error for client');
+    expect(r.priorityTier).toBe('HIGH');
+    expect(r.estimatedMinutes).toBe(20);
+    expect(p('Send forms !high asap').title).toBe('Send forms');
+    expect(p('ASAP: renew passport urgent').title).toBe('renew passport');
+    expect(p('Taxes high priority asap').title).toBe('Taxes');
+  });
+
+  it('a word that only looks like one stays when no priority was set', () => {
+    expect(p('read urgently').title).toBe('read urgently');
+  });
+
+  it('cuts the little word before a day that was taken', () => {
+    const lunch = p('order team lunch for tuesday');
+    expect(lunch.title).toBe('order team lunch');
+    expect(new Date(lunch.deadline!).getDay()).toBe(2);
+    expect(p('call mum for next mon').title).toBe('call mum');
+    expect(p('send the deck on fri').title).toBe('send the deck');
+    expect(p('pay rent this fri').title).toBe('pay rent');
+  });
+
+  it('keeps "for" when the day was not taken, or the time stays in the title', () => {
+    // "sat" after "for" may be the SAT: not a day, so nothing is cut.
+    expect(p('study for sat').title).toBe('study for sat');
+    expect(p('slides for 2pm meeting').title).toBe('slides for 2pm meeting');
+  });
+});
+
+describe('a month and day just gone (N4.5)', () => {
+  // Saturday 5 December 2026, 17:30.
+  const DEC5 = new Date(2026, 11, 5, 17, 30);
+  const local = (iso?: string) => {
+    const d = new Date(iso!);
+    return [d.getFullYear(), d.getMonth() + 1, d.getDate()];
+  };
+
+  it('a date less than 60 days back stays this year and says it has passed', () => {
+    const r = parseQuickAdd('Pay phone bill 15m by dec 1', DEC5);
+    expect(local(r.deadline)).toEqual([2026, 12, 1]);
+    expect(r.pastDeadline).toBe(true);
+    expect(r.warnings).toContain('The deadline "dec 1" has already passed');
+    expect(r.title).toBe('Pay phone bill');
+    expect(local(parseQuickAdd('Essay by 20 oct', DEC5).deadline)).toEqual([2026, 10, 20]);
+  });
+
+  it('an older date is next year', () => {
+    const r = parseQuickAdd('Renew insurance by jan 10', DEC5);
+    expect(local(r.deadline)).toEqual([2027, 1, 10]);
+    expect(r.pastDeadline).toBeUndefined();
+    expect(local(parseQuickAdd('Essay by oct 1', DEC5).deadline)).toEqual([2027, 10, 1]);
+  });
+
+  it('today and later this year are as before', () => {
+    expect(local(parseQuickAdd('Wrap gifts by dec 20', DEC5).deadline)).toEqual([2026, 12, 20]);
+    expect(parseQuickAdd('Wrap gifts by dec 20', DEC5).pastDeadline).toBeUndefined();
   });
 });

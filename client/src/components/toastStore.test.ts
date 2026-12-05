@@ -4,8 +4,8 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Star } from 'lucide-react';
-import { evictionIndex, MAX_TOASTS, TOAST_ACTION_MS, TOAST_MS, useToastStore } from './toastStore';
+import { Star, Undo2 } from 'lucide-react';
+import { evictionIndex, MAX_TOASTS, TOAST_ACTION_MS, TOAST_MS, toastStamp, useToastStore } from './toastStore';
 
 const titles = () => useToastStore.getState().toasts.map((t) => t.title);
 const push = (title: string, extra: { action?: boolean; sub?: string; variant?: 'xp' | 'error' } = {}) =>
@@ -87,5 +87,15 @@ describe('toastStore', () => {
     expect(evictionIndex([undo, {}, {}])).toBe(1);
     expect(evictionIndex([undo, undo])).toBe(0);
     expect(evictionIndex([{}, undo])).toBe(0);
+  });
+});
+
+describe("the XP notice carries Tock's head stamp", () => {
+  it('the star XP notice, or a toast that asks; nothing else', () => {
+    expect(toastStamp({ icon: Star, variant: 'xp' })).toBe('tock');
+    expect(toastStamp({ icon: Undo2, variant: 'xp', stamp: 'tock' })).toBe('tock');
+    expect(toastStamp({ icon: Undo2, variant: 'xp' })).toBeNull();
+    // A trophy notice with a star icon keeps its own icon.
+    expect(toastStamp({ icon: Star, variant: 'badge' })).toBeNull();
   });
 });

@@ -27,14 +27,30 @@ import { AvailableTime } from '../components/AvailableTime';
 import { QuickAddBar } from '../components/QuickAddBar';
 import { WelcomeGuide } from '../components/WelcomeGuide';
 import { OldFeedLinkNotice } from '../components/OldFeedLinkNotice';
-import { welcomeHidden } from '../lib/welcome';
+import { markPlanSeen, markWelcomeStarted, planSeen as readPlanSeen, showWelcome, subscribePlanSeen, welcomeHidden, welcomeStarted } from '../lib/welcome';
+import { dayQuestIds } from '../components/mascot/tockDay';
+import { useToastStore } from '../components/toastStore';
 import { PAGES, WORDS } from '../lib/names';
 import TockPanel from '../components/mascot/TockPanel';
 import { api, type Quest } from '../lib/api';
 import type { LucideIcon } from 'lucide-react';
-import { BatteryMedium, CalendarClock, ChevronDown, ChevronRight, Dices, LifeBuoy, Plus, RotateCcw, TriangleAlert } from 'lucide-react';
-import { QUEST_MODAL_OPEN, takePendingNewQuest } from '../lib/questEditor';
-import { missedStops, spellMinutes, todayCountLine, todayLists } from './todayPlan';
+import { BatteryMedium, CalendarClock, ChevronDown, ChevronRight, Dices, Hourglass, LifeBuoy, Plus, RotateCcw, TriangleAlert } from 'lucide-react';
+import { QUEST_MODAL_OPEN } from '../lib/questEditor';
+import {
+  deadlineTomorrow,
+  dueNoTimeTitle,
+  dueTodayNoTime,
+  missedQuests,
+  missedSentence,
+  missedStops,
+  noTimeLeftToday,
+  spellMinutes,
+  todayCountLine,
+  todayLists,
+  topQuestId,
+  workUntilFor,
+  workUntilSuggested,
+} from './todayPlan';
 import { backDay } from '../components/questWords';
 
 /** How many quests Today lists before "show more": the Bible's hard rule is five. */
@@ -77,6 +93,47 @@ function NoticeButton({ onClick, icon: Icon, title, sub, tone, busy }: { onClick
   );
 }
 
+/** A warning with up to two actions under it: "Reply to emails is due tonight and has no time · Work until 11:59 PM · Move to tomorrow". */
+function ActionRow({
+  icon: Icon,
+  title,
+  sub,
+  actions,
+  busy,
+}: {
+  icon: LucideIcon;
+  title: string;
+  sub?: string;
+  actions: Array<{ key: string; label: string; onClick: () => void; icon?: LucideIcon }>;
+  busy: string | null;
+}) {
+  return (
+    <div className="px-3.5 py-3" role="status">
+      <p className="flex items-start gap-3">
+        <Icon size={18} className="mt-0.5 shrink-0" style={{ color: 'var(--color-gold)' }} aria-hidden />
+        <span className="min-w-0 flex-1">
+          <span className="block text-sm font-semibold">{title}</span>
+          {sub && <span className="block text-xs text-(--color-muted)">{sub}</span>}
+        </span>
+      </p>
+      <div className="mt-2 flex flex-wrap gap-2 pl-[30px]">
+        {actions.map((a) => (
+          <button
+            key={a.key}
+            type="button"
+            onClick={a.onClick}
+            disabled={busy !== null}
+            aria-busy={busy === a.key || undefined}
+            className="btn-quiet min-h-10 px-3 text-xs max-lg:min-h-11 disabled:opacity-70"
+          >
+            {a.icon && <a.icon size={14} aria-hidden />} {busy === a.key ? 'Working…' : a.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 /** Rows in the shape of quest rows, while the first load of the list runs. */
 function ListSkeleton() {
   return (
@@ -114,12 +171,33 @@ function feedNoticeHidden(userId: string): boolean {
 }
 
 export default function Today() {
-  const { quests, completed, recurring, loaded, loading, error, load, loadCompleted, loadRecurring, removeWithUndo } =
-    useQuestStore();
+  const {
+    quests,
+    completed,
+    recurring,
+    loaded,
+    loading,
+    error,
+    completedLoaded,
+    completedError,
+    recurringLoaded,
+    recurringError,
+    load,
+    loadCompleted,
+    loadRecurring,
+    removeWithUndo,
+    notToday,
+    update: updateQuest,
+  } = useQuestStore();
   const schedule = useScheduleStore((s) => s.schedule);
   const blockQuests = useScheduleStore((s) => s.blockQuests);
   const activeBlockId = useScheduleStore((s) => s.activeBlockId);
   const replan = useScheduleStore((s) => s.replan);
+  const setAvailable = useScheduleStore((s) => s.setAvailable);
+  const available = useScheduleStore((s) => s.available);
+  const summary = useScheduleStore((s) => s.summary);
+  const feasibilityReport = useScheduleStore((s) => s.feasibilityReport);
+  const pushToast = useToastStore((s) => s.push);
   const timingQuestId = useTimerStore((s) => s.active?.questId ?? null);
   // The plan's days and which are off (round3 contract 2): "put off until Monday".
   const planDays = useScheduleStore((s) => s.days);
@@ -146,6 +224,8 @@ export default function Today() {
   const [now, setNow] = useState(() => Date.now());
   const [refitting, setRefitting] = useState(false);
   const [refitFailed, setRefitFailed] = useState(false);
+  /** The action under way in the no-time rows (missed after hours, due tonight). */
+  const [acting, setActing] = useState<string | null>(null);
   const [feedSeenAt, setFeedSeenAt] = useState<string | null>(null);
   const wide = useSyncExternalStore(subscribeWide, readWide, () => true);
   const jotRef = useRef<HTMLDivElement | null>(null);
@@ -165,27 +245,35 @@ export default function Today() {
     const onSpin = () => setSpinOpen(true);
     window.addEventListener(QUEST_MODAL_OPEN, onNew);
     window.addEventListener('spin-wheel:open', onSpin);
-    // Sent here by New quest from a page without the editor.
-    if (takePendingNewQuest()) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- takePendingNewQuest() consumes a one-shot flag, a side effect that belongs at commit, not in a render React may repeat or throw away.
-      setEditing(null);
-      setModalOpen(true);
-    }
     return () => {
       window.removeEventListener(QUEST_MODAL_OPEN, onNew);
       window.removeEventListener('spin-wheel:open', onSpin);
     };
   }, []);
 
+  // Whether today's energy check has been asked for at least once (the store keeps no flag of its own).
+  const [checkInRead, setCheckInRead] = useState(false);
   useEffect(() => {
     load();
     loadCompleted();
     loadRecurring();
-    loadCheckIn();
+    let live = true;
+    void loadCheckIn().finally(() => live && setCheckInRead(true));
+    return () => {
+      live = false;
+    };
   }, [load, loadCompleted, loadRecurring, loadCheckIn]);
 
   // A calendar still asking with a plan link from before November: say so here, where the member looks (once).
   const userId = user?.id ?? null;
+  // Step 3 of the welcome guide: the Plan opened. Leaving Today for the Plan (by any link or tab) counts;
+  // at unmount the address is already the new page's.
+  useEffect(
+    () => () => {
+      if (window.location.pathname.startsWith(PAGES.plan.path)) markPlanSeen(userId);
+    },
+    [userId],
+  );
   useEffect(() => {
     if (!userId || feedNoticeHidden(userId)) return;
     let live = true;
@@ -211,6 +299,8 @@ export default function Today() {
   const lists = useMemo(() => todayLists(quests, schedule, blockQuests, now), [quests, schedule, blockQuests, now]);
   const { late, today, putOff } = lists;
   const current = late.length + today.length;
+  // The heading's count is Tock's quest set (contract 7): planned today, late, or due before today ends.
+  const forToday = useMemo(() => dayQuestIds(quests, schedule, now, blockQuests).size, [quests, schedule, now, blockQuests]);
 
   // The scene's signal (calm, or amber with late quests) follows the list here.
   useEffect(() => {
@@ -223,6 +313,43 @@ export default function Today() {
     const minute = Math.floor(now / 60_000) * 60_000;
     return missedStops(schedule, blockQuests, done, minute, { startedBlockId: activeBlockId, timingQuestId, openQuests: quests });
   }, [schedule, blockQuests, completed, recurring, quests, activeBlockId, timingQuestId, now]);
+
+  // The same blocks, by quest, for the after-hours banner: "You missed Pack gym bag."
+  const missedList = useMemo(() => {
+    if (missed.count === 0) return [];
+    const done = new Set([...completed.map((q) => q.id), ...recurring.filter((q) => q.doneToday).map((q) => q.id)]);
+    const minute = Math.floor(now / 60_000) * 60_000;
+    return missedQuests(schedule, blockQuests, done, minute, { startedBlockId: activeBlockId, timingQuestId, openQuests: quests });
+  }, [missed.count, schedule, blockQuests, completed, recurring, quests, activeBlockId, timingQuestId, now]);
+
+  // No time left today (the working day is over, or the time available ran out): "Fit them back in" cannot help.
+  const noTime = noTimeLeftToday(summary?.today, available, now);
+  // Quests due later today that the plan has no time for (N4.6): the Plan's warning, as one row here.
+  const dueNoTime = useMemo(
+    () => (loaded ? dueTodayNoTime(feasibilityReport.issues, quests, schedule, now) : []),
+    [loaded, feasibilityReport, quests, schedule, now],
+  );
+
+  // A missed quest that is also due tonight is named once, in the due row: its "Move to tomorrow" moves the
+  // deadline too, where "Do it tomorrow" would leave it late.
+  const missedAfterHours = useMemo(() => {
+    const due = new Set(dueNoTime.map((d) => d.quest.id));
+    return missedList.filter((m) => !due.has(topQuestId(m.id, blockQuests)));
+  }, [missedList, dueNoTime, blockQuests]);
+
+  /** Run one of the no-time actions, with a toast if it fails. */
+  const act = async (key: string, run: () => Promise<unknown>, failTitle: string) => {
+    if (acting) return;
+    setActing(key);
+    try {
+      const r = await run();
+      if (r === false) throw new Error('refused');
+    } catch {
+      pushToast({ icon: TriangleAlert, title: failTitle, sub: 'Nothing changed. Try again.', variant: 'error' });
+    } finally {
+      setActing(null);
+    }
+  };
 
   const refit = async () => {
     setRefitting(true);
@@ -254,8 +381,32 @@ export default function Today() {
   const fresh = (user?.totalXP ?? 0) === 0 && completed.length === 0;
   // Known to have quests (open ones or routines); until the list has loaded, nobody is known to have none.
   const hasQuests = loaded && (quests.length > 0 || recurring.length > 0);
-  // The guide is for a member with nothing yet: once there is a quest, the page itself is the guide.
-  const showGuide = loaded && !hasQuests && fresh && !guideHidden;
+  // The box and the guide wait until the member and every list are known, then take one place and keep it:
+  // a box that moved into the guide a moment after it appeared lost what was typed in it (W4.13).
+  // Only what the choice needs is waited for: with open quests the member is no newcomer, so only a started
+  // guide waits for the energy check; with none, the routines and finished lists decide.
+  const guideStarted = userId ? welcomeStarted(userId) : false;
+  const listsKnown = (completedLoaded || !!completedError) && (recurringLoaded || !!recurringError);
+  const boxReady =
+    loaded &&
+    !!user &&
+    (quests.length > 0 || listsKnown) &&
+    (!guideStarted || checkInRead || !!checkIn);
+  const newcomer = boxReady && !hasQuests && fresh;
+  const seenPlan = useSyncExternalStore(
+    subscribePlanSeen,
+    () => (userId ? readPlanSeen(userId) : false),
+    () => false,
+  );
+  // The guide starts for a member with nothing yet, then stays, ticking, until the energy check is done
+  // and the Plan has been opened (or a block started), or until it is closed (N4.4).
+  const showGuide =
+    boxReady &&
+    !!userId &&
+    showWelcome({ hidden: guideHidden, newcomer, started: guideStarted, checkedIn: !!checkIn, planSeen: seenPlan });
+  useEffect(() => {
+    if (newcomer && userId && !guideHidden) markWelcomeStarted(userId);
+  }, [newcomer, userId, guideHidden]);
   // The scene stays in one place, at the top. On a phone it goes once there is work, rather than
   // moving down the page between the lists: the first screen is for what to do (N3.11 / S3.14).
   const sceneOnTop = scene && (wide || (loaded && !hasQuests));
@@ -281,7 +432,12 @@ export default function Today() {
           ? failedFirstLoad
             ? 'Couldn’t load your quests'
             : 'Loading your quests…'
-          : todayCountLine({ today: today.length, late: late.length, putOff: putOff.length, doneToday: completionsToday })}
+          : todayCountLine({
+              forToday: forToday,
+              late: late.length,
+              doneToday: completionsToday,
+              open: late.length + today.length + putOff.length,
+            })}
         {!loaded && completionsToday > 0 && ` · ${completionsToday} done today`}
       </p>
     </>
@@ -316,9 +472,45 @@ export default function Today() {
         <div className="mt-5 grid gap-8 lg:grid-cols-[minmax(0,1fr)_288px]">
           <div className="min-w-0">
             {/* What should I do right now? The plan answers first, always. */}
-            <UpNextCard onCompleteQuest={handleComplete} />
+            <UpNextCard onCompleteQuest={handleComplete} quietWhenNoTime={(missed.count > 0 && noTime) || dueNoTime.length > 0} />
 
-            {missed.count > 0 && (
+            {missed.count > 0 && noTime && missedAfterHours.length > 0 && (
+              // After hours (contract 10): re-planning the rest of today cannot help, so offer what can.
+              <div className="panel rows mt-3">
+                <ActionRow
+                  icon={CalendarClock}
+                  title={missedSentence(missedAfterHours.map((m) => m.title))}
+                  busy={acting}
+                  actions={[
+                    {
+                      key: 'missed:tomorrow',
+                      label: 'Do it tomorrow',
+                      icon: CalendarClock,
+                      onClick: () =>
+                        void act(
+                          'missed:tomorrow',
+                          async () => {
+                            const ids = [...new Set(missedAfterHours.map((m) => topQuestId(m.id, blockQuests)))];
+                            for (const id of ids) await notToday(id);
+                          },
+                          'Couldn’t move it to tomorrow',
+                        ),
+                    },
+                    (() => {
+                      const w = workUntilFor(missed.minutes, now);
+                      return {
+                        key: 'missed:until',
+                        label: w.label,
+                        icon: Hourglass,
+                        onClick: () => void act('missed:until', () => setAvailable(workUntilFor(missed.minutes, Date.now()).minutes), 'Time available not changed'),
+                      };
+                    })(),
+                  ]}
+                />
+              </div>
+            )}
+
+            {missed.count > 0 && !noTime && (
               <div className="panel rows mt-3">
                 <NoticeButton
                   onClick={() => void refit()}
@@ -337,7 +529,53 @@ export default function Today() {
               </div>
             )}
 
-            {!showGuide && <AvailableTime className="mt-3" />}
+            {dueNoTime.length > 0 && (
+              <div className="panel rows mt-3">
+                {(() => {
+                  const first = dueNoTime[0]!;
+                  const until = workUntilSuggested(first.issue.suggestions, now);
+                  const more = dueNoTime.length - 1;
+                  return (
+                    <ActionRow
+                      icon={TriangleAlert}
+                      title={dueNoTimeTitle(first.quest)}
+                      sub={more > 0 ? `and ${more} more due today with no time` : undefined}
+                      busy={acting}
+                      actions={[
+                        ...(until
+                          ? [
+                              {
+                                key: 'due:until',
+                                label: until.label,
+                                icon: Hourglass,
+                                onClick: () =>
+                                  void act(
+                                    'due:until',
+                                    () => setAvailable(Math.ceil((until.until - Date.now()) / 60_000)),
+                                    'Time available not changed',
+                                  ),
+                              },
+                            ]
+                          : []),
+                        {
+                          key: 'due:tomorrow',
+                          label: 'Move to tomorrow',
+                          icon: CalendarClock,
+                          onClick: () =>
+                            void act(
+                              'due:tomorrow',
+                              () => updateQuest(first.quest.id, { deadline: deadlineTomorrow(first.quest, Date.now()) }),
+                              'Couldn’t move it to tomorrow',
+                            ),
+                        },
+                      ]}
+                    />
+                  );
+                })()}
+              </div>
+            )}
+
+            {(!showGuide || hasQuests) && <AvailableTime className="mt-3" />}
 
             {feedSeenAt && (
               <div className="mt-3">
@@ -352,7 +590,7 @@ export default function Today() {
                   <h2 id="late-title" className="section-label flex flex-1 items-center gap-1.5" style={{ color: 'var(--color-fire)' }}>
                     <LifeBuoy size={13} strokeWidth={2.25} aria-hidden /> {WORDS.late} ({late.length})
                   </h2>
-                  <Link to={PAGES.late.path} className="btn-quiet h-8 min-h-0 px-2.5 text-xs">
+                  <Link to={PAGES.late.path} className="btn-quiet h-8 min-h-0 px-2.5 text-xs max-lg:h-11">
                     {PAGES.late.label} <ChevronRight size={14} aria-hidden />
                   </Link>
                 </div>
@@ -387,18 +625,23 @@ export default function Today() {
               </div>
             )}
 
-            {showGuide ? (
-              <div className="mt-3 first:mt-0">
+            {!boxReady && !failedFirstLoad ? (
+              // The box's place, held while the lists load, so nothing jumps and nothing typed is lost.
+              <div className="skeleton mt-3 h-[54px] rounded-(--radius-card)" aria-hidden />
+            ) : showGuide ? (
+              <div key="welcome" className="mt-3 first:mt-0">
                 <WelcomeGuide
-                  hasQuests={hasQuests}
+                  hasQuests={hasQuests || completed.length > 0}
                   checkedIn={!!checkIn}
+                  planSeen={seenPlan}
+                  onPlanOpened={() => markPlanSeen(userId)}
                   onHide={() => setGuideHidden(true)}
                   jot={<QuickAddBar />}
                 />
               </div>
             ) : (
               // Zero-friction capture: "Write report 2h by fri #work !high"
-              <div ref={jotRef}>
+              <div key="jot" ref={jotRef}>
                 <QuickAddBar />
               </div>
             )}
@@ -465,7 +708,10 @@ export default function Today() {
                     </div>
                   ) : late.length > 0 ? (
                     <p className="panel px-3.5 py-3 text-sm text-(--color-muted)">Nothing else on the list: the late ones above come first.</p>
-                  ) : showGuide ? null : (
+                  ) : showGuide ? (
+                    // Not an empty gap under the heading (N4.13).
+                    <p className="panel px-3.5 py-3 text-sm text-(--color-muted)">Your quests show here once you add one.</p>
+                  ) : (
                     <div className="panel px-5 py-10 text-center">
                       <div className="line-spot mb-3" aria-hidden />
                       <p className="font-semibold">{putOff.length > 0 ? 'Nothing left for today' : 'No active quests'}</p>

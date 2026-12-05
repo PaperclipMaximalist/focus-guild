@@ -84,16 +84,32 @@ describe("the check-in's minutes hold all day", () => {
 });
 
 describe('a block that began before now', () => {
-  it('keeps only the part still ahead, and replans the minutes that went by', () => {
-    // The last quest ran 20 minutes over. "a" read 14:00–14:50 and counted
-    // for 50 minutes, so 20 of them were never planned again.
+  it('keeps only the part still ahead of a sitting worked, and replans the minutes that went by', () => {
+    // "a" read 14:00–14:50 and counted for 50 minutes; 20 minutes in, the
+    // member has worked 10 of them (remainingMin 40 is what is left).
+    // (Round 4: only a worked block keeps its start. This test used to pass
+    // no worked spans, which now means nobody started it: see the next one.)
+    const now = at(0, 14) + 20 * MIN;
+    const tasks = [task('a', { remainingMin: 50 })];
+    const worked = [{ taskId: 'a', start: at(0, 14), end: now }];
+    const { schedule } = replan([work('blk-1', 'a', at(0, 14), 50)], tasks, cfg(), now, { worked });
+    const kept = schedule.find((b) => b.id === 'blk-1')!;
+    expect(kept.start).toBe(now);
+    expect(kept.end).toBe(at(0, 14) + 50 * MIN);
+    expect(schedule.filter((b) => isWork(b) && b.end > now).every((b) => b.start >= now)).toBe(true);
+    expect(aheadFor(schedule, 'a', now)).toBe(50);
+    expect(noOverlap(schedule)).toBe(true);
+  });
+
+  it('moves a block nobody started whole to now (W4.2)', () => {
+    // The last quest ran 20 minutes over and "a" was never begun: it keeps
+    // all 50 minutes and starts at now, not "now to its old end".
     const now = at(0, 14) + 20 * MIN;
     const tasks = [task('a', { remainingMin: 50 })];
     const { schedule } = replan([work('blk-1', 'a', at(0, 14), 50)], tasks, cfg(), now);
     const kept = schedule.find((b) => b.id === 'blk-1')!;
     expect(kept.start).toBe(now);
-    expect(kept.end).toBe(at(0, 14) + 50 * MIN);
-    expect(schedule.filter((b) => isWork(b) && b.end > now).every((b) => b.start >= now)).toBe(true);
+    expect(mins(kept)).toBe(50);
     expect(aheadFor(schedule, 'a', now)).toBe(50);
     expect(noOverlap(schedule)).toBe(true);
   });

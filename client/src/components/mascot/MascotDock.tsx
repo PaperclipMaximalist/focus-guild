@@ -17,6 +17,11 @@
  * changes but it keeps its line to itself, unless the member tapped it,
  * because then they asked.
  *
+ * The first hello of a visit fits the day where the stores know it (X4.5,
+ * N4.12): no "nothing late yet" with a late quest, evening words only after
+ * the working day ends, "past midnight" only after midnight. It waits a
+ * moment for the lists and the plan to load.
+ *
  * A seal on any page ("fg:departed", sent at the tap): the head gives a
  * short stamp nod with the proud face, and the seal's "tock" plays (if sound
  * is on). Reduced motion: the face only.
@@ -34,12 +39,14 @@ import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useLocation } from 'react-router-dom';
 import { Tock } from './Tock';
-import { faceForMood } from './tockDay';
+import { dayQuestIds, faceForMood } from './tockDay';
 import type { TockFace } from './tockShapes';
 import { useMascotStore } from '../../store/useMascotStore';
 import { useToastStore } from '../toastStore';
 import { useUserStore } from '../../store/useUserStore';
 import { useQuestStore } from '../../store/useQuestStore';
+import { useScheduleStore } from '../../store/useScheduleStore';
+import { isLate } from '../../lib/questState';
 import { greetingFor, type MascotEvent } from '../../lib/mascotLines';
 import { PAGES } from '../../lib/names';
 import { trophyCount } from '../../lib/completionNotice';
@@ -48,6 +55,8 @@ import { sfxClick, sfxTock } from '../../lib/sfx';
 // The key keeps its old name, so a member already greeted this session isn't greeted again.
 const GREETED_KEY = 'fg:duck-greeted';
 const GREET_DELAY_MS = 1400;
+/** How much longer the hello may wait for the lists and the plan to load. */
+const GREET_WAIT_MS = 3000;
 /** How long the head keeps the proud face after a seal. */
 const SEAL_FACE_MS = 1600;
 // Focused, full-screen flows Tock shouldn't sit on top of.
@@ -74,14 +83,30 @@ function fitPhoneLine(el: HTMLElement | null) {
   el.style.maxWidth = width;
 }
 
-/** The first hello: who Tock is for a brand-new member, otherwise the hour's greeting. */
-function greeting(): MascotEvent {
+/** A quest small enough for "one tiny thing" in the evening. */
+const TINY_MIN = 20;
+
+/**
+ * The first hello: who Tock is for a brand-new member, otherwise the hour's
+ * greeting, told what the day holds where the stores know it (X4.5, N4.12):
+ * how many quests are late, when the working day ends, and whether something
+ * tiny is left for today.
+ */
+function greeting(now = Date.now()): MascotEvent {
   const user = useUserStore.getState().user;
   const q = useQuestStore.getState();
   // Only when the lists say so: a member whose lists are not loaded yet gets the hour's greeting.
   const nothingYet = q.loaded && q.quests.length === 0 && q.completed.length === 0 && q.recurring.length === 0;
   if (user && user.totalXP === 0 && nothingYet) return 'welcome';
-  return greetingFor(new Date().getHours());
+  const plan = useScheduleStore.getState();
+  const until = plan.available?.until ? Date.parse(plan.available.until) : NaN;
+  const forToday = q.loaded ? dayQuestIds(q.quests, plan.schedule, now, plan.blockQuests) : new Set<string>();
+  return greetingFor(new Date(now).getHours(), {
+    now,
+    workEnd: Number.isFinite(until) ? until : null,
+    late: q.loaded ? q.quests.filter((x) => isLate(x, now)).length : undefined,
+    smallLeft: q.quests.some((x) => forToday.has(x.id) && x.estimatedMinutes > 0 && x.estimatedMinutes <= TINY_MIN),
+  });
 }
 
 export function MascotDock() {
@@ -129,14 +154,24 @@ export function MascotDock() {
     } catch {
       // Storage blocked: greet anyway, it's only once per mount.
     }
-    const t = setTimeout(() => {
+    // The hello waits a little for the lists and the plan (up to
+    // GREET_WAIT_MS more), so it can know what is late and when work ends.
+    const started = Date.now();
+    let t: ReturnType<typeof setTimeout>;
+    const hello = () => {
+      const ready = useQuestStore.getState().loaded && useScheduleStore.getState().loaded;
+      if (!ready && Date.now() - started < GREET_DELAY_MS + GREET_WAIT_MS) {
+        t = setTimeout(hello, 400);
+        return;
+      }
       try {
         sessionStorage.setItem(GREETED_KEY, '1');
       } catch {
         // Not remembered: at worst a second hello in another mount.
       }
       react(greeting());
-    }, GREET_DELAY_MS);
+    };
+    t = setTimeout(hello, GREET_DELAY_MS);
     return () => clearTimeout(t);
   }, [enabled, react]);
 

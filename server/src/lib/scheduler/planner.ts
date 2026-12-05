@@ -32,7 +32,8 @@ import { explainPlan } from './explain.js';
 import { DEFAULT_SCORE_WEIGHTS, restPolicy } from './config.js';
 import { packDays } from './pack.js';
 import { buildDay } from './constructor.js';
-import { orderSteps } from './steps.js';
+import { orderSteps, restateStepIssues } from './steps.js';
+import { applyFloor } from './floor.js';
 import { userHourOf, userMidnightUtc } from './tz.js';
 import type {
   Block,
@@ -660,7 +661,7 @@ export function plan(inputs: PlanInputs): SchedulerResult {
   // later replans. Flagging it filled the Feed's banner with false alarms
   // about essays due in a fortnight (and every undated quest, which gets a
   // soft 14-day deadline).
-  const issues: FeasibilityIssue[] = [];
+  let issues: FeasibilityIssue[] = [];
   for (const task of sorted) {
     if (!dueWithinPlan(task, days)) continue;
     const placed = placedByTask.get(task.id) ?? 0;
@@ -679,8 +680,13 @@ export function plan(inputs: PlanInputs): SchedulerResult {
   // The reasons are written last, from the whole plan: what a block may say
   // ("this finishes it", "no sharper time left") depends on every other one.
   // A quest's steps in the order they are listed (steps.ts).
-  const ordered = orderSteps(allWorkBlocks, tasks, now, (piece) => ({ ...piece, id: idGen() }));
-  const schedule = explainPlan(sortBlocks([...immovable, ...ordered]), tasks, days, issues, config, now);
+  const unmet = new Map<string, number>();
+  const ordered = orderSteps(allWorkBlocks, tasks, now, (piece) => ({ ...piece, id: idGen() }), undefined, unmet);
+  issues = restateStepIssues(issues, unmet, tasks);
+  // No block under five minutes (W4.11): what it held is reported short instead.
+  const floored = applyFloor(ordered, tasks, issues, now, days);
+  issues = floored.issues;
+  const schedule = explainPlan(sortBlocks([...immovable, ...floored.blocks]), tasks, days, issues, config, now);
   return {
     schedule,
     feasibilityReport: { ok: issues.length === 0, issues },

@@ -4,7 +4,7 @@
  * timezone-stable (only the weekday/time wording is local).
  */
 import { describe, expect, it } from 'vitest';
-import { shortfallLine } from './shortfall';
+import { cantFitText, groupShortfalls, indexSteps, rootQuestId, shortfallLine } from './shortfall';
 import type { Quest, ScheduleBlock } from './api';
 
 const MIN = 60_000;
@@ -54,5 +54,72 @@ describe('shortfallLine', () => {
     const line = shortfallLine(issue, undefined, [block('a', 1, 30)], NOW);
     expect(line.sentence).toBe('30m of 2h 10m fits in this plan');
     expect(line.choices).toEqual([]);
+  });
+});
+
+describe('one line per quest, steps folded in (S4.9)', () => {
+  const parent = quest({ id: 'lab', title: 'Chem lab report', estimatedMinutes: 240, deadline: new Date(NOW + 12 * HOUR).toISOString() });
+  const step1 = quest({ id: 's1', title: 'Results and graphs', estimatedMinutes: 75, parentQuestId: 'lab', parentTitle: 'Chem lab report', deadline: null });
+  const step2 = quest({ id: 's2', title: 'Discussion and references', estimatedMinutes: 60, parentQuestId: 'lab', parentTitle: 'Chem lab report', deadline: null });
+  const other = quest({ id: 'q2', title: 'Problem set', estimatedMinutes: 60 });
+  const byId = { lab: parent, s1: step1, s2: step2, q2: other };
+  const issues = [
+    { taskId: 's1', shortfallMin: 60, suggestions: [] },
+    { taskId: 's2', shortfallMin: 15, suggestions: ['work_until:' + new Date(NOW + 12 * HOUR).toISOString()] },
+    { taskId: 'q2', shortfallMin: 30, suggestions: [] },
+  ];
+
+  it('maps a step to its quest through the quests on the page', () => {
+    expect(rootQuestId('s1', byId)).toBe('lab');
+    expect(rootQuestId('q2', byId)).toBe('q2');
+    expect(rootQuestId('unknown', byId)).toBe('unknown');
+  });
+
+  it('groups the steps under the quest, summing what fits and what is short, with the quest’s deadline choice', () => {
+    const plan = [block('a', 1, 15, 's1'), block('b', 2, 45, 's2'), block('c', 3, 30, 'q2')];
+    const groups = groupShortfalls(issues, byId, plan, NOW);
+    expect(groups.map((g) => g.taskId)).toEqual(['lab', 'q2']);
+    const lab = groups[0]!;
+    expect(lab.title).toBe('Chem lab report');
+    expect(lab.memberIds).toEqual(['s1', 's2']);
+    expect(lab.fitsMin).toBe(60);
+    expect(lab.shortfallMin).toBe(75);
+    expect(lab.sentence).toMatch(/^1h of 2h 15m fits before /);
+    expect(lab.choices.map((c) => c.kind)).toEqual(['deadline']);
+    expect(lab.suggestions.some((x) => x.startsWith('work_until:'))).toBe(true);
+    // A quest with no steps keeps its own line, Trim included.
+    expect(groups[1]!.choices.map((c) => c.kind)).toEqual(['deadline', 'estimate']);
+  });
+});
+
+describe('after Fit them back in (W4.11)', () => {
+  it('says a missed quest still can’t be done by its deadline', () => {
+    const due = new Date(NOW + 30 * 60_000).toISOString();
+    const sheet = quest({ id: 't', title: 'File timesheet', deadline: due });
+    const text = cantFitText(['t'], [{ taskId: 't', shortfallMin: 8, suggestions: [] }], { t: sheet }, NOW);
+    expect(text).toMatch(/^File timesheet can't be done by .+ now: see the choices above$/);
+  });
+
+  it('says nothing when every missed quest fits again', () => {
+    expect(cantFitText(['t'], [{ taskId: 'x', shortfallMin: 8, suggestions: [] }], {}, NOW)).toBeNull();
+    expect(cantFitText([], [], {}, NOW)).toBeNull();
+  });
+
+  it('a missed step counts for its quest', () => {
+    const lab = quest({ id: 'lab', title: 'Chem lab report' });
+    const step = quest({ id: 's1', title: 'Results', parentQuestId: 'lab', deadline: null });
+    expect(cantFitText(['s1'], [{ taskId: 'lab', shortfallMin: 30, suggestions: [] }], { lab, s1: step }, NOW)).toMatch(/^Chem lab report can't be done by /);
+  });
+});
+
+describe('steps the plan has no block for (S4.9)', () => {
+  it('are found in their quest’s step tree, each knowing its parent', () => {
+    const lab = { id: 'lab', title: 'Chem lab report' };
+    const s2 = { ...quest({ id: 's2', title: 'Discussion', parentQuestId: null }), subQuests: [quest({ id: 's2a', title: 'References' })] };
+    const idx = indexSteps([{ parent: lab, subQuests: [s2] }]);
+    expect(idx.s2).toMatchObject({ parentQuestId: 'lab', parentTitle: 'Chem lab report' });
+    expect(idx.s2a).toMatchObject({ parentQuestId: 's2', parentTitle: 'Discussion' });
+    expect('subQuests' in idx.s2!).toBe(false);
+    expect(rootQuestId('s2a', { ...idx, lab: quest({ id: 'lab' }) })).toBe('lab');
   });
 });

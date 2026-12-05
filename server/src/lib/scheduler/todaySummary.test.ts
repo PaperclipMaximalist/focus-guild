@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { getUserConfig } from '../userConfig.js';
 import { windowStart } from './available.js';
-import { loggedMinutes, todaySummary } from './todaySummary.js';
+import { doneMinutes, loggedMinutes, minutesInside, smallestSitting, todaySummary } from './todaySummary.js';
 import type { Block, Task } from './types.js';
 
 const TZ = 480;
@@ -70,5 +70,91 @@ describe('loggedMinutes: the minutes in focus and hour rows', () => {
   it('adds data.minutes, skipping what cannot be read', () => {
     expect(loggedMinutes([{ data: { minutes: 25 } }, { data: { minutes: 40, note: 'x' } }, { data: null }, { data: { minutes: 'x' } }, { data: { minutes: -5 } }, { data: 3 }])).toBe(65);
     expect(loggedMinutes([])).toBe(0);
+  });
+});
+
+const fixed = (id: string, start: number, end: number): Block => ({ id, start, end, type: 'fixed', taskId: null, locked: false, note: 'Busy: Lecture' });
+
+describe('round 4: open time is time the planner would really fill (X4.4, W4.5)', () => {
+  it('a 20-minute hole before a lecture is not offered, so the fill card does not promise what it cannot add', async () => {
+    // 11:32 with the day planned to 12:40, a lecture 13:00-18:00: 20 minutes left before it.
+    const cfg = getUserConfig({ schedulerSettings: hours }, TZ);
+    const now = la(11, 32);
+    const plan = [block('a', la(11, 35), la(12, 35)), fixed('lec', la(13), la(18))];
+    const s = todaySummary(plan, [task('a'), task('b', { remainingMin: 300 })], cfg, now);
+    expect(s.waitingMin).toBeGreaterThan(15);
+    expect(s.openMin).toBe(0);
+    expect(s.canFill).toBe(false);
+    expect(s.limit).toBeNull();
+  });
+
+  it('two free hours and waiting High quests: open, canFill, and the reason the plan left them open', async () => {
+    const cfg = getUserConfig({ schedulerSettings: hours }, TZ);
+    const now = la(11);
+    // Planned 11:00-14:00 (lunch left alone by the planner), free 14:05-16:00, a lecture 16:00-18:00.
+    const plan = [block('a', la(11), la(14)), fixed('lec', la(16), la(18))];
+    const waiting = [task('a', { remainingMin: 180 }), task('h', { remainingMin: 120, priorityTier: 'HIGH' } as Partial<Task>)];
+    const s = todaySummary(plan, waiting, cfg, now, { energyLevel: 4 });
+    expect(s.openMin).toBeGreaterThanOrEqual(100);
+    expect(s.canFill).toBe(true);
+    expect(s.limit).toBe('held');
+    expect(todaySummary(plan, waiting, cfg, now, { energyLevel: 3 }).limit).toBe('energy');
+    expect(todaySummary(plan, waiting, cfg, now, {}).limit).toBe('held');
+    // Nothing waiting: room, but no reason to say anything.
+    expect(todaySummary(plan, [task('a', { remainingMin: 180 })], cfg, now, { energyLevel: 2 })).toMatchObject({ canFill: false, limit: null });
+  });
+
+  it('an interval counts only when it holds the smallest sitting with a rest either side', () => {
+    const cfg = getUserConfig({ schedulerSettings: { ...hours, gapMin: 10 } }, TZ);
+    const now = la(15);
+    // Free 15:00-15:40 (40 min) then a lecture to the end of the day.
+    const plan = [fixed('lec', la(15, 40), la(18))];
+    // 25 + 2 x 10 = 45 > 40: not open.
+    expect(todaySummary(plan, [task('a')], cfg, now).openMin).toBe(0);
+    // A 15-minute quest goes in whole: 15 + 20 = 35 <= 40.
+    expect(todaySummary(plan, [task('s', { remainingMin: 15, totalMin: 15 })], cfg, now).openMin).toBe(40);
+    expect(smallestSitting([])).toBe(25);
+    expect(smallestSitting([{ task: task('s', { remainingMin: 8 }), left: 8 }])).toBe(15);
+  });
+});
+
+describe('round 4: busy, done and goal minutes (contract 3, S4.5, N4.8, W4.3)', () => {
+  it('busyMin is the fixed time inside the window, overlaps once, nothing outside it', () => {
+    const cfg = getUserConfig({ schedulerSettings: hours }, TZ);
+    const plan = [fixed('lec', la(13), la(15)), fixed('meet', la(14), la(15, 30)), fixed('eve', la(19), la(20)), block('a', la(10), la(11))];
+    const s = todaySummary(plan, [task('a')], cfg, la(10));
+    expect(s.busyMin).toBe(150);
+    expect(s.availableMin).toBe(480);
+    expect(minutesInside([{ start: 0, end: 10 * 60_000 }], 5 * 60_000, 20 * 60_000)).toBe(5);
+  });
+
+  it('goalMin is doneMin plus the work ahead; passed time never counts', () => {
+    const cfg = getUserConfig({ schedulerSettings: hours }, TZ);
+    const plan = [block('a', la(9), la(10)), block('a', la(12), la(13)), block('b', la(14), la(14, 30))];
+    const s = todaySummary(plan, [task('a'), task('b')], cfg, la(11), { doneMin: 40 });
+    expect(s.plannedMin).toBe(90);
+    expect(s).toMatchObject({ doneMin: 40, goalMin: 130 });
+    // After hours and on a day off the pair still answers.
+    expect(todaySummary(plan, [], cfg, la(20), { doneMin: 40 })).toMatchObject({ doneMin: 40, goalMin: 40 });
+    expect(todaySummary(plan, [], cfg, la(12), { dayOff: true, doneMin: 25 })).toMatchObject({ doneMin: 25, goalMin: 25, busyMin: 0, limit: null });
+  });
+
+  it('doneMinutes: estimate or logged time, whichever is more; a step inside its finished quest; loose time on open quests', () => {
+    const rows = [
+      { id: 'email', parentId: null, estimatedMinutes: 30, completedToday: true },
+      { id: 'slides', parentId: null, estimatedMinutes: 30, completedToday: true },
+      { id: 'essay', parentId: null, estimatedMinutes: 120, completedToday: false },
+      { id: 'report', parentId: null, estimatedMinutes: 90, completedToday: true },
+      { id: 'report-s1', parentId: 'report', estimatedMinutes: 30, completedToday: true },
+      { id: 'thesis', parentId: null, estimatedMinutes: 300, completedToday: false },
+      { id: 'thesis-s1', parentId: 'thesis', estimatedMinutes: 40, completedToday: true },
+      { id: 'piano', parentId: null, estimatedMinutes: 0, completedToday: false },
+    ];
+    const logged = new Map([['slides', 45], ['essay', 20], ['report-s1', 50], ['report', 50], ['thesis-s1', 10], ['piano', 30], ['gone', 5]]);
+    // email 30 + slides 45 + report max(90, 100) + thesis step 40 + essay 20 + piano 30 + gone 5
+    expect(doneMinutes(rows, logged)).toBe(30 + 45 + 100 + 40 + 20 + 30 + 5);
+    expect(doneMinutes([], new Map())).toBe(0);
+    // A routine ticked today counts at its length.
+    expect(doneMinutes([{ id: 'walk', parentId: null, estimatedMinutes: 20, completedToday: true }], new Map())).toBe(20);
   });
 });

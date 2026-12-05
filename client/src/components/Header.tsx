@@ -27,6 +27,10 @@ import { rankWords } from './rankWords';
 // Not in the iOS app: Clerk is not mounted there, and its components throw without it.
 const CLERK_ENABLED = Boolean(import.meta.env.VITE_CLERK_PUBLISHABLE_KEY) && !isNativeApp;
 
+// The two icon buttons' own box is 44 by 44 (X4.7: they measured 36). Inline,
+// because .icon-btn is unlayered CSS and would win over a utility class.
+const TAP_44 = { width: 44, height: 44 } as const;
+
 export function Header() {
   const user = useUserStore((s) => s.user);
   const duck = useMascotStore((s) => s.enabled);
@@ -77,10 +81,10 @@ export function Header() {
         >
           <Flame size={15} aria-hidden /> {user.currentStreak}
         </span>
-        <Link to={PAGES.journal.path} className="icon-btn" title={PAGES.journal.label} aria-label={PAGES.journal.label}>
+        <Link to={PAGES.journal.path} className="icon-btn" style={TAP_44} title={PAGES.journal.label} aria-label={PAGES.journal.label}>
           <NotebookPen size={18} aria-hidden />
         </Link>
-        <Link to={PAGES.settings.path} className="icon-btn" title={PAGES.settings.label} aria-label={PAGES.settings.label}>
+        <Link to={PAGES.settings.path} className="icon-btn" style={TAP_44} title={PAGES.settings.label} aria-label={PAGES.settings.label}>
           <SettingsIcon size={18} aria-hidden />
         </Link>
         {CLERK_ENABLED && (

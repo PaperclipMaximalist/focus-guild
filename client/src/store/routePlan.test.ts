@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ScheduleBlock } from '../lib/api';
-import { availableText, boardOutcome, firstMovableAhead, missedStops, nextStop, pastOutcome, planUnchanged, refusedMoveText, replanNotice, replanReasonOnOpen, spellMinutes } from './routePlan';
+import { availableText, boardOutcome, firstMovableAhead, mergePastRuns, missedStops, nextStop, pastOutcome, planUnchanged, refusedMoveText, replanNotice, replanReasonOnOpen, rowIds, spellMinutes, workedMinOf } from './routePlan';
 
 // A fixed local "now": 2026-12-03 10:00.
 const NOW = new Date(2026, 11, 3, 10, 0).getTime();
@@ -110,6 +110,55 @@ describe('pastOutcome and missedStops (WD9)', () => {
   });
 });
 
+describe('worked blocks (S4.3, contract 2)', () => {
+  it('a past block with logged minutes reads Worked, not Missed; Done still wins', () => {
+    const worked = { ...block('w', 'q1', at(9), at(9, 30)), workedMin: 14 };
+    expect(pastOutcome(worked, q('x'), NOW)).toBe('worked');
+    expect(pastOutcome(worked, q('x', 'COMPLETE'), NOW)).toBe('done');
+    expect(pastOutcome({ ...worked, workedMin: 0 }, q('x'), NOW)).toBe('missed');
+    expect(workedMinOf({ workedMin: undefined })).toBe(0);
+    expect(workedMinOf({ workedMin: -3 })).toBe(0);
+  });
+
+  it('a worked block is not counted missed, so Fit them back in leaves it alone', () => {
+    const schedule = [{ ...block('w', 'q1', at(9), at(9, 30)), workedMin: 14 }];
+    expect(missedStops(schedule, { q1: q('Data analysis') }, NOW).count).toBe(0);
+    expect(boardOutcome(schedule[0]!, q('Data analysis'), NOW, {}, new Set())).toBe('worked');
+  });
+
+  it('while this device’s timer runs on the quest, its block is not called missed', () => {
+    expect(pastOutcome(block('a', 'q1', at(9), at(9, 30)), q('x'), NOW, { timingQuestId: 'q1' })).toBeNull();
+  });
+});
+
+describe('past pieces of one quest are one row (X4.3)', () => {
+  it('merges consecutive past blocks of the same quest, across breaks, adding planned and worked minutes', () => {
+    const rows = mergePastRuns([
+      block('a', 'q1', at(8, 10), at(8, 22)),
+      block('br', null, at(8, 22), at(8, 23), 'break'),
+      { ...block('b', 'q1', at(8, 23), at(8, 28)), workedMin: 4 },
+      block('c', 'q2', at(8, 30), at(9)),
+      block('d', 'q1', at(9), at(9, 20)),
+      block('now', 'q1', at(9, 50), at(10, 20)), // on now: never merged
+    ], NOW);
+    expect(rows.map((r) => r.id)).toEqual(['a', 'c', 'd', 'now']);
+    expect(rows[0]).toMatchObject({ start: at(8, 10), end: at(8, 28), durationMin: 17, workedMin: 4 });
+    expect(rowIds(rows[0]!)).toEqual(['a', 'b']);
+    expect(rowIds(rows[1]!)).toEqual(['c']);
+  });
+
+  it('keeps a break that is not between two pieces, and leaves future blocks alone', () => {
+    const rows = mergePastRuns([
+      block('a', 'q1', at(8), at(8, 30)),
+      block('br', null, at(8, 30), at(8, 45), 'break'),
+      block('c', 'q2', at(8, 45), at(9)),
+      block('f1', 'q3', at(11), at(11, 30)),
+      block('f2', 'q3', at(11, 30), at(12)),
+    ], NOW);
+    expect(rows.map((r) => r.id)).toEqual(['a', 'br', 'c', 'f1', 'f2']);
+  });
+});
+
 describe('availableText (SV7, WD3, NV4)', () => {
   it('says how much time the plan now fills, and until when', () => {
     const text = availableText({ minutes: 240, until: new Date(2026, 11, 3, 21, 0).toISOString(), set: true });
@@ -126,7 +175,7 @@ describe('availableText (SV7, WD3, NV4)', () => {
 });
 
 describe('the rows agree with Fit them back in (W3.7)', () => {
-  it('Missed only for the blocks missedStops counts; re-planned ones read Moved, put-off ones Later', () => {
+  it('Missed (loud) only for the blocks missedStops counts; re-planned ones are a quiet Missed, never Moved (S4.3); put-off ones Later', () => {
     const schedule = [
       block('m1', 'q1', at(8), at(8, 24)), // missed, nothing ahead
       block('f1', 'q2', at(8, 30), at(8, 32)), // a 2-minute fragment, missed, refit at 13:00
@@ -138,7 +187,7 @@ describe('the rows agree with Fit them back in (W3.7)', () => {
     const m = missedStops(schedule, quests, NOW);
     const ids = new Set(m.blocks.map((b) => b.id));
     const words = schedule.map((b) => boardOutcome(b, quests[b.taskId as keyof typeof quests], NOW, {}, ids));
-    expect(words).toEqual(['missed', 'moved', 'moved', null, 'later']);
+    expect(words).toEqual(['missed', 'refit', 'refit', null, 'later']);
     expect(words.filter((w) => w === 'missed')).toHaveLength(m.count);
   });
 

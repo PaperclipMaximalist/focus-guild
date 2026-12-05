@@ -10,9 +10,11 @@ import { formatHour } from '../lib/formatters';
 import { rangeFill } from '../lib/rangeFill';
 import { InfoTip } from './InfoTip';
 import { WEEK } from '../lib/repeat';
-import { WORDS } from '../lib/names';
+import { PAGES, WORDS } from '../lib/names';
 import { isLate } from '../lib/questState';
-import { placedNotice, whereItLanded } from '../lib/addedWhere';
+import { landing, placedNotice } from '../lib/addedWhere';
+import { sheetHistory } from './sheetHistory';
+import { useNavigate } from 'react-router-dom';
 import {
   DRAFT_KEY,
   FIELD_ORDER,
@@ -53,7 +55,8 @@ const DAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const KINDS: Array<{ id: QuestKind; label: string; sub: string; icon: LucideIcon }> = [
   { id: 'todo', label: 'To-do', sub: 'Once, maybe by a date', icon: ListChecks },
   { id: 'routine', label: 'Routine', sub: 'Every day or week', icon: Repeat },
-  { id: 'log', label: 'Log hours', sub: 'No end, write time down', icon: Hourglass },
+  // One name for it everywhere: Quests lists these under Hour logs (N4.11).
+  { id: 'log', label: 'Hour log', sub: 'No end, write time down', icon: Hourglass },
 ];
 
 /** A one-tap choice, lit when it is the one in force. */
@@ -212,6 +215,7 @@ export function QuestModal({ open, onClose, editing }: Props) {
   const add = useQuestStore((s) => s.add);
   const update = useQuestStore((s) => s.update);
   const pushToast = useToastStore((s) => s.push);
+  const navigate = useNavigate();
 
   /** What kind of quest: decides which fields are shown and sent. */
   const [kind, setKind] = useState<QuestKind>('todo');
@@ -263,6 +267,18 @@ export function QuestModal({ open, onClose, editing }: Props) {
     onClose();
   };
   const boxRef = useDialog(open, cancel);
+
+  // Back closes the sheet and keeps the draft; the page behind stays put. Cancel,
+  // Add and a tap outside take the sheet's history entry back off (N4.10).
+  const sheetId = useId();
+  const closeOnBack = useRef(onClose);
+  useEffect(() => {
+    closeOnBack.current = onClose;
+  });
+  useEffect(() => {
+    if (!open) return;
+    return sheetHistory()?.open(sheetId, () => closeOnBack.current());
+  }, [open, sheetId]);
   const repeatWeeksId = useId();
   const repeatEveryId = useId();
   const hoursId = useId();
@@ -449,9 +465,23 @@ export function QuestModal({ open, onClose, editing }: Props) {
         clearDraft();
         const name = f.title.trim();
         if (f.kind === 'todo' && !under && !isLate(created)) {
-          // Where it went, once the plan has it (W3.3); the sheet closes now.
-          void whereItLanded(created.id).then((planned) => {
-            pushToast({ icon: Swords, ...placedNotice({ planned, title: name, priorityTier: f.priorityTier }), variant: 'xp' });
+          // Where it went, once the plan has it (W3.3), and only what is true (S4.6, W4.1); the sheet closes now.
+          void landing(created.id).then(({ planned, issue, today }) => {
+            const { openPlan, ...notice } = placedNotice({
+              planned,
+              title: name,
+              priorityTier: f.priorityTier,
+              minutes: created.estimatedMinutes ?? null,
+              deadline: created.deadline ?? null,
+              doesNotFit: !!issue,
+              today,
+            });
+            pushToast({
+              icon: Swords,
+              ...notice,
+              variant: 'xp',
+              ...(openPlan ? { action: { label: 'Open', run: () => navigate(PAGES.plan.path) } } : {}),
+            });
           });
         } else {
           pushToast({
@@ -506,7 +536,7 @@ export function QuestModal({ open, onClose, editing }: Props) {
           >
             <div className="mb-4 flex items-center gap-2">
               <h2 className="flex-1 text-lg font-bold">{editing ? 'Edit quest' : 'New quest'}</h2>
-              <button type="button" onClick={cancel} className="icon-btn -mr-2" aria-label="Close">
+              <button type="button" onClick={cancel} className="icon-btn -mr-2 max-lg:min-h-11 max-lg:min-w-11" aria-label="Close">
                 <X size={18} aria-hidden />
               </button>
             </div>
@@ -735,7 +765,11 @@ export function QuestModal({ open, onClose, editing }: Props) {
             {/* How long: quick chips, then the exact number of hours (not for hour logs) */}
             {kind !== 'log' && (
               <div className="mb-4">
-                <Label htmlFor={hoursId}>{kind === 'routine' ? 'How long each time (hours)' : 'How long (hours)'}</Label>
+                {/* The chips are in minutes and hours, so the label names no unit (N4.11); the box says it is hours. */}
+                <Label htmlFor={hoursId}>
+                  {kind === 'routine' ? 'How long each time' : 'How long'}
+                  <span className="sr-only">, in hours</span>
+                </Label>
                 <div className="mb-2 flex flex-wrap gap-1.5" role="group" aria-label="Quick lengths">
                   {HOUR_CHIPS.map((c) => {
                     const on = hours.trim() !== '' && Number(hours) === c.value;
@@ -745,7 +779,7 @@ export function QuestModal({ open, onClose, editing }: Props) {
                         type="button"
                         aria-pressed={on}
                         onClick={() => setHours(String(c.value))}
-                        className="btn-quiet h-9 min-h-0 px-3 text-xs"
+                        className="btn-quiet h-9 min-h-0 px-3 text-xs max-lg:min-h-11 max-lg:min-w-11"
                         style={chip(on)}
                       >
                         {c.label}
@@ -761,7 +795,7 @@ export function QuestModal({ open, onClose, editing }: Props) {
                   max={100}
                   step={0.25}
                   className="form-input"
-                  placeholder="e.g. 2 (30 minutes if left empty)"
+                  placeholder="Hours, e.g. 1.5 (30 minutes if left empty)"
                   value={hours}
                   aria-invalid={problems.hours ? true : undefined}
                   aria-describedby={errOf('hours')}
@@ -1365,15 +1399,15 @@ function DeadlineField({ value, onChange }: { value: Date | null; onChange: (d: 
     <div className="mb-4">
       <Label>Deadline</Label>
       <div className="flex flex-wrap gap-1.5">
-        <button type="button" onClick={() => { onChange(null); setCalendar(false); }} aria-pressed={value === null} className="btn-quiet h-9 min-h-0 px-3 text-xs" style={chip(value === null)}>
+        <button type="button" onClick={() => { onChange(null); setCalendar(false); }} aria-pressed={value === null} className="btn-quiet h-9 min-h-0 px-3 text-xs max-lg:min-h-11" style={chip(value === null)}>
           None
         </button>
         {choices.map((c) => (
-          <button key={c.label} type="button" onClick={() => { onChange(c.date); setCalendar(false); }} aria-pressed={same(value, c.date)} className="btn-quiet h-9 min-h-0 px-3 text-xs" style={chip(same(value, c.date))}>
+          <button key={c.label} type="button" onClick={() => { onChange(c.date); setCalendar(false); }} aria-pressed={same(value, c.date)} className="btn-quiet h-9 min-h-0 px-3 text-xs max-lg:min-h-11" style={chip(same(value, c.date))}>
             {c.label}
           </button>
         ))}
-        <button type="button" onClick={() => setCalendar((v) => !v)} aria-expanded={calendar} className="btn-quiet h-9 min-h-0 px-3 text-xs" style={chip(custom)}>
+        <button type="button" onClick={() => setCalendar((v) => !v)} aria-expanded={calendar} className="btn-quiet h-9 min-h-0 px-3 text-xs max-lg:min-h-11" style={chip(custom)}>
           <CalendarDays size={13} aria-hidden />
           {custom ? value!.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }) : 'Pick a date'}
         </button>

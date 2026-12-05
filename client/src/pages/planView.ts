@@ -19,7 +19,8 @@ import type { BusyEntry, Quest, ScheduleBlock } from '../lib/api';
 import type { Status } from '../lib/departure';
 import { blockStatus as boardStatus } from '../lib/departure';
 import { isCurrent } from '../lib/questState';
-import { WORDS } from '../lib/names';
+import { WORDS, energyWord } from '../lib/names';
+import { formatMinutes } from '../lib/formatters';
 import { entriesOn, isoDay } from '../store/useBusyStore';
 
 const MIN = 60_000;
@@ -90,14 +91,13 @@ export function busyRowsForDay(schedule: ScheduleBlock[], entries: BusyEntry[], 
 // ─── The status word on a row ────────────────────────────────────────────────
 
 /**
- * How a past quest block reads. `missed` only for a block "Fit them back in"
- * would fit again (routePlan missedStops); a missed block whose quest already
- * has a new time ahead is `moved`, one whose quest is put off is `later`.
+ * How a past quest block reads (store/routePlan boardOutcome): `worked` when
+ * time was logged in it, `missed` for a block "Fit them back in" would fit
+ * again (routePlan missedStops), `refit` for a missed block whose quest
+ * already has a new time ahead (still the word Missed, but quiet: nothing was
+ * moved, S4.3), `later` for one whose quest is put off.
  */
-export type RowOutcome = 'done' | 'missed' | 'moved' | 'later';
-
-/** A missed block the plan has already found a new time for. */
-export const MOVED = 'Moved';
+export type RowOutcome = 'done' | 'worked' | 'missed' | 'refit' | 'later';
 
 /** The first quest block of the day that has not started: the one called Next. */
 export function nextBlockId(dayBlocks: ScheduleBlock[], now: number, doneTaskIds: ReadonlySet<string> = new Set()): string | null {
@@ -108,9 +108,15 @@ export function nextBlockId(dayBlocks: ScheduleBlock[], now: number, doneTaskIds
   return ahead[0]?.id ?? null;
 }
 
+/** "Worked 14m": a past block the member worked in (contract 2). */
+export function workedLabel(workedMin: number | null | undefined): string {
+  const m = Math.round(workedMin ?? 0);
+  return m > 0 ? `Worked ${formatMinutes(m)}` : 'Worked';
+}
+
 /**
  * The one word in a row's status column. Past quest blocks say what happened
- * (Done or Missed), the block on now says Now, the first ahead says Next,
+ * (Done, Worked 14m or Missed), the block on now says Now, the first ahead says Next,
  * busy times say Busy, routines say Routine. Others keep the board's word
  * about their deadline ("Runs late", "2d late", "On time").
  */
@@ -123,8 +129,9 @@ export function rowStatus(
 ): Status {
   if (isFixedTime(block)) return { label: WORDS.busy, tone: 'dim' };
   if (outcome === 'done') return { label: WORDS.done, tone: 'ok' };
+  if (outcome === 'worked') return { label: workedLabel(block.workedMin), tone: 'ok' };
   if (outcome === 'missed') return { label: WORDS.missed, tone: 'warn' };
-  if (outcome === 'moved') return { label: MOVED, tone: 'dim' };
+  if (outcome === 'refit') return { label: WORDS.missed, tone: 'dim' };
   if (outcome === 'later') return { label: WORDS.later, tone: 'dim' };
   const start = startMs(block);
   const end = endMs(block);
@@ -216,12 +223,18 @@ export interface TodaySummary {
   waitingMin: number;
   canFill: boolean;
   loggedMin?: number;
+  /** Round 4 (contract 3): busy minutes inside the window, work done today, done plus planned ahead, and why today is short. */
+  busyMin?: number;
+  doneMin?: number;
+  goalMin?: number;
+  limit?: 'energy' | 'held' | null;
 }
 
-/** One day of the plan's horizon (contract 2, `days`): 'YYYY-MM-DD' and whether it is a day off. */
+/** One day of the plan's horizon (contract 2, `days`): 'YYYY-MM-DD', whether it is a day off, and the meal the planner keeps free (contract 3). */
 export interface PlanDay {
   date: string;
   dayOff: boolean;
+  meal?: { start: string; end: string } | null;
 }
 
 /**
@@ -255,9 +268,11 @@ export function unplannedToday(quests: Array<Pick<Quest, 'id' | 'status' | 'dead
 
 /**
  * Offer "Fill the rest of today" when today has open time and open quests
- * wait for it. Never while some quest won't finish before its deadline (the
- * day is short, not free). With the server's summary, only when it says
- * `canFill`, and the figure is its `openMin`.
+ * wait for it. With the server's summary, whenever it says `canFill` (W4.5:
+ * its count is honest since round 4, so a short day is offered even while a
+ * quest won't finish in time), and the figure is its `openMin` (or, when that
+ * is 0, the free time the plan leaves). Without a summary, the old guess:
+ * never while some quest won't finish before its deadline.
  */
 export function offerFill(input: {
   schedule: ScheduleBlock[];
@@ -268,12 +283,14 @@ export function offerFill(input: {
   /** `feasibilityReport.ok`: false while a quest won't finish in time. */
   feasible?: boolean;
 }): { spare: number } | null {
-  if (input.feasible === false) return null;
   const sum = input.summary;
   if (sum) {
-    if (sum.dayOff || !sum.canFill || sum.openMin < 1) return null;
-    return { spare: Math.round(sum.openMin) };
+    if (sum.dayOff || !sum.canFill) return null;
+    const free = sum.availableMin - (sum.busyMin ?? 0) - sum.plannedMin;
+    const spare = Math.round(sum.openMin >= 1 ? sum.openMin : free);
+    return spare >= 1 ? { spare } : null;
   }
+  if (input.feasible === false) return null;
   const spare = spareToday(input.schedule, input.available, input.now);
   if (spare < FILL_MIN_SPARE) return null;
   if (unplannedToday(input.quests, input.schedule, input.now) === 0) return null;
@@ -310,6 +327,15 @@ export function fillNotice(beforeMin: number, afterMin: number, waitingMin: numb
   }
   if (waitingMin <= 0) return 'Nothing more to add today: every open quest already has its time.';
   return 'The planner kept today as it was: your other quests are planned for later days, nearer their deadlines. Start one now from its row, or add time above.';
+}
+
+/**
+ * True when a Fill brought less than five minutes into today: the card then
+ * hides until the plan's inputs change (X4.4), so it is not offered again for
+ * nothing. The same threshold as fillNotice.
+ */
+export function fillChangedNothing(beforeMin: number, afterMin: number): boolean {
+  return Math.round(afterMin - beforeMin) < 5;
 }
 
 /**
@@ -402,13 +428,178 @@ export function deadlineMarks(quests: Array<Pick<Quest, 'title' | 'status' | 'de
   return out;
 }
 
-// ─── The energy level from the energy check ──────────────────────────────────
+// ─── The header: how much of today is done ───────────────────────────────────
 
-/** The energy check's words, level 1 to 5 (the same as its buttons). */
-export const ENERGY_WORDS = ['Fried', 'Low', 'Meh', 'Good', 'Peak'] as const;
+/**
+ * "4.6h of work today · 25% done" (W4.3, N4.3). The share is the server's
+ * `doneMin / goalMin` (contract 3): quests finished and minutes logged today,
+ * over that plus the work still planned today. Passed time never counts, so a
+ * missed block is not done. With no such numbers from the server, no share is
+ * shown at all. The hours are `goalMin` when sent, else the day's planned work.
+ */
+export function dayProgress(
+  summary: Pick<TodaySummary, 'doneMin' | 'goalMin'> | null | undefined,
+  plannedWorkMin: number,
+): { hoursText: string | null; pct: number | null } {
+  const goal = summary?.goalMin;
+  const done = summary?.doneMin;
+  const hoursMin = typeof goal === 'number' && goal > 0 ? goal : plannedWorkMin;
+  const hoursText = hoursMin > 0 ? `${Math.round((hoursMin / 60) * 10) / 10}h of work today` : null;
+  if (typeof goal !== 'number' || typeof done !== 'number' || goal <= 0) return { hoursText, pct: null };
+  return { hoursText, pct: Math.max(0, Math.min(100, Math.round((done / goal) * 100))) };
+}
 
-/** "Low" for level 2; null for a level the check does not have. */
-export function energyWord(level: number | null | undefined): string | null {
-  if (typeof level !== 'number' || !Number.isInteger(level)) return null;
-  return ENERGY_WORDS[level - 1] ?? null;
+/**
+ * Why today holds less than its free time, said under the header (W4.5):
+ * "Energy Meh: planned 4h of 6h 30m". Only when the server says the energy
+ * cap is the reason (`limit === 'energy'`). The free time is the window less
+ * its busy times.
+ */
+export function energyLimitText(
+  summary: Pick<TodaySummary, 'limit' | 'plannedMin' | 'availableMin' | 'busyMin'> | null | undefined,
+  energyLevel: number | null | undefined,
+): string | null {
+  if (!summary || summary.limit !== 'energy') return null;
+  const free = Math.max(0, summary.availableMin - (summary.busyMin ?? 0));
+  if (free <= 0) return null;
+  const word = energyWord(energyLevel);
+  return `${word ? `Energy ${word}` : 'Your energy check'}: planned ${spell(summary.plannedMin)} of ${spell(free)}`;
+}
+
+// ─── The meal the planner keeps free ─────────────────────────────────────────
+
+/** A Lunch row: drawn like a busy time, dim, and not tappable. */
+export function isMealRow(b: Pick<ScheduleBlock, 'source'>): boolean {
+  return b.source === 'meal';
+}
+
+/**
+ * The day's meal break as a row (W4.8, contract 3 `days[].meal`), so the hole
+ * at midday reads as Lunch and not as a planner gap. None on a day with no
+ * quest blocks, and none where a busy time already covers it.
+ */
+export function mealRowsForDay(days: PlanDay[] | null | undefined, day: number, dayBlocks: ScheduleBlock[]): ScheduleBlock[] {
+  const key = isoDay(new Date(startOfLocalDay(day)));
+  const meal = (days ?? []).find((d) => d.date === key)?.meal;
+  if (!meal) return [];
+  const s = Date.parse(meal.start);
+  const e = Date.parse(meal.end);
+  if (!Number.isFinite(s) || !Number.isFinite(e) || e <= s) return [];
+  if (!dayBlocks.some((b) => b.type === 'work')) return [];
+  if (dayBlocks.some((b) => isFixedTime(b) && startMs(b) < e && endMs(b) > s)) return [];
+  return [{
+    id: `meal:${key}`,
+    start: new Date(s).toISOString(),
+    end: new Date(e).toISOString(),
+    durationMin: Math.round((e - s) / MIN),
+    type: 'break',
+    taskId: null,
+    locked: true,
+    note: 'Lunch',
+    source: 'meal',
+  }];
+}
+
+// ─── A row's quiet line ──────────────────────────────────────────────────────
+
+/** The lines' names, as printed in each row. */
+export const CATEGORY_NAME: Record<string, string> = { deep_work: 'Deep work', comms: 'Comms', admin: 'Admin', creative: 'Creative' };
+
+/** The kind of work a quest is, in words; null when the quest has none (never a made-up "Deep work"). */
+export function categoryLabel(category: string | null | undefined): string | null {
+  if (!category) return null;
+  return CATEGORY_NAME[category] ?? category.replace(/_/g, ' ');
+}
+
+const DEADLINE_PART = /^(due\b|late\b|overdue\b|\d+\s*d(ays?)?\s+late\b)/i;
+
+/**
+ * A quest row's quiet line, in the order a busy reader needs it (S4.11): the
+ * deadline first ("Due today"), then the quest a step belongs to, then the
+ * kind of work (which a phone drops), then the rest of the planner's reason.
+ * The reason is left out for a past block.
+ */
+export function rowMeta(input: {
+  parentTitle?: string | null;
+  category?: string | null;
+  reason?: string | null;
+  isPast: boolean;
+}): { lead: string[]; category: string | null; rest: string[] } {
+  const parts = !input.isPast && input.reason ? input.reason.split(' · ').map((p) => p.trim()).filter(Boolean) : [];
+  const due = parts.filter((p) => DEADLINE_PART.test(p));
+  const other = parts.filter((p) => !DEADLINE_PART.test(p));
+  return {
+    lead: [...due, ...(input.parentTitle ? [input.parentTitle] : [])],
+    category: categoryLabel(input.category),
+    rest: other,
+  };
+}
+
+// ─── After hours: work until when ────────────────────────────────────────────
+
+/**
+ * "Work until <X>" for work that has no time left today (N4.2, N4.7): the
+ * planner's own `work_until` suggestion for one of these quests (else for any
+ * short quest), as the "won't fit" banner offers it. Without one, long
+ * enough from now for `needMin` and a short rest, on the next quarter hour,
+ * never past the end of today. Null when even that would not fit.
+ */
+export function workUntilFor(input: {
+  issues: Array<{ taskId: string; suggestions: string[] }>;
+  taskIds: readonly string[];
+  needMin: number;
+  now: number;
+}): WorkUntilChoice | null {
+  const own = input.issues.filter((i) => input.taskIds.includes(i.taskId));
+  for (const i of [...own, ...input.issues]) {
+    const c = workUntilChoice(i.suggestions, input.now);
+    if (c) return c;
+  }
+  if (input.needMin <= 0) return null;
+  const quarter = 15 * MIN;
+  const until = Math.ceil((input.now + (input.needMin + 5) * MIN) / quarter) * quarter;
+  const lastMinute = startOfLocalDay(input.now) + DAY_MS - MIN;
+  const capped = Math.min(until, lastMinute);
+  if (capped - input.now < input.needMin * MIN) return null;
+  return { until: capped, minutes: Math.ceil((capped - input.now) / MIN), label: `Work until ${clock(capped)}` };
+}
+
+/** "6:00 PM": when today's working hours end, from the hours (Settings) or the plan's window. */
+export function workdayEndText(hours: { endHour: number } | null | undefined, availableUntil: string | null | undefined, now: number): string | null {
+  if (hours && Number.isFinite(hours.endHour) && hours.endHour > 0) {
+    const d = new Date(startOfLocalDay(now));
+    d.setMinutes(Math.round(hours.endHour * 60));
+    return clock(d.getTime());
+  }
+  const u = availableUntil ? Date.parse(availableUntil) : NaN;
+  return Number.isFinite(u) ? clock(u) : null;
+}
+
+// ─── "First thing <day>" ─────────────────────────────────────────────────────
+
+/**
+ * Where "First thing Sunday" put a block (W4.6): "First on Sunday 9:00 AM",
+ * from the plan after the move (its quest's first block that day, else the
+ * same block). When the planner kept something else first (a High quest, a
+ * pinned block), it says so instead of claiming first place: "Sunday
+ * 9:35 AM, after Send CFO the numbers". Null when it cannot be found.
+ */
+export function firstOnText(
+  schedule: ScheduleBlock[],
+  moved: Pick<ScheduleBlock, 'id' | 'taskId'>,
+  day: number,
+  titleOf: (taskId: string) => string | undefined = () => undefined,
+): string | null {
+  const from = startOfLocalDay(day);
+  const to = from + DAY_MS;
+  const onDay = schedule.filter((b) => b.type === 'work' && startMs(b) >= from && startMs(b) < to).sort((a, b) => startMs(a) - startMs(b));
+  const ofQuest = onDay.find((b) => b.taskId && b.taskId === moved.taskId);
+  const first = ofQuest ?? onDay.find((b) => b.id === moved.id);
+  if (!first) return null;
+  const at = startMs(first);
+  const when = `${new Date(at).toLocaleDateString(undefined, { weekday: 'long' })} ${clock(at)}`;
+  const ahead = onDay[0]!;
+  if (ahead === first || (ahead.taskId && ahead.taskId === first.taskId)) return `First on ${when}`;
+  const other = ahead.taskId ? titleOf(ahead.taskId) : undefined;
+  return other ? `${when}, after ${other}` : `${when}: something else stays first`;
 }

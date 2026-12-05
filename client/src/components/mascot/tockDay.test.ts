@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { Quest, ScheduleBlock } from '../../lib/api';
 import {
+  dayQuestIds,
+  nextPending,
+  shortTitle,
   faceForMood,
   panelLook,
   panelState,
@@ -140,13 +143,19 @@ describe('tockDay', () => {
     expect(ringWords(day)[2]).toBe('2 of 3 routines');
   });
 
-  it('never closes every ring on routines alone (R3.3)', () => {
+  it('closes the day on routines alone when nothing else asks anything (R4.8, was R3.3)', () => {
     const day = tockDay(input({ recurring: [quest('stretch', { isRecurring: true, doneToday: true })], schedule: [block('1', 'stretch', 8, 10)] }));
     expect(day.routines.closed).toBe(true);
-    expect(day.allClosed).toBe(false);
+    // a routines-only day with every routine done earns the cheer
+    expect(day.allClosed).toBe(true);
     expect(ringsAsked(day)).toEqual([false, false, true]);
     expect(ringWords(day)).toEqual(['No quests today', 'No focus time planned', '1 of 1 routine']);
-    expect(panelState(day, { now: NOW })).toBe('routinesDone');
+    expect(panelState(day, { now: NOW })).toBe('closed');
+    expect(panelLook(day, { phase: null, hour: 14, reduce: false })).toEqual({ pose: 'cheer', face: 'delighted' });
+    // a routine still to do: not closed
+    const open = tockDay(input({ recurring: [quest('stretch', { isRecurring: true })], schedule: [block('1', 'stretch', 8, 10)] }));
+    expect(open.allClosed).toBe(false);
+    expect(panelState(open, { now: NOW })).toBe('routinesOnly');
     // ticking a routine leaves the focus goal where it was
     const q = quest('a');
     const before = tockDay(input({ quests: [q], recurring: [quest('r', { isRecurring: true })], schedule: [block('1', 'a', 15, 90)], blockQuests: { a: q } }));
@@ -198,9 +207,10 @@ describe('spellFocus', () => {
 
 describe('spellStart', () => {
   it('says when the plan starts, plainly', () => {
-    expect(spellStart(new Date(2026, 11, 3, 9, 0))).toBe('9');
-    expect(spellStart(new Date(2026, 11, 3, 8, 30))).toBe('8:30');
+    expect(spellStart(new Date(2026, 11, 3, 9, 0))).toBe('9 am');
+    expect(spellStart(new Date(2026, 11, 3, 8, 30))).toBe('8:30 am');
     expect(spellStart(new Date(2026, 11, 3, 13, 0))).toBe('1 pm');
+    expect(spellStart(new Date(2026, 11, 3, 0, 0))).toBe('12 am');
   });
 });
 
@@ -217,11 +227,14 @@ describe('which line Tock says (panelState)', () => {
     expect(panelState(tockDay(input()), { now: NOW })).toBe('empty');
   });
 
-  it('is early, not night, between midnight and 5, and before the working day (R3.7)', () => {
+  it('is "still up?" only before 5, and a morning line from 5 until the working day (R4.4)', () => {
     const day = planned({ now: at00(0, 15) });
-    expect(panelState(day, { now: at00(0, 15), workStart: nine })).toBe('early');
-    expect(panelState(day, { now: at00(7), workStart: nine })).toBe('early');
-    expect(panelState(day, { now: at00(10), workStart: at00(10) })).toBe('start');
+    expect(panelState(day, { now: at00(0, 15), workStart: nine })).toBe('preDawn');
+    expect(panelState(day, { now: at00(4, 59) })).toBe('preDawn');
+    expect(panelState(planned({ now: at00(6, 29) }), { now: at00(6, 29), workStart: nine })).toBe('beforeWork');
+    expect(panelState(planned({ now: at00(10) }), { now: at00(10), workStart: at00(10) })).toBe('start');
+    // something already done: no early line
+    expect(panelState(planned({ now: at00(6, 29), loggedMin: 5 }), { now: at00(6, 29), workStart: nine })).toBe('goingFocus');
   });
 
   it('says night only from 22:00, and never “it can wait” with something due today (S3.8)', () => {
@@ -244,7 +257,12 @@ describe('which line Tock says (panelState)', () => {
 
   it('starts, then goes, then closes', () => {
     expect(panelState(planned(), { now: NOW })).toBe('start');
-    expect(panelState(planned({ loggedMin: 10 }), { now: NOW })).toBe('going');
+    // time logged, nothing stamped: not "stamped and filed" (R4.9)
+    expect(panelState(planned({ loggedMin: 10 }), { now: NOW })).toBe('goingFocus');
+    const y = quest('y', { status: 'COMPLETE', completedAt: at(10) });
+    const x = quest('x');
+    const going = tockDay(input({ quests: [x], completed: [y], schedule: [block('1', 'x', 15, 40)], blockQuests: { x } }));
+    expect(panelState(going, { now: NOW })).toBe('going');
     const a = quest('a', { status: 'COMPLETE', completedAt: at(10) });
     const closed = tockDay(input({ completed: [a], schedule: [block('1', 'a', 9, 30)], blockQuests: { a }, loggedMin: 30 }));
     expect(panelState(closed, { now: NOW })).toBe('closed');
@@ -302,5 +320,164 @@ describe('routinesTicked', () => {
   it('ignores the first load and routines that only appeared', () => {
     expect(routinesTicked([], [r('a', true)], false)).toBe(0);
     expect(routinesTicked([r('a', false)], [r('a', false), r('b', true)], true)).toBe(0);
+  });
+});
+
+// ─── Round 4 ────────────────────────────────────────────────────────────────
+
+describe('dayQuestIds (round 4 contract 7)', () => {
+  it('takes open, current, non-routine quests planned today, late, or due before today ends', () => {
+    const quests = [
+      quest('planned'),
+      quest('late', { deadline: at(9, 0, -1) }),
+      quest('dueTonight', { deadline: at(23, 0) }),
+      quest('dueTomorrow', { deadline: at(12, 0, 1) }),
+      quest('tomorrowOnly'),
+      quest('putOff', { status: 'NOT_TODAY', deadline: at(9, 0, -1) }),
+      quest('routine', { isRecurring: true }),
+      quest('done', { status: 'COMPLETE' }),
+    ];
+    const schedule = [block('1', 'planned', 16, 30), block('2', 'tomorrowOnly', 10 + 24, 30), block('3', 'routine', 9, 10), block('4', 'done', 9, 10)];
+    expect([...dayQuestIds(quests, schedule, NOW)].sort()).toEqual(['dueTonight', 'late', 'planned']);
+  });
+
+  it('counts a quest whose open step has a block today, given the plan’s quests', () => {
+    const main = quest('main');
+    const step = quest('step', { parentQuestId: 'main' });
+    expect(dayQuestIds([main], [block('1', 'step', 16, 20)], NOW).has('main')).toBe(false);
+    expect(dayQuestIds([main], [block('1', 'step', 16, 20)], NOW, { step }).has('main')).toBe(true);
+    // a step already done does not put its quest on today's list
+    expect(dayQuestIds([main], [block('1', 'step', 9, 20)], NOW, { step: { ...step, status: 'COMPLETE' } }).has('main')).toBe(false);
+  });
+});
+
+describe('the quests ring counts the day honestly (W4.12, N4.6, N4.2)', () => {
+  it('counts late quests and quests due today that have no time', () => {
+    const sealed = ['a', 'b', 'c'].map((id) => quest(id, { status: 'COMPLETE', completedAt: at(10) }));
+    const late = [quest('l1', { deadline: at(9, 0, -1) }), quest('l2', { deadline: at(9) })];
+    const day = tockDay(input({ quests: late, completed: sealed, schedule: [], blockQuests: {}, loggedMin: 60 }));
+    expect(day.quests).toMatchObject({ done: 3, total: 5, closed: false });
+    expect(day.late).toBe(2);
+    expect(day.allClosed).toBe(false);
+    // never "delivered" while late work is open; no time ahead for it
+    expect(panelState(day, { now: NOW })).toBe('noTimeLeft');
+  });
+
+  it('is not "nothing planned" while a quest is due today', () => {
+    const due = quest('emails', { deadline: at(23, 0), estimatedMinutes: 20 });
+    const day = tockDay(input({ quests: [due] }));
+    expect(day.quests.total).toBe(1);
+    expect(panelState(day, { now: NOW })).not.toBe('nothingPlanned');
+    expect(panelState(day, { now: NOW })).toBe('noTimeLeft');
+    // with nothing due or planned it still is
+    expect(panelState(tockDay(input({ quests: [quest('someday')] })), { now: NOW })).toBe('nothingPlanned');
+  });
+});
+
+describe('a seal counts at the tap (R4.6)', () => {
+  it('counts a pending seal at once, and only for a known, non-routine quest', () => {
+    const a = quest('a');
+    const b = quest('b');
+    const base = { quests: [a, b], schedule: [block('1', 'a', 15, 30), block('2', 'b', 16, 30)], blockQuests: { a, b } };
+    expect(tockDay(input(base)).quests).toMatchObject({ done: 0, total: 2 });
+    const tapped = tockDay(input({ ...base, pendingSealed: ['a'] }));
+    expect(tapped.quests).toMatchObject({ done: 1, total: 2 });
+    expect(tapped.nextTitle).toBe('b');
+    // the server's answer moves it to the completed list: still counted once
+    const answered = tockDay(input({ ...base, quests: [b], completed: [quest('a', { status: 'COMPLETE', completedAt: at(14) })], pendingSealed: ['a'] }));
+    expect(answered.quests).toMatchObject({ done: 1, total: 2 });
+    // ids that are not quests on the list, or are routines, are ignored
+    const r = quest('r', { isRecurring: true });
+    expect(tockDay(input({ ...base, recurring: [r], pendingSealed: ['nope', 'r'] })).quests).toMatchObject({ done: 0, total: 2 });
+  });
+});
+
+describe('the second ring uses the server’s doneMin of goalMin (R4.2, R4.8)', () => {
+  const a = quest('a');
+  const b = quest('b');
+  const base = { quests: [a, b], schedule: [block('1', 'a', 15, 30), block('2', 'b', 16, 50)], blockQuests: { a, b } };
+
+  it('reads the pair, and says "work" for it', () => {
+    const day = tockDay(input({ ...base, plan: { doneMin: 30, goalMin: 110 } }));
+    expect(day.focusFrom).toBe('plan');
+    expect(day.focus).toMatchObject({ done: 30, total: 110 });
+    expect(ringWords(day)[1]).toBe('30m of 1h 50m work');
+    // without the pair: the older count, in focus minutes
+    const old = tockDay(input({ ...base, loggedMin: 10 }));
+    expect(old.focusFrom).toBe('logged');
+    expect(ringWords(old)[1]).toBe('10m of 1h 30m focus');
+  });
+
+  it('moves a quest sealed since the read from ahead to done, and adds minutes focused since', () => {
+    const day = tockDay(input({ ...base, plan: { doneMin: 0, goalMin: 80 }, pendingSealed: ['a'], sealedSinceRead: ['a'], freshMin: 5 }));
+    expect(day.focus).toMatchObject({ done: 35, total: 80 });
+    // the goal never shrinks below what is done
+    expect(tockDay(input({ ...base, plan: { doneMin: 90, goalMin: 80 } })).focus).toMatchObject({ done: 90, total: 90, closed: true });
+  });
+
+  it('cheers when every quest is ticked without the timer', () => {
+    const sealedA = quest('a', { status: 'COMPLETE', completedAt: at(10) });
+    const sealedB = quest('b', { status: 'COMPLETE', completedAt: at(11) });
+    const day = tockDay(input({ completed: [sealedA, sealedB], schedule: [], blockQuests: {}, plan: { doneMin: 80, goalMin: 80 }, loggedMin: 0 }));
+    expect([day.quests.closed, day.focus.closed]).toEqual([true, true]);
+    expect(day.allClosed).toBe(true);
+    expect(panelState(day, { now: NOW })).toBe('closed');
+  });
+});
+
+describe('routines with no time today ask nothing of today (N4.14)', () => {
+  it('counts only routines with a block today when the plan places routines', () => {
+    const stretch = quest('stretch', { title: 'Stretch', isRecurring: true });
+    const water = quest('water', { title: 'Water plants', isRecurring: true });
+    const fixed = (id: string, note: string, h: number, day = 0) =>
+      block(id, null, h + day * 24, 10, { type: 'fixed', note });
+    const day = tockDay(input({
+      recurring: [stretch, water],
+      schedule: [fixed('1', 'Daily: Water plants', 13), fixed('2', 'Daily: Stretch', 9, 1)],
+    }));
+    expect(day.routines).toMatchObject({ done: 0, total: 1 });
+    // a routine done anyway still counts
+    const done = tockDay(input({ recurring: [{ ...stretch, doneToday: true }, water], schedule: [fixed('1', 'Daily: Water plants', 13), fixed('2', 'Daily: Stretch', 9, 1)] }));
+    expect(done.routines).toMatchObject({ done: 1, total: 2 });
+  });
+});
+
+describe('lines that match the moment (W4.4, R4.9)', () => {
+  const x = quest('x', { title: 'Prep slides' });
+  const y = quest('y', { title: 'Email Sam' });
+  const at00 = (h: number, m = 0) => new Date(2026, 11, 3, h, m).getTime();
+  const sched = [block('1', 'x', 14, 30), block('2', 'y', 16, 30)];
+
+  it('knows the quest on now and the next one', () => {
+    const day = tockDay(input({ quests: [x, y], schedule: sched, blockQuests: { x, y }, now: at00(14, 10) }));
+    expect(day.nowTitle).toBe('Prep slides');
+    expect(day.nextTitle).toBe('Email Sam');
+  });
+
+  it('only claims to keep the time while a timer runs', () => {
+    const day = tockDay(input({ quests: [x, y], schedule: sched, blockQuests: { x, y }, now: at00(14, 10) }));
+    expect(panelState(day, { now: at00(14, 10) })).toBe('blockOn');
+    expect(panelState(day, { now: at00(14, 10), timing: true })).toBe('timing');
+    const before = tockDay(input({ quests: [x, y], schedule: sched, blockQuests: { x, y }, now: at00(13) }));
+    expect(panelState(before, { now: at00(13) })).toBe('start');
+  });
+});
+
+describe('quests sealed at the tap (nextPending)', () => {
+  it('adds a seal once, and takes it out when the server says no or it is undone (R4.6, R4.5)', () => {
+    let p = nextPending([], { kind: 'sealed', id: 'a' });
+    p = nextPending(p, { kind: 'sealed', id: 'a' });
+    expect(p).toEqual(['a']);
+    p = nextPending(p, { kind: 'sealed', id: 'b' });
+    expect(nextPending(p, { kind: 'failed', id: 'a' })).toEqual(['b']);
+    expect(nextPending(p, { kind: 'undone', id: 'b' })).toEqual(['a']);
+    expect(nextPending(p, { kind: 'sealed', id: null })).toEqual(['a', 'b']);
+  });
+});
+
+describe('shortTitle', () => {
+  it('keeps a title short enough for a line', () => {
+    expect(shortTitle('Draft lab notes')).toBe('Draft lab notes');
+    expect(shortTitle('  Send   the CFO the quarterly numbers and the deck ')).toBe('Send the CFO the quarterly…');
   });
 });

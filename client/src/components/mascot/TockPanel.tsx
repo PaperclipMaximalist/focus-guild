@@ -9,13 +9,16 @@
  *     tall in a narrow box, 200 on a wide screen), Tock's name and line, and
  *     the three numbers.
  *   - compact: a slim row for the top of Today on a phone, so the seal is
- *     seen where quests are ticked (R3.1). The figure at 104 px, the name,
- *     one line and the three numbers.
+ *     seen where quests are ticked (R3.1). The figure at 140 px, standing
+ *     out of the panel's top edge (R4.7), the name, one line and the three
+ *     numbers. On a seal it pops up in size for a moment (a transform, never under reduced motion).
  * Both stamp and react the same way:
  *   - A quest sealed (the store's "fg:departed", sent at the tap) or a
- *     routine ticked: Tock lunges and stamps (tock.css), the ring that rose
- *     pulses, then a proud beat, and the line says something fresh. A
- *     failed completion ("fg:departed-failed") drops back quietly.
+ *     routine ticked: Tock lunges and stamps (tock.css). On the stamp's
+ *     impact (about 180 ms) the quest counts as sealed and its ring rises
+ *     and pulses (R4.6), then a proud beat, and the line says something
+ *     fresh. A failed completion ("fg:departed-failed") drops back quietly;
+ *     an Undo ("fg:quest-uncompleted") takes the seal back and says so (R4.5).
  *   - All three rings closed: the cheer pose.
  *   - A brand-new member: Tock waves and says who it is.
  *   - Reduced motion: no pose changes, rings jump; only the face changes.
@@ -31,6 +34,8 @@ import { useQuestStore } from '../../store/useQuestStore';
 import { useScheduleStore } from '../../store/useScheduleStore';
 import { useMascotStore } from '../../store/useMascotStore';
 import { useUserStore } from '../../store/useUserStore';
+import { useTimerStore } from '../../store/useTimerStore';
+import type { TodaySummary } from '../../lib/api';
 import { panelLine, pickLine } from '../../lib/mascotLines';
 import { Tock } from './Tock';
 import { TockRings } from './TockRings';
@@ -39,8 +44,10 @@ import {
   panelLook,
   panelState,
   ringsAsked,
+  nextPending,
   ringWords,
   routinesTicked,
+  shortTitle,
   spellStart,
   tockDay,
   type StampPhase,
@@ -52,6 +59,24 @@ const PROUD_MS = 1600;
 /** How long a seal's own line stays before the day's line comes back. */
 const SEAL_LINE_MS = 90_000;
 const CLOCK_MS = 60_000;
+/** When the stamp lands (tock.css: the lunge's squash at about 52% of 350 ms): the seal counts then. */
+const IMPACT_MS = 180;
+/**
+ * The compact figure's pop on a phone: a quick swell from its feet (the
+ * owner's ask). Played with the Web Animations API on the first frame the
+ * page can draw after the tap: the work that follows a tap can hold the page
+ * for a moment, and a CSS animation started inside that moment was used up
+ * before it was ever drawn.
+ */
+const POP_FRAMES: Keyframe[] = [
+  { transform: 'scale(1)' },
+  { transform: 'scale(1.5)', offset: 0.4 },
+  { transform: 'scale(1)' },
+];
+const POP_TIMING: KeyframeAnimationOptions = { duration: 420, easing: 'cubic-bezier(0.2, 0.9, 0.3, 1.15)' };
+
+/** The compact figure's height: big enough to carry its detail (R4.7). */
+const COMPACT_PX = 140;
 
 const WIDE = '(min-width: 1024px)';
 function subscribeMedia(query: string) {
@@ -68,21 +93,26 @@ const subscribeReduce = subscribeMedia(REDUCE);
 const readReduce = () => !!window.matchMedia?.(REDUCE).matches;
 
 /**
- * Minutes each quest had planned today, remembered for the day (this tab's
- * session), so a quest sealed and then dropped from the plan by a re-plan
- * keeps its place in the focus goal. Keyed by the day.
+ * Minutes each quest had planned today, remembered for the day on this
+ * device (localStorage, by member and day, so a new tab or a reopen keeps
+ * them; R4.2), so a quest sealed and then dropped from the plan by a
+ * re-plan keeps its place in the focus goal. Only used when the plan's
+ * summary has no doneMin/goalMin.
  */
 const PLANNED_KEY = 'fg:tock-planned';
-function readPlanned(day: number): Record<string, number> {
+const plannedKey = (member: string) => `${PLANNED_KEY}:${member}`;
+function readPlanned(member: string | null, day: number): Record<string, number> {
+  if (!member) return {};
   try {
-    const raw = JSON.parse(sessionStorage.getItem(PLANNED_KEY) ?? 'null') as { day: number; byId: Record<string, number> } | null;
+    const raw = JSON.parse(localStorage.getItem(plannedKey(member)) ?? 'null') as { day: number; byId: Record<string, number> } | null;
     return raw && raw.day === day ? raw.byId : {};
   } catch {
     return {};
   }
 }
-function rememberPlanned(day: number, byId: Record<string, number>): void {
-  const was = readPlanned(day);
+function rememberPlanned(member: string | null, day: number, byId: Record<string, number>): void {
+  if (!member) return;
+  const was = readPlanned(member, day);
   const next = { ...was };
   let changed = false;
   for (const [id, min] of Object.entries(byId)) {
@@ -93,7 +123,7 @@ function rememberPlanned(day: number, byId: Record<string, number>): void {
   }
   if (!changed) return;
   try {
-    sessionStorage.setItem(PLANNED_KEY, JSON.stringify({ day, byId: next }));
+    localStorage.setItem(plannedKey(member), JSON.stringify({ day, byId: next }));
   } catch {
     // Not remembered: the goal may shrink after a re-plan, nothing worse.
   }
@@ -105,15 +135,7 @@ const daySeed = (now: number) => {
   return Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86_400_000);
 };
 
-/**
- * What the plan store carries about today (contract 2) and the time window
- * (contract 1). Read loosely, so the panel works before and after the store
- * carries them.
- */
-interface TodaySummaryLike {
-  today?: { dayOff?: boolean; loggedMin?: number } | null;
-}
-type ScheduleExtras = { summary?: TodaySummaryLike | null; available?: { from?: string | null } | null };
+type SummaryRead = { today: TodaySummary } | null;
 
 /** One small ring beside a number, filled as far as its big ring (N3.7). */
 function RingDot({ value, color, dim }: { value: number; color: string; dim: boolean }) {
@@ -147,9 +169,11 @@ export default function TockPanel({ variant = 'full' }: { variant?: 'full' | 'co
   const loaded = useQuestStore((s) => s.loaded);
   const schedule = useScheduleStore((s) => s.schedule);
   const blockQuests = useScheduleStore((s) => s.blockQuests);
-  const summary = useScheduleStore((s) => (s as unknown as ScheduleExtras).summary ?? null);
-  const fromIso = useScheduleStore((s) => (s as unknown as ScheduleExtras).available?.from ?? null);
+  const summary = useScheduleStore((s) => s.summary ?? null);
+  const fromIso = useScheduleStore((s) => s.available?.from ?? null);
   const totalXP = useUserStore((s) => s.user?.totalXP);
+  const member = useUserStore((s) => s.user?.id ?? null);
+  const timing = useTimerStore((s) => !!s.active && s.active.pausedAt == null);
   const mascotOn = useMascotStore((s) => s.enabled);
   const setRestingFace = useMascotStore((s) => s.setRestingFace);
   const wide = useSyncExternalStore(subscribeWide, readWide, () => true);
@@ -158,10 +182,15 @@ export default function TockPanel({ variant = 'full' }: { variant?: 'full' | 'co
   const [phase, setPhase] = useState<StampPhase>(null);
   const [seal, setSeal] = useState(0);
   const [sealLine, setSealLine] = useState<string | null>(null);
+  const popRef = useRef<HTMLSpanElement>(null);
+  // Quests sealed at the tap (counted from the stamp's impact) until the
+  // server takes them back; and those sealed since the plan was read (R4.6).
+  const [pending, setPending] = useState<string[]>([]);
+  const [sealedSince, setSealedSince] = useState<{ base: SummaryRead; ids: string[] }>({ base: summary, ids: [] });
 
   // Minutes focused since the plan was last read (contract 6): the plan's
   // loggedMin already holds everything before that read.
-  const [fresh, setFresh] = useState<{ base: TodaySummaryLike | null; min: number }>({ base: summary, min: 0 });
+  const [fresh, setFresh] = useState<{ base: SummaryRead; min: number }>({ base: summary, min: 0 });
   const summaryRef = useRef(summary);
   useEffect(() => {
     summaryRef.current = summary;
@@ -183,60 +212,147 @@ export default function TockPanel({ variant = 'full' }: { variant?: 'full' | 'co
     return () => clearInterval(id);
   }, []);
 
-  // A seal: the stamp, then a proud beat. Under reduced motion only the face changes.
+  // A seal: the stamp, then a proud beat. Under reduced motion only the face
+  // changes. The quest counts as sealed on the stamp's impact (at once under
+  // reduced motion), whether or not Tock is shown.
   useEffect(() => {
-    if (!mascotOn) return;
     let timers: ReturnType<typeof setTimeout>[] = [];
+    // Each seal's impact count runs to its end, even when another seal follows at once.
+    const impacts: ReturnType<typeof setTimeout>[] = [];
+    // Seals taken back before their impact: not counted when it comes.
+    const takenBack = new Set<string>();
+    let popFrame = 0;
+    let popping: Animation | null = null;
+    const stopPop = () => {
+      if (popFrame) cancelAnimationFrame(popFrame);
+      popFrame = 0;
+      popping?.cancel();
+      popping = null;
+    };
+    const startPop = () => {
+      stopPop();
+      if (typeof requestAnimationFrame !== 'function') return;
+      popFrame = requestAnimationFrame(() => {
+        popFrame = 0;
+        const el = popRef.current;
+        if (el && typeof el.animate === 'function') popping = el.animate(POP_FRAMES, POP_TIMING);
+      });
+    };
     let lineTimer: ReturnType<typeof setTimeout> | null = null;
     const clear = () => {
       timers.forEach(clearTimeout);
       timers = [];
     };
-    const stamp = () => {
+    const idOf = (e: Event) => {
+      const id = (e as CustomEvent<{ id?: string; questId?: string } | undefined>).detail;
+      return id?.id ?? id?.questId ?? null;
+    };
+    const count = (id: string | null, still: boolean) => {
+      if (!id) return;
+      takenBack.delete(id);
+      const add = () => {
+        if (takenBack.has(id)) return;
+        setPending((p) => nextPending(p, { kind: 'sealed', id }));
+        // Sealed since this read of the plan: a new read already counts it.
+        const base = summaryRef.current;
+        setSealedSince((s) => {
+          const ids = s.base === base ? s.ids : [];
+          return { base, ids: ids.includes(id) ? ids : [...ids, id] };
+        });
+      };
+      if (still) add();
+      else impacts.push(setTimeout(add, IMPACT_MS));
+    };
+    const drop = (id: string | null) => {
+      if (!id) return;
+      takenBack.add(id);
+      setPending((p) => nextPending(p, { kind: 'undone', id }));
+      setSealedSince((s) => ({ base: s.base, ids: s.ids.filter((x) => x !== id) }));
+    };
+    const stamp = (id: string | null) => {
       clear();
       setNow(Date.now());
       const still = readReduce();
+      count(id, still || !mascotOn);
+      if (!mascotOn) return;
       setPhase(still ? 'proud' : 'stamp');
       setSeal((n) => n + 1);
       setSealLine((prev) => pickLine('questDone', undefined, prev));
       if (lineTimer) clearTimeout(lineTimer);
       lineTimer = setTimeout(() => setSealLine(null), SEAL_LINE_MS);
-      if (!still) timers.push(setTimeout(() => setPhase('proud'), STAMP_MS));
+      if (!still) {
+        startPop();
+        timers.push(setTimeout(() => setPhase('proud'), STAMP_MS));
+      }
       timers.push(setTimeout(() => setPhase(null), (still ? 0 : STAMP_MS) + PROUD_MS));
     };
+    const onDeparted = (e: Event) => stamp(idOf(e));
     // The server said no: back to how it was, without a fuss.
-    const failed = () => {
+    const failed = (e: Event) => {
       clear();
+      drop(idOf(e));
       if (lineTimer) clearTimeout(lineTimer);
       setPhase(null);
+      stopPop();
       setSealLine(null);
     };
-    window.addEventListener('fg:departed', stamp);
+    // Undo: the seal is taken back, and Tock says so (R4.5).
+    const undone = (e: Event) => {
+      clear();
+      drop(idOf(e));
+      setNow(Date.now());
+      setPhase(null);
+      stopPop();
+      if (lineTimer) clearTimeout(lineTimer);
+      if (!mascotOn) return;
+      setSealLine((prev) => pickLine('undo', undefined, prev));
+      lineTimer = setTimeout(() => setSealLine(null), SEAL_LINE_MS);
+    };
+    window.addEventListener('fg:departed', onDeparted);
     window.addEventListener('fg:departed-failed', failed);
+    window.addEventListener('fg:quest-uncompleted', undone);
     const offRoutines = useQuestStore.subscribe((s, prev) => {
-      if (s.recurring !== prev.recurring && routinesTicked(prev.recurring, s.recurring, prev.recurringLoaded) > 0) stamp();
+      if (s.recurring !== prev.recurring && routinesTicked(prev.recurring, s.recurring, prev.recurringLoaded) > 0) stamp(null);
     });
     return () => {
-      window.removeEventListener('fg:departed', stamp);
+      window.removeEventListener('fg:departed', onDeparted);
       window.removeEventListener('fg:departed-failed', failed);
+      window.removeEventListener('fg:quest-uncompleted', undone);
       offRoutines();
       clear();
+      impacts.forEach(clearTimeout);
+      stopPop();
       if (lineTimer) clearTimeout(lineTimer);
     };
   }, [mascotOn]);
 
   const seed = daySeed(now);
+  const plannedEarlier = useMemo(() => readPlanned(member, seed), [member, seed]);
   const day = useMemo(
-    () => tockDay({ quests, completed, recurring, schedule, blockQuests, now, loggedMin, plannedEarlier: readPlanned(seed) }),
-    [quests, completed, recurring, schedule, blockQuests, now, loggedMin, seed],
+    () =>
+      tockDay({
+        quests,
+        completed,
+        recurring,
+        schedule,
+        blockQuests,
+        now,
+        loggedMin,
+        plannedEarlier,
+        pendingSealed: pending,
+        plan: summary?.today ?? null,
+        freshMin: fresh.base === summary ? fresh.min : 0,
+        sealedSinceRead: sealedSince.base === summary ? sealedSince.ids : [],
+      }),
+    [quests, completed, recurring, schedule, blockQuests, now, loggedMin, plannedEarlier, pending, summary, fresh, sealedSince],
   );
-  useEffect(() => rememberPlanned(seed, day.plannedById), [seed, day.plannedById]);
+  useEffect(() => rememberPlanned(member, seed, day.plannedById), [member, seed, day.plannedById]);
   const hour = new Date(now).getHours();
   const dayOff = !!summary?.today?.dayOff;
   const from = fromIso ? Date.parse(fromIso) : NaN;
   const workStart = Number.isFinite(from) ? from : null;
   const newcomer = totalXP === 0;
-  const state = panelState(day, { now, workStart, dayOff, newcomer });
+  const state = panelState(day, { now, workStart, dayOff, newcomer, timing });
   const look = panelLook(day, { phase, hour, reduce, dayOff });
   const restFace = panelLook(day, { phase: null, hour, reduce, dayOff }).face;
   const words = ringWords(day);
@@ -246,7 +362,12 @@ export default function TockPanel({ variant = 'full' }: { variant?: 'full' | 'co
   const line =
     sealLine && state !== 'closed'
       ? sealLine
-      : panelLine(state, seed, workStart != null ? spellStart(new Date(workStart)) : null);
+      : panelLine(state, seed, {
+          t: workStart != null ? spellStart(new Date(workStart)) : null,
+          title: (state === 'blockOn' ? day.nowTitle : day.nextTitle) && shortTitle((state === 'blockOn' ? day.nowTitle : day.nextTitle)!),
+          hour,
+          asked: asked.filter(Boolean).length,
+        });
 
   // The dock's head rests with this face while no reaction plays.
   useEffect(() => {
@@ -272,7 +393,7 @@ export default function TockPanel({ variant = 'full' }: { variant?: 'full' | 'co
   );
   const figure = mascotOn ? (
     <Tock
-      size={compact ? 104 : wide ? 200 : 150}
+      size={compact ? COMPACT_PX : wide ? 200 : 150}
       face={look.face}
       pose={look.pose}
       rings={values}
@@ -281,7 +402,7 @@ export default function TockPanel({ variant = 'full' }: { variant?: 'full' | 'co
       wave={state === 'welcome' && !reduce}
       // The main page: no neon ears (the owner, 2026-12-05). Other pages keep them.
       ears={false}
-      className="-my-1"
+      className={compact ? undefined : '-my-1'}
     />
   ) : (
     <TockRings values={values} size={compact ? 52 : wide ? 72 : 60} />
@@ -296,7 +417,14 @@ export default function TockPanel({ variant = 'full' }: { variant?: 'full' | 'co
         data-tock-panel="compact"
       >
         <div className="flex items-center gap-3">
-          {figure}
+          {mascotOn ? (
+            // Taller than the row: stands out of the panel's top edge, the row keeps its height.
+            <span ref={popRef} className="tock-pop -mb-5 -mt-7 shrink-0">
+              {figure}
+            </span>
+          ) : (
+            figure
+          )}
           <div className="min-w-0 flex-1">
             {mascotOn && name}
             {mascotOn && loaded && <p className="text-[13px] font-semibold leading-snug">{line}</p>}

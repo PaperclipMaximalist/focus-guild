@@ -15,10 +15,16 @@
  *     face), each a wrapper with no transform of its own so CSS can move it;
  *   - class "tock-blink" on the face marks, for the blink;
  *   - data-ring on every ring arc and leading dot, so setRingValues() can
- *     ease the rings without drawing the figure again.
+ *     ease the rings without drawing the figure again;
+ *   - with allFaces, every face's marks, each in a group with
+ *     data-face-mark="<face>": the page shows one by a data-face attribute
+ *     and CSS (tock.css), so a new face never draws the figure again (R4.3).
+ *
+ * The rings start at their back centre and run clockwise as seen from
+ * above, so a half ring lights the right half (R4.7).
  */
 
-import { C, C as Palette, R, rad, rot, DOME, EAR_L, EAR_R, EAR_RF, EAR_Li, EAR_Ri, COLLAR, faceMarks, type Point, type TockFace, type TockPose } from './tockShapes';
+import { C, C as Palette, R, rad, rot, DOME, EAR_L, EAR_R, EAR_RF, EAR_Li, EAR_Ri, COLLAR, faceMarks, TOCK_FACES, type Point, type TockFace, type TockPose } from './tockShapes';
 
 export interface CourierOptions {
   /** Prefix for every id in the markup: unique per figure on a page. Empty for none. */
@@ -45,6 +51,11 @@ export interface CourierOptions {
   ears?: boolean;
   /** A viewBox in place of the build's own. */
   vb?: string;
+  /**
+   * Every face's marks, each in its own group (data-face-mark), instead of
+   * only `face`'s. The page picks one with CSS (tock.css, data-face).
+   */
+  allFaces?: boolean;
 }
 
 /** Faces whose eyes are open, so a blink reads as one. */
@@ -57,14 +68,18 @@ const BLINKS: ReadonlySet<TockFace> = new Set(['idle', 'focused', 'worried', 'wi
 export function courier(opts: CourierOptions = {}): string {
   const o = {
     pid: 'c', face: 'idle' as TockFace, pose: 'hero' as TockPose, rings: [0.72, 0.45, 0.2] as readonly [number, number, number],
-    sil: false, light: false, headOnly: false, simple: false, ringsOnly: false, ears: true, vb: '',
+    sil: false, light: false, headOnly: false, simple: false, ringsOnly: false, ears: true, vb: '', allFaces: false,
     ...opts,
   };
   const P: PoseSpec = POSES[o.pose] || POSES.hero;
   const id = (s: string) => (o.pid ? `${o.pid}-${s}` : s);
   const url = (s: string) => `url(#${id(s)})`;
   const LT = o.light;
-  const blinkClass = BLINKS.has(o.face) ? ' class="tock-blink"' : '';
+  const blinkClass = !o.allFaces && BLINKS.has(o.face) ? ' class="tock-blink"' : '';
+  // The face marks: this face's, or (allFaces) every face's in its own group,
+  // each blinking if its eyes are open.
+  const marks = (core: boolean, blink: boolean): string => !o.allFaces ? faceMarks(o.face, core) :
+    TOCK_FACES.map((f) => `<g data-face-mark="${f}"${blink && BLINKS.has(f) ? ' class="tock-blink"' : ''}>${faceMarks(f, core)}</g>`).join('');
   let defs = '';
   let n = 0;
 
@@ -379,8 +394,10 @@ export function courier(opts: CourierOptions = {}): string {
   }
 
   // ================= rings =================
+  // From the back centre, clockwise as seen from above: right, front, left, back.
   function ringPath(cx: number, cy: number, rx: number, ry: number): string {
-    return `M${cx - rx},${cy} A${rx},${ry} 0 0 0 ${cx + rx},${cy} A${rx},${ry} 0 0 0 ${cx - rx},${cy}`;
+    const top = R(cy - ry), bottom = R(cy + ry), a = `A${R(rx)},${R(ry)} 0 0 1`;
+    return `M${R(cx)},${top} ${a} ${R(cx)},${bottom} ${a} ${R(cx)},${top}`;
   }
   const RG = P.rings || { cy: 0, s: 1 };
   const ringDefs = [
@@ -398,13 +415,17 @@ export function courier(opts: CourierOptions = {}): string {
       let ticks = '';
       for (let k = 0; k < 24; k++) {
         const a = (k / 24) * Math.PI * 2;
-        const x = r.cx - r.rx * Math.cos(a), y = r.cy + r.ry * Math.sin(a);
+        const x = r.cx + r.rx * Math.sin(a), y = r.cy - r.ry * Math.cos(a);
         ticks += `<circle cx="${R(x)}" cy="${R(y)}" r="${k % 6 === 0 ? 1.6 : 0.9}"/>`;
       }
       const dot = ringDot(r, v);
+      // The unfilled track is faint, so the lit part reads as the fill (R4.7);
+      // a small cap marks where the ring starts.
+      const top = R(r.cy - r.ry);
       return `<g id="${id('ring-' + r.n)}">` +
-        `<path d="${d}" fill="none" stroke="${r.col}" stroke-width="3.4" opacity="0.28"/>` +
-        `<g fill="${r.core}" opacity="0.45">${ticks}</g>` +
+        `<path d="${d}" fill="none" stroke="${r.col}" stroke-width="3.4" opacity="0.12"/>` +
+        `<g fill="${r.core}" opacity="0.3">${ticks}</g>` +
+        `<path d="M${R(r.cx)},${R(top - 4.5)} L${R(r.cx)},${R(top + 4.5)}" stroke="${r.core}" stroke-width="2.4" stroke-linecap="round" opacity="0.8"/>` +
         `<path d="${d}" pathLength="100" fill="none" stroke="${r.col}" stroke-width="5.5" stroke-linecap="round" ${arc}/>` +
         `<path d="${d}" pathLength="100" fill="none" stroke="${r.core}" stroke-width="2" stroke-linecap="round" ${arc}/>` +
         `<circle data-ring="${r.n}" data-part="dot" data-cx="${R(r.cx)}" data-cy="${R(r.cy)}" data-rx="${R(r.rx)}" data-ry="${R(r.ry)}" ` +
@@ -600,7 +621,7 @@ export function courier(opts: CourierOptions = {}): string {
     hp.hood + hp.ears +
     `<path d="${DOME}" fill="${url('glass')}"/>` + hp.glassInside +
     hp.sockets + hp.fin +
-    `<g id="${id('face')}"${blinkClass} fill="${C.led}" stroke="${C.led}">${faceMarks(o.face, true)}</g>` +
+    `<g id="${id('face')}"${blinkClass} fill="${C.led}" stroke="${C.led}">${marks(true, true)}</g>` +
     hp.glassTop + hp.collar + hp.boom + `</g>`;
 
   // light the rings and the face throw onto the body: a cyan wash clipped to the lower body
@@ -621,13 +642,15 @@ export function courier(opts: CourierOptions = {}): string {
 
   const headGlowShapes = (w: number) => `<g transform="${HT}">` +
     (o.ears ? `<g stroke="${C.mag}" fill="none" stroke-width="${w}" stroke-linejoin="round"><path d="${EAR_L}"/><path d="${EAR_R}"/></g><path d="${EAR_RF}" stroke="${C.mag}" fill="none" stroke-width="${R(w * 0.35)}"/>` : '') +
-    `<g fill="${C.mag}" stroke="${C.mag}">${faceMarks(o.face, false)}</g>` +
+    `<g fill="${C.mag}" stroke="${C.mag}">${marks(false, false)}</g>` +
     `<rect x="6" y="23" width="16" height="6" fill="${C.mag}"/>` +
     `</g>`;
-  const cheeks = ['idle', 'happy', 'delighted', 'proud', 'wink'].includes(o.face) ?
-    `<g transform="${HT}"><ellipse cx="-54" cy="-44" rx="13" ry="8" fill="${url('cheek')}" opacity="0.7"/><ellipse cx="52" cy="-47" rx="13" ry="8" fill="${url('cheek')}" opacity="0.7"/></g>` : '';
-  const faceTop = `<g transform="${HT}"><g${blinkClass}><g id="${id('face-core')}" fill="${C.led}" stroke="${C.led}">${faceMarks(o.face, true)}</g>` +
-    `<g fill="${url('scan')}" stroke="none">${faceMarks(o.face, false)}</g></g></g>`;
+  const CHEEK_FACES: readonly TockFace[] = ['idle', 'happy', 'delighted', 'proud', 'wink'];
+  const cheekMarks = `<ellipse cx="-54" cy="-44" rx="13" ry="8" fill="${url('cheek')}" opacity="0.7"/><ellipse cx="52" cy="-47" rx="13" ry="8" fill="${url('cheek')}" opacity="0.7"/>`;
+  const cheeks = o.allFaces ? `<g transform="${HT}" data-face-mark="${CHEEK_FACES.join(' ')}">${cheekMarks}</g>` :
+    CHEEK_FACES.includes(o.face) ? `<g transform="${HT}">${cheekMarks}</g>` : '';
+  const faceTop = `<g transform="${HT}"><g${blinkClass}><g id="${id('face-core')}" fill="${C.led}" stroke="${C.led}">${marks(true, true)}</g>` +
+    `<g fill="${url('scan')}" stroke="none">${marks(false, true)}</g></g></g>`;
   // emissive accents on the body for the glow pass
   const accentGlow = `<g fill="none" stroke="${C.mag}" stroke-width="4" stroke-linecap="round">` +
     `<path d="M${R(LG.f.hip[0] + (LG.f.knee[0] - LG.f.hip[0]) * 0.72 - 9)},${R(LG.f.hip[1] + (LG.f.knee[1] - LG.f.hip[1]) * 0.72)} L${R(LG.f.knee[0] - 9)},${R(LG.f.knee[1])} L${R(LG.f.ankle[0] - 8)},${R(LG.f.ankle[1] - 4)}"/>` +
@@ -882,12 +905,16 @@ const clamp01 = (v: number) => (Number.isFinite(v) ? Math.max(0, Math.min(1, v))
 
 interface RingGeometry { cx: number; cy: number; rx: number; ry: number }
 
-/** Where a ring's leading dot sits for a fill, and whether it shows (not on an empty or a full ring). */
+/**
+ * Where a ring's leading dot sits for a fill, and whether it shows (not on an
+ * empty or a full ring). The ring starts at its back centre and runs
+ * clockwise as seen from above: a quarter is the right end, a half the front.
+ */
 export function ringDot(r: RingGeometry, value: number): { cx: number; cy: number; shown: boolean } {
   const v = clamp01(value);
   return {
-    cx: R(r.cx - r.rx * Math.cos(2 * Math.PI * v)),
-    cy: R(r.cy + r.ry * Math.sin(2 * Math.PI * v)),
+    cx: R(r.cx + r.rx * Math.sin(2 * Math.PI * v)),
+    cy: R(r.cy - r.ry * Math.cos(2 * Math.PI * v)),
     shown: v > 0 && v < 1,
   };
 }

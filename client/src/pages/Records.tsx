@@ -1,7 +1,9 @@
 /**
  * Records: what the app wrote down, who I am, and one bundle for an AI.
  *
- *   Log        the activity log, newest day first: every line the app kept
+ *   Activity   the activity log, newest day first: every line the app kept
+ *              (tab id `log`, so old links still open it; "Log" was also the
+ *              name of Hour logs, N4.11)
  *   Permafile  the slow-changing truth, versioned so every edit is reversible
  *   Ask        a question put to the AI in use over all of it (it asks first: lib/aiConsent.ts)
  *   AI bundle  permafile + tracker + log as one paste-able document
@@ -38,11 +40,12 @@ import { Check, ChevronLeft, Clipboard, Download, History, RotateCcw, Save, Send
 
 type Tab = 'log' | 'permafile' | 'ask' | 'bundle';
 
-const TABS: Array<{ id: Tab; label: string }> = [
-  { id: 'log', label: 'Log' },
-  { id: 'permafile', label: 'Permafile' },
-  { id: 'ask', label: 'Ask' },
-  { id: 'bundle', label: 'Bundle' },
+/** Each tab with one plain line under the tabs saying what it is (N4.11). */
+const TABS: Array<{ id: Tab; label: string; sub: string }> = [
+  { id: 'log', label: 'Activity', sub: 'Everything the app noted as you went, newest day first.' },
+  { id: 'permafile', label: 'Permafile', sub: 'Notes about you that rarely change, for your AI to read. Every version is kept.' },
+  { id: 'ask', label: 'Ask', sub: 'Ask your AI a question about your quests, notes and activity.' },
+  { id: 'bundle', label: 'Bundle', sub: 'All of it as one document to copy into any AI chat.' },
 ];
 
 const RANGES = [7, 30, 90] as const;
@@ -75,6 +78,7 @@ function downloadText(text: string, name: string) {
 export default function Records() {
   const [params, setParams] = useSearchParams();
   const tab = (TABS.some((t) => t.id === params.get('tab')) ? params.get('tab') : 'log') as Tab;
+  const current = TABS.find((t) => t.id === tab) ?? TABS[0]!;
 
   return (
     <div className="page flex flex-col gap-5">
@@ -95,6 +99,7 @@ export default function Records() {
             role="tab"
             type="button"
             aria-selected={tab === t.id}
+            aria-controls="records-panel"
             onClick={() => setParams(t.id === 'log' ? {} : { tab: t.id }, { replace: true })}
             className="rounded-lg py-2 text-sm font-bold transition-colors"
             style={
@@ -108,10 +113,13 @@ export default function Records() {
         ))}
       </div>
 
-      {tab === 'log' && <LogTab />}
-      {tab === 'permafile' && <PermafileTab />}
-      {tab === 'ask' && <AskTab />}
-      {tab === 'bundle' && <BundleTab />}
+      <div id="records-panel" role="tabpanel" aria-label={current.label} aria-describedby="records-tab-sub" className="flex flex-col gap-5">
+        <p id="records-tab-sub" className="-mt-2 text-[13px]" style={muted}>{current.sub}</p>
+        {tab === 'log' && <LogTab />}
+        {tab === 'permafile' && <PermafileTab />}
+        {tab === 'ask' && <AskTab />}
+        {tab === 'bundle' && <BundleTab />}
+      </div>
     </div>
   );
 }

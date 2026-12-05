@@ -150,12 +150,22 @@ describe('courier (the full figure)', () => {
     expect(dots).toEqual(['0', '1', '0']);
   });
 
-  it('puts a ring’s dot on the ellipse at its fill', () => {
+  it('puts a ring’s dot on the ellipse at its fill, starting at the back centre and running clockwise (R4.7)', () => {
     const g = { cx: 256, cy: 460, rx: 118, ry: 21 };
-    expect(ringDot(g, 0)).toEqual({ cx: 138, cy: 460, shown: false });
-    expect(ringDot(g, 0.5)).toEqual({ cx: 374, cy: 460, shown: true });
-    expect(ringDot(g, 0.25).cy).toBe(481);
+    expect(ringDot(g, 0)).toEqual({ cx: 256, cy: 439, shown: false });
+    // a quarter is the right end, a half the front: a half ring lights the right half
+    expect(ringDot(g, 0.25)).toEqual({ cx: 374, cy: 460, shown: true });
+    expect(ringDot(g, 0.5)).toEqual({ cx: 256, cy: 481, shown: true });
+    expect(ringDot(g, 0.75).cx).toBe(138);
     expect(ringDot(g, Number.NaN).shown).toBe(false);
+  });
+
+  it('draws each ring from its back centre, clockwise, over a faint track with a start cap (R4.7)', () => {
+    const svg = courier({ pid: 'g', rings: [0.5, 0, 0] });
+    // ring 1 (hero pose): centre 256, back at 460 - 21
+    expect(svg).toContain('d="M256,439 A118,21 0 0 1 256,481 A118,21 0 0 1 256,439"');
+    expect(svg).toMatch(/stroke-width="3\.4" opacity="0\.12"/);
+    expect(svg).toContain('M256,434.5 L256,443.5');
   });
 
   it('moves the rings of a drawn figure in place', () => {
@@ -221,5 +231,38 @@ describe('tockMark (the small head)', () => {
     const mark = tockMark({ face: 'idle' }).length;
     expect(mark).toBeLessThan(8000);
     expect(mark * 6).toBeLessThan(courier({ face: 'idle' }).length);
+  });
+});
+
+describe('every face in one drawing (R4.3)', () => {
+  it('draws every face once per place, each in its own group, well-formed', () => {
+    for (const pose of TOCK_POSES) {
+      const svg = courier({ pid: 'f', pose, allFaces: true, ears: false });
+      expect(xmlProblems(svg)).toEqual([]);
+      expect(idProblems(svg)).toEqual([]);
+      noScript(svg);
+      for (const face of TOCK_FACES) {
+        // the crisp face, the glow passes (two), the face on top and its scan lines
+        expect(svg.split(`data-face-mark="${face}"`).length - 1).toBe(5);
+      }
+      // the cheeks belong to the faces that blush
+      expect(svg).toContain('data-face-mark="idle happy delighted proud wink"');
+    }
+  });
+
+  it('blinks only the faces with open eyes', () => {
+    const svg = courier({ pid: 'f', allFaces: true });
+    expect(svg).toContain('data-face-mark="idle" class="tock-blink"');
+    expect(svg).toContain('data-face-mark="focused" class="tock-blink"');
+    expect(svg).not.toContain('data-face-mark="happy" class="tock-blink"');
+    expect(svg).not.toContain('data-face-mark="sleepy" class="tock-blink"');
+  });
+
+  it('is the same drawing whatever face is asked for, so a face change never redraws it', () => {
+    expect(courier({ pid: 'f', face: 'happy', allFaces: true })).toBe(courier({ pid: 'f', face: 'sleepy', allFaces: true }));
+  });
+
+  it('leaves the one-face drawing as it was', () => {
+    expect(courier({ pid: 'f', face: 'happy' })).not.toContain('data-face-mark');
   });
 });

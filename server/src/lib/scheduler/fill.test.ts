@@ -333,7 +333,9 @@ describe('a long break about every two hours', () => {
     const first = generateSchedule(pile(), [], withBreaks(), NOW).schedule;
     // Ninety minutes in, nothing has changed: the first break is still about two hours from the start.
     const later = NOW + 90 * MIN;
-    const { schedule } = replan(first, pile(), withBreaks(), later);
+    // (The member worked the plan: round 4 counts only time worked toward the run.)
+    const worked = first.filter((b) => b.type === 'work' && b.taskId && b.start < later).map((b) => ({ taskId: b.taskId!, start: b.start, end: Math.min(b.end, later) }));
+    const { schedule } = replan(first, pile(), withBreaks(), later, { worked });
     const firstBreak = allOf(schedule, 0).find((b) => b.type === 'break' && b.end > later)!;
     expect(firstBreak.start).toBeLessThanOrEqual(NOW + 160 * MIN);
     expect(firstBreak.start).toBeGreaterThanOrEqual(NOW + 100 * MIN);

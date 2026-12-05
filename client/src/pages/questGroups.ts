@@ -179,12 +179,15 @@ export function tagCounts(lists: Quest[][]): Array<[string, number]> {
 }
 
 /**
- * The Quests heading, naming its parts rather than folding them into one
- * number: "9 on today's list · 2 late · 2 later · 1 routine · 1 done".
- * "On today's list" leaves out late and put-off quests, as on Today.
+ * The Quests heading: every open quest, then its parts by name
+ * ("8 open · 2 late · 1 later · 1 routine · 3 done"). "Open" counts every
+ * quest not finished (late and put off included, routines apart), so it is
+ * never mistaken for Today's "for today" count, which is a different set
+ * (round 4, the two counts).
  */
 export function questsCountLine(total: QuestGroups['total']): string {
-  const parts = [`${total.active} on today's list`];
+  const open = total.active + total.late + total.later;
+  const parts = [open === 0 ? 'Nothing open' : `${open} open`];
   if (total.late) parts.push(`${total.late} late`);
   if (total.later) parts.push(`${total.later} later`);
   if (total.routines) parts.push(`${total.routines} ${total.routines === 1 ? 'routine' : 'routines'}`);

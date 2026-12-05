@@ -11,12 +11,11 @@
 
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { Prisma } from '../../generated/prisma/client.js';
-import { db } from '../db/client.js';
 import { defaultConfig } from '../lib/scheduler/index.js';
 import { workingHoursProblem } from '../lib/scheduler/tz.js';
 import { getOverrides, type SchedulerOverrides } from '../lib/userConfig.js';
 import { tzHint } from '../lib/memberDay.js';
+import { editSettings } from '../lib/settingsStore.js';
 import { replanMember } from './schedule.js';
 
 export const settings = new Hono();
@@ -132,7 +131,8 @@ settings.get('/', (c) => {
 
 settings.put('/', async (c) => {
   const user = c.get('user');
-  const parsed = OverridesSchema.safeParse(await c.req.json().catch(() => null));
+  const body: unknown = await c.req.json().catch(() => null);
+  const parsed = OverridesSchema.safeParse(body);
   if (!parsed.success) {
     return c.json(
       { success: false, error: { code: 'BAD_REQUEST', message: 'Some settings could not be saved: a value is out of range. Check the fields and try again.' } },
@@ -157,18 +157,24 @@ settings.put('/', async (c) => {
   if (problem) {
     return c.json({ success: false, error: { code: 'BAD_REQUEST', message: problem } }, 400);
   }
-  // What the Route owns (the "time available" slider, the rests in its menu)
-  // keeps its value through a Settings save.
-  const kept = routeOwned(user.schedulerSettings);
-  await db.user.update({
-    where: { id: user.id },
-    data: { schedulerSettings: { ...overrides, ...kept } as object },
+  // In the member's turn for settings writes (PD6), from the value stored
+  // now: what the Route owns (the "time available" slider, the rests in its
+  // menu, the busy times) keeps its value through a Settings save. A body
+  // with no workDays key (a tab opened before days off existed) keeps the
+  // stored days off (PD1); the current page always sends them.
+  const sentDays = typeof body === 'object' && body !== null && 'workDays' in body;
+  const { result: saved } = await editSettings(user.id, user.schedulerSettings, (stored) => {
+    const kept = routeOwned(stored);
+    const days = !sentDays && Array.isArray(stored.workDays) ? { workDays: stored.workDays as number[] } : {};
+    const next: SchedulerOverrides & { workDays?: number[] } = { ...overrides, ...days };
+    return { save: { ...next, ...kept }, result: next };
   });
   // The plan follows the new settings on the server, as busy times do, so a
-  // tab that never loaded the plan still gets one that knows (S3.3).
-  // `replanned` says whether it happened: the page says "Plan updated" only then.
+  // tab that never loaded the plan still gets one that knows (S3.3). After
+  // the write, not inside it. `replanned` says whether it happened: the page
+  // says "Plan updated" only then.
   const replanned = await replanMember(user.id, tzHint(c));
-  return c.json({ success: true, data: { overrides, replanned } });
+  return c.json({ success: true, data: { overrides: saved, replanned } });
 });
 
 // DELETE /settings: "Reset all" puts the Settings page's own values back to
@@ -176,11 +182,7 @@ settings.put('/', async (c) => {
 // Settings page's to reset, as with PUT (SV10).
 settings.delete('/', async (c) => {
   const user = c.get('user');
-  const kept = routeOwned(user.schedulerSettings);
-  await db.user.update({
-    where: { id: user.id },
-    data: { schedulerSettings: Object.keys(kept).length ? (kept as object) : Prisma.JsonNull },
-  });
+  await editSettings(user.id, user.schedulerSettings, (stored) => ({ save: routeOwned(stored), result: null }), { nullWhenEmpty: true });
   const replanned = await replanMember(user.id, tzHint(c));
   return c.json({ success: true, data: { overrides: {}, replanned } });
 });

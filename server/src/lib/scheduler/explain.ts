@@ -50,14 +50,24 @@ export interface PlanFacts {
    * that work, and why it went first. Only reasons the plan can show.
    */
   afterLower?: { name: string; why: 'due sooner' | 'pinned' | 'under way' } | null;
+  /**
+   * Late or High work of another quest comes later the same day (W4.7): the
+   * day's first block is then not an "easy start" (the plan puts that work
+   * first; a kept or pinned block may still sit before it).
+   */
+  pressingLater?: boolean;
 }
 
 export interface WhyContext {
   task: Task;
   start: number;
   end: number;
-  /** The work block just before this one today, if any. */
-  prev: { task: Task; end: number } | null;
+  /**
+   * The work block just before this one today, if any. `fixedBetween`: a
+   * routine, class or busy time sits between the two, so the time between
+   * them was not a break (S4.8).
+   */
+  prev: { task: Task; end: number; fixedBetween?: boolean } | null;
   config: Pick<UserConfig, 'energyCurve' | 'tzOffsetMin'>;
   /** Left out by callers that see one block only: the reason then says less. */
   plan?: PlanFacts;
@@ -135,8 +145,10 @@ function rankedClauses(ctx: WhyContext): string[] {
   const follows = prev !== null && !sameQuest && gapMin < 20;
 
   let slot: string | null = null;
-  if (!prev && load >= 0.7 && minutes <= 30) slot = 'short first push';
-  else if (!prev && load <= 0.5) slot = 'easy start';
+  // Late or High work waiting later that day: the first block is no "easy start" (W4.7).
+  const opener = !prev && !plan?.pressingLater;
+  if (opener && load >= 0.7 && minutes <= 30) slot = 'short first push';
+  else if (opener && load <= 0.5) slot = 'easy start';
   else if (follows && prev!.task.cognitiveLoad >= 0.7 && load <= 0.5) slot = 'lighter, after heavy work';
   else if (follows && prev!.task.category === 'admin' && task.category === 'admin') slot = 'batched with other admin';
   else if (load >= 0.7 && energy >= SHARP) slot = 'heavy work, sharp hours';
@@ -144,7 +156,8 @@ function rankedClauses(ctx: WhyContext): string[] {
   else if (load >= 0.7 && energy < LOW && plan?.noSharperToday) slot = 'no sharper time free today';
   else if (load <= 0.4 && energy < LOW) slot = 'light work, low-energy hour';
   else if (task.preferredHour !== null && Math.abs(userHourOf(start, tz) - task.preferredHour) <= 1) slot = 'at the time you asked for';
-  else if (sameQuest && gapMin >= 5) slot = 'back to it after a break';
+  // (After a routine or a class in between, that was no break: S4.8.)
+  else if (sameQuest && gapMin >= 5 && !prev!.fixedBetween) slot = 'back to it after a break';
 
   const left = plan?.leftAfterMin ?? null;
   const ending = plan && plan.shortAfterMin > 0 ? `${fmtMin(plan.shortAfterMin)} short after this`
@@ -209,6 +222,12 @@ export function explainPlan(
   issues: FeasibilityIssue[],
   config: UserConfig,
   now: number,
+  /**
+   * The sittings really under way (reflow: worked, ReplanOptions.worked).
+   * Given, only these are "under way" in a reason: a block nobody started
+   * also starts at now once it is moved there, and is not.
+   */
+  underWay?: ReadonlySet<string>,
 ): Schedule {
   const tz = config.tzOffsetMin ?? 0;
   const taskMap = new Map(tasks.map((t) => [t.id, t]));
@@ -275,7 +294,8 @@ export function explainPlan(
       const t = taskMap.get(x.taskId!)!;
       // "Due sooner" only for work due that day (or late): High beats the rest.
       const sooner = !t.undated && (t.late || (t.deadline < task.deadline && t.deadline <= userMidnightUtc(b.start, tz) + DAY_MS));
-      const why = sooner ? 'due sooner' : x.locked ? 'pinned' : x.start <= now ? 'under way' : null;
+      const going = underWay ? underWay.has(x.id) : x.start <= now;
+      const why = sooner ? 'due sooner' : x.locked ? 'pinned' : going ? 'under way' : null;
       if (!why) continue;
       const rank = sooner ? 0 : x.locked ? 1 : 2;
       const at = sooner ? t.deadline : x.start;
@@ -297,6 +317,24 @@ export function explainPlan(
     groupSize.set(groupOf(t), (groupSize.get(groupOf(t)) ?? 0) + 1);
   }
   const groupDone = new Map<string, number>();
+  // ... and so does "N short after this": on the last block of the whole
+  // quest, the steps' shortfalls together (S4.9). One step's "15 min short"
+  // beside another row's "1 h 45 left" read as two different quests.
+  const groupShort = new Map<string, number>();
+  const lastOfGroup = new Map<string, Block>();
+  for (const b of work) {
+    const t = taskMap.get(b.taskId!)!;
+    lastOfGroup.set(groupOf(t), b);
+  }
+  for (const t of tasks) {
+    const short = shortBy.get(t.id) ?? 0;
+    if (short > 0 && t.status !== 'done') groupShort.set(groupOf(t), (groupShort.get(groupOf(t)) ?? 0) + short);
+  }
+  /** Late or High: work the day should open with (W4.7). */
+  const pressing = (t: Task) => !!t.late || t.urgencyMultiplier >= HIGH_URGENCY;
+  /** Fixed time (a routine, a class, a busy time) between two moments. */
+  const fixedBetween = (from: number, to: number) =>
+    days.some((d) => d.immovableThisDay.some((x) => x.type !== 'work' && x.start < to && x.end > from));
 
   const done = new Map<string, number>();
   const said = new Map<string, number>();
@@ -305,7 +343,9 @@ export function explainPlan(
   for (const b of work) {
     const task = taskMap.get(b.taskId!)!;
     const day = dayOf(b.start);
-    const before = prev && dayOf(prev.start) === day ? { task: taskMap.get(prev.taskId!)!, end: prev.end } : null;
+    const before = prev && dayOf(prev.start) === day
+      ? { task: taskMap.get(prev.taskId!)!, end: prev.end, fixedBetween: fixedBetween(prev.end, b.start) }
+      : null;
     prev = b;
     const cum = (done.get(task.id) ?? 0) + (b.end - b.start) / MIN_MS;
     done.set(task.id, cum);
@@ -327,10 +367,14 @@ export function explainPlan(
       plan: {
         now,
         leftAfterMin: left,
-        shortAfterMin: lastOf.get(task.id) === b ? shortBy.get(task.id) ?? 0 : 0,
+        shortAfterMin: (groupSize.get(group) ?? 1) < 2
+          ? (lastOf.get(task.id) === b ? shortBy.get(task.id) ?? 0 : 0)
+          : (lastOfGroup.get(group) === b ? groupShort.get(group) ?? 0 : 0),
         noSharperToday: heavyLow && today.length > 0 && !sharperFree(b, today, Infinity),
         noSharperBeforeDue: heavyLow && !task.undated && !sharperFree(b, days, task.deadline),
         afterLower: afterLowerOf(b, task),
+        pressingLater: !before && !pressing(task) &&
+          work.some((x) => x.start > b.start && dayOf(x.start) === day && x.taskId !== b.taskId && pressing(taskMap.get(x.taskId!)!)),
       },
     });
     // Said three times already today: keep what is this block's own.

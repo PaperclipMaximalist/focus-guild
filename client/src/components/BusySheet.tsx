@@ -18,6 +18,13 @@ import { WORDS } from '../lib/names';
 import { WEEK, checkBusyForm, hhmmOf, minutesOf, useBusyStore } from '../store/useBusyStore';
 import { busyDefaults, type WorkHours } from './busyDefaults';
 
+/**
+ * The sheet's fields. The shared field style drops the browser's outline on
+ * focus and only recolours the border, which is hard to see (X4.6): a
+ * keyboard user gets a ring as well.
+ */
+const FIELD = 'form-input min-h-11 focus-visible:ring-2 focus-visible:ring-(--color-primary) focus-visible:ring-offset-2 focus-visible:ring-offset-(--color-surface2)';
+
 /** Lengths offered as one tap each. */
 const LENGTHS = [30, 60, 90, 120] as const;
 
@@ -116,7 +123,8 @@ export function BusySheet({ day, onClose, onSaved, workHours, availableFrom }: P
               <h2 id={titleId} className="text-base font-bold leading-tight">{WORDS.busy}</h2>
               <p className="mt-0.5 text-xs text-(--color-muted)">A meeting, a class, a shift: nothing is planned over it.</p>
             </div>
-            <button type="button" onClick={onClose} className="icon-btn -mr-2 -mt-1" aria-label="Close">
+            {/* 44px on a phone (X4.7): the icon is drawn the same size. */}
+            <button type="button" onClick={onClose} className="icon-btn -mr-2 -mt-1 max-lg:h-11 max-lg:w-11" aria-label="Close">
               <X size={18} aria-hidden />
             </button>
           </div>
@@ -129,7 +137,7 @@ export function BusySheet({ day, onClose, onSaved, workHours, availableFrom }: P
                 type="time"
                 required
                 autoFocus
-                className="form-input min-h-11"
+                className={FIELD}
                 value={start}
                 onChange={(ev) => {
                   const next = ev.target.value;
@@ -147,7 +155,7 @@ export function BusySheet({ day, onClose, onSaved, workHours, availableFrom }: P
                 id={endId}
                 type="time"
                 required
-                className="form-input min-h-11"
+                className={FIELD}
                 value={end}
                 onChange={(ev) => {
                   setEnd(ev.target.value);
@@ -164,7 +172,7 @@ export function BusySheet({ day, onClose, onSaved, workHours, availableFrom }: P
                 type="button"
                 onClick={() => setLength(m)}
                 aria-pressed={length === m}
-                className="btn-quiet min-h-11 px-3 text-xs"
+                className="btn-quiet min-h-11 min-w-11 px-3 text-xs"
                 style={length === m ? { boxShadow: 'inset 0 0 0 1.5px var(--color-primary)' } : undefined}
               >
                 {lengthLabel(m)}
@@ -177,7 +185,7 @@ export function BusySheet({ day, onClose, onSaved, workHours, availableFrom }: P
             id={nameId}
             type="text"
             maxLength={80}
-            className="form-input min-h-11"
+            className={FIELD}
             placeholder={WORDS.busy}
             value={name}
             onChange={(ev) => setName(ev.target.value)}
@@ -242,10 +250,10 @@ export function BusySheet({ day, onClose, onSaved, workHours, availableFrom }: P
           </p>
 
           <div className="mt-3 flex items-center gap-2">
-            <button type="submit" disabled={saving} className="btn-primary">
+            <button type="submit" disabled={saving} className="btn-primary max-lg:min-h-11">
               {saving ? 'Saving…' : 'Save'}
             </button>
-            <button type="button" onClick={onClose} className="btn-quiet min-h-10">
+            <button type="button" onClick={onClose} className="btn-quiet min-h-10 max-lg:min-h-11">
               Cancel
             </button>
           </div>

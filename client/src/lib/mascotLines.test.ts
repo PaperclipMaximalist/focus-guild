@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MASCOT_EVENTS, PANEL_LINES, linesFor, panelLine, type MascotEvent, type PanelState } from './mascotLines';
+import { CLOSED_FEW, MASCOT_EVENTS, PANEL_LINES, PANEL_LINES_WITH, greetingFor, linesFor, panelLine, type MascotEvent, type PanelState } from './mascotLines';
 
 const events = Object.keys(MASCOT_EVENTS) as MascotEvent[];
 const panelStates = Object.keys(PANEL_LINES) as PanelState[];
@@ -82,9 +82,34 @@ describe('mascot lines', () => {
     expect(PANEL_LINES.welcome[0]).toMatch(/tock/);
   });
 
-  it('says when the plan starts on an early line, or "in the morning"', () => {
-    expect(panelLine('early', 0, '9')).toBe('still up? today’s plan starts at 9.');
-    expect(panelLine('early', 0, null)).toBe('still up? today’s plan starts in the morning.');
+  it('says "still up?" only before dawn, and a morning line before the working day (R4.4)', () => {
+    expect(panelLine('preDawn', 0, '9 am')).toBe('still up? today’s plan starts at 9 am.');
+    expect(panelLine('preDawn', 0, null)).toBe('still up? today’s plan starts in the morning.');
+    expect(panelLine('beforeWork', 0, { t: '9 am', hour: 6 })).toBe('morning. the plan starts at 9 am. coffee first?');
+    expect(panelLine('beforeWork', 0, { hour: 6 })).toBe('morning. your plan starts soon. coffee first?');
+    // a working day that starts after noon is not greeted with "morning"
+    expect(panelLine('beforeWork', 0, { t: '4 pm', hour: 14 })).toBe('your plan starts at 4 pm. a quiet start first?');
+    for (const l of [...PANEL_LINES.beforeWork, PANEL_LINES_WITH.beforeWork!]) expect(l).not.toMatch(/still up/);
+  });
+
+  it('names the plan’s next quest to start with, and the one on now (R4.9, W4.4)', () => {
+    expect(panelLine('start', 0, { title: 'Draft lab notes' })).toBe('first up: Draft lab notes. i’ve got the stamp.');
+    for (const l of PANEL_LINES.start) expect(l).not.toMatch(/easy one/);
+    expect(panelLine('blockOn', 0, { title: 'Prep slides' })).toBe('on now: Prep slides. start when you’re ready.');
+    // only a running timer gets "i'm keeping the time"
+    for (const s of panelStates.filter((x) => x !== 'timing')) for (const l of PANEL_LINES[s]) expect(l).not.toMatch(/keeping the time/);
+    expect(PANEL_LINES.timing).toEqual(['steady work. i’m keeping the time.']);
+    expect(PANEL_LINES.goingFocus).toEqual(['time logged. the rings are filling.']);
+    for (const l of PANEL_LINES.goingFocus) expect(l).not.toMatch(/stamp/);
+  });
+
+  it('keeps the lines with a quest’s title short enough', () => {
+    const title = 'x'.repeat(28);
+    for (const s of ['start', 'blockOn'] as const) expect(panelLine(s, 0, { title }).length).toBeLessThanOrEqual(64);
+  });
+
+  it('never repeats night’s words when something is due (R4.9)', () => {
+    for (const l of PANEL_LINES.nightDue) expect(PANEL_LINES.night).not.toContain(l);
   });
 
   it('never says it can wait when something is due (nightDue)', () => {
@@ -92,5 +117,61 @@ describe('mascot lines', () => {
     expect(PANEL_LINES.dayoff).toEqual(['day off. i’m charging. you should too.']);
     expect(PANEL_LINES.nothingPlanned).toEqual(['nothing planned today. add one, or enjoy it.']);
     expect(PANEL_LINES.questsDone).toEqual(['every quest delivered. routines left.']);
+  });
+});
+
+describe('the greeting fits the day (X4.5, N4.12)', () => {
+  it('says "nothing late yet" only when nothing is late', () => {
+    expect(greetingFor(11, { late: 1 })).toBe('greetMorning');
+    expect(greetingFor(11)).toBe('greetMorning');
+    for (const l of linesFor('greetMorning', undefined)) expect(l).not.toMatch(/nothing late/);
+    expect(greetingFor(11, { late: 0 })).toBe('greetMorningClear');
+    expect(linesFor('greetMorningClear', undefined)).toContain('fresh day, nothing late yet. good start.');
+  });
+
+  it('says "past midnight" only from midnight to 5', () => {
+    expect(greetingFor(0)).toBe('greetNight');
+    expect(greetingFor(4)).toBe('greetNight');
+    expect(greetingFor(22)).toBe('greetLateEvening');
+    expect(greetingFor(23)).toBe('greetLateEvening');
+    for (const l of linesFor('greetLateEvening', undefined)) expect(l).not.toMatch(/midnight/);
+  });
+
+  it('keeps the evening lines for after the working day, and "one tiny thing" for when it fits', () => {
+    const now = new Date(2026, 11, 5, 17, 10).getTime();
+    const workEnd = new Date(2026, 11, 5, 18, 0).getTime();
+    expect(greetingFor(17, { now, workEnd })).toBe('greetWorkEvening');
+    for (const l of linesFor('greetWorkEvening', undefined)) expect(l).not.toMatch(/evening shift|winding down/);
+    const later = new Date(2026, 11, 5, 18, 30).getTime();
+    expect(greetingFor(18, { now: later, workEnd })).toBe('greetEvening');
+    expect(linesFor('greetEvening', undefined).join(' ')).not.toMatch(/tiny thing/);
+    expect(greetingFor(18, { now: later, workEnd, smallLeft: true })).toBe('greetEveningTiny');
+    // the end not known: the clock decides, as before
+    expect(greetingFor(18)).toBe('greetEvening');
+    expect(greetingFor(14, { now, workEnd })).toBe('greetAfternoon');
+  });
+});
+
+describe('time logged has its own lines (S4.13)', () => {
+  it('says the time, and never says sealed', () => {
+    expect(linesFor('timeLogged', 75)).toContain('1h 15m in. nice.');
+    expect(linesFor('timeLogged', 30)).toContain('30m logged. the rings are filling.');
+    expect(linesFor('timeLogged', undefined)).toContain('time logged. nice.');
+    for (const n of [undefined, 1, 45, 600]) for (const l of linesFor('timeLogged', n)) expect(l).not.toMatch(/seal|stamp|\{/);
+    expect(MASCOT_EVENTS.timeLogged.priority).toBe(MASCOT_EVENTS.questDone.priority);
+  });
+});
+
+describe('the closed line', () => {
+  it('says "all three rings" only when all three rings asked something', () => {
+    for (let seed = 0; seed < 4; seed++) {
+      expect(PANEL_LINES.closed).toContain(panelLine('closed', seed, { asked: 3 }));
+      expect(PANEL_LINES.closed).toContain(panelLine('closed', seed));
+      for (const asked of [1, 2]) {
+        const line = panelLine('closed', seed, { asked });
+        expect(CLOSED_FEW).toContain(line);
+        expect(line).not.toMatch(/three/);
+      }
+    }
   });
 });

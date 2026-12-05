@@ -81,6 +81,9 @@ export const ADAPTER_DEFAULTS = {
   fallbackDeadlineDays: 14,
 };
 
+/** The shortest sitting of a step, unless the step says otherwise (S4.1). */
+export const STEP_MIN_CHUNK_MIN = 25;
+
 function statusToTaskStatus(s: QuestLike['status']): TaskStatus {
   if (s === 'COMPLETE') return 'done';
   if (s === 'NOT_TODAY') return 'pending'; // still pending — just deferred today
@@ -155,7 +158,11 @@ export function questToTask(
     importance: tierImportance,
     setupCost: pick(overrides.setupCost, q.setupCost, ADAPTER_DEFAULTS.setupCost),
     // In one go: the sitting is the whole of what is left, whatever the quest's own sizes say.
-    minChunkMin: q.oneSitting ? remaining : pick(overrides.minChunkMin, q.minChunkMin, ADAPTER_DEFAULTS.minChunkMin),
+    // A step's sittings are at least STEP_MIN_CHUNK_MIN (S4.1): with 15, four
+    // steps of one quest were cut into 15-minute pieces with gaps between.
+    minChunkMin: q.oneSitting
+      ? remaining
+      : pick(overrides.minChunkMin, q.minChunkMin, q.parentQuestId ? Math.min(STEP_MIN_CHUNK_MIN, remaining) : ADAPTER_DEFAULTS.minChunkMin),
     maxChunkMin: q.oneSitting ? remaining : pick(overrides.maxChunkMin, q.maxChunkMin, ADAPTER_DEFAULTS.maxChunkMin),
     category: pick(overrides.category, q.category, ADAPTER_DEFAULTS.category),
     preferredHour: pick(overrides.preferredHour, q.preferredHour, ADAPTER_DEFAULTS.preferredHour),

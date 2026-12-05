@@ -9,9 +9,13 @@
  * same size, so nothing moves when it arrives.
  *
  * The markup is generated here from fixed shapes (no member text reaches it)
- * and memoised by what changes it. Rings ease to new values in place, on the
- * figure already drawn, rather than drawing it again each frame; under
- * reduced motion they jump.
+ * and built once per pose for the page, with every face in it (R4.3): a new
+ * face is an attribute (data-face) and CSS, never a new drawing. Each pose
+ * shown so far stays drawn in its own layer, hidden when it is not the pose,
+ * and the stamp is drawn ahead while the page is quiet, so a seal only
+ * switches layers. Rings ease to new values in place, on the figure already
+ * drawn, rather than drawing it again each frame; under reduced motion they
+ * jump.
  *
  * `size` is the height in CSS pixels. Without a title the drawing is hidden
  * from screen readers (the words beside it say what it shows).
@@ -89,10 +93,45 @@ interface FigureProps {
   ears: boolean;
 }
 
+/**
+ * The figure's markup per pose, built once for the page (R4.3): every face is
+ * in it (allFaces) and CSS shows one, so a new face never draws it again. The
+ * ids carry a stand-in prefix, swapped for the figure's own when it is shown.
+ */
+const PID_TOKEN = 'TOCKPID';
+const poseMarkup = new Map<string, string>();
+function markupFor(mod: CourierModule, pose: TockPose, ears: boolean, pid: string): string {
+  const key = `${pose}|${ears ? 1 : 0}`;
+  let base = poseMarkup.get(key);
+  if (base === undefined) {
+    base = mod.courier({ pid: PID_TOKEN, face: 'idle', pose, rings: EMPTY, vb: FIGURE_VB, ears, allFaces: true });
+    poseMarkup.set(key, base);
+  }
+  return base.split(PID_TOKEN).join(pid);
+}
+
+/**
+ * One { __html } object per pose and figure, kept: React compares it by
+ * identity, and a fresh one would draw the figure again (and lose the rings).
+ */
+const htmlCache = new Map<string, { __html: string }>();
+function htmlFor(mod: CourierModule, pose: TockPose, ears: boolean, pid: string): { __html: string } {
+  const key = `${pose}|${ears ? 1 : 0}|${pid}`;
+  let h = htmlCache.get(key);
+  if (!h) {
+    h = { __html: markupFor(mod, pose, ears, pid) };
+    htmlCache.set(key, h);
+  }
+  return h;
+}
+
+/** The poses kept drawn, in a steady order so a new one never moves the others. */
+const ORDER: readonly TockPose[] = ['hero', 'cheer', 'stamp'];
+
 function Figure({ size, face, pose, rings, pid, dim, seal = 0, wave = false, ears }: FigureProps) {
   const [mod, setMod] = useState<CourierModule | null>(art);
   const host = useRef<HTMLDivElement | null>(null);
-  // The rings as they are on screen now, so a redraw (a new pose) starts from them.
+  // The rings as they are on screen now, so a newly drawn pose starts from them.
   const shown = useRef<number[]>([...EMPTY]);
   // When the last seal came (performance.now()), so the ring it raised pulses.
   const sealAt = useRef(-Infinity);
@@ -130,19 +169,32 @@ function Figure({ size, face, pose, rings, pid, dim, seal = 0, wave = false, ear
     };
   }, [mod]);
 
-  // Drawn with empty rings; the effects below put the real values in. The
-  // { __html } object is memoised too: React 19 compares it by identity, and
-  // a fresh one on every render would redraw the figure (and lose the rings).
-  const markup = useMemo(
-    () => (mod ? mod.courier({ pid, face, pose, rings: EMPTY, vb: FIGURE_VB, ears }) : ''),
-    [mod, pid, face, pose, ears],
-  );
-  const html = useMemo(() => ({ __html: markup }), [markup]);
+  // Every pose shown so far stays drawn, hidden when it is not the pose, so
+  // going back to it costs nothing. The stamp is drawn ahead, once the page
+  // is quiet, so the first seal does not have to draw it (not under reduced
+  // motion, where Tock never stamps).
+  const [kept, setKept] = useState<TockPose[]>([pose]);
+  // A pose seen for the first time is kept from now on (state adjusted while rendering).
+  if (!kept.includes(pose)) setKept([...kept, pose]);
+  const layers = useMemo(() => ORDER.filter((p) => p === pose || kept.includes(p)), [kept, pose]);
+  useEffect(() => {
+    if (!mod || kept.includes('stamp') || prefersReduced()) return;
+    const add = () => setKept((k) => (k.includes('stamp') ? k : [...k, 'stamp']));
+    const w = window as Window & { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number; cancelIdleCallback?: (id: number) => void };
+    if (w.requestIdleCallback) {
+      const id = w.requestIdleCallback(add, { timeout: 2500 });
+      return () => w.cancelIdleCallback?.(id);
+    }
+    const t = setTimeout(add, 1200);
+    return () => clearTimeout(t);
+  }, [mod, kept]);
 
-  // A fresh drawing shows the rings where they were, before it is painted.
+  const drawn = mod ? layers.join(' ') + (ears ? ' ears' : '') : '';
+
+  // A freshly drawn pose shows the rings where they are, before it is painted.
   useLayoutEffect(() => {
     if (mod && host.current) mod.setRingValues(host.current, shown.current);
-  }, [mod, markup]);
+  }, [mod, drawn]);
 
   const [r1, r2, r3] = rings;
   useEffect(() => {
@@ -168,26 +220,31 @@ function Figure({ size, face, pose, rings, pid, dim, seal = 0, wave = false, ear
     let frame = 0;
     const t0 = performance.now();
     const step = (t: number) => {
-      const k = easeOut(Math.min(1, (t - t0) / RING_MS));
+      const k = easeOut(Math.min(1, Math.max(0, t - t0) / RING_MS));
       shown.current = from.map((v, i) => v + (to[i]! - v) * k);
       mod.setRingValues(el, shown.current);
       if (k < 1) frame = requestAnimationFrame(step);
     };
     frame = requestAnimationFrame(step);
     return () => cancelAnimationFrame(frame);
-  }, [mod, markup, r1, r2, r3]);
+  }, [mod, r1, r2, r3]);
 
   return (
     <div
       ref={host}
       className="tock-art"
       data-pose={pose}
+      data-face={face}
       data-dim={dim ? dim.map((d, i) => (d ? String(i + 1) : '')).filter(Boolean).join(' ') || undefined : undefined}
       data-wave={wave || undefined}
       data-settle={settle || undefined}
       style={{ width: Math.round(size * FIGURE_ASPECT), height: size }}
-      dangerouslySetInnerHTML={html}
-    />
+    >
+      {mod &&
+        layers.map((p) => (
+          <div key={p} className="tock-layer" data-layer={p} data-on={p === pose || undefined} dangerouslySetInnerHTML={htmlFor(mod, p, ears, pid)} />
+        ))}
+    </div>
   );
 }
 

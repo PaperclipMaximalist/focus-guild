@@ -74,6 +74,42 @@ describe('checkInWindow: one place for the label and the saved value (W3.1, N3.2
   });
 });
 
+describe('checkInWindow: the same minutes as the slider, busy time said beside them (N4.8)', () => {
+  it('never rounds the plan’s minutes (49m stays 49m)', () => {
+    const now = at(17, 11);
+    const w = checkInWindow(null, { minutes: 49, until: iso(at(18)), from: iso(now) }, null, now);
+    expect(w.label).toBe(`49m, from now until ${clock(at(18))}`);
+  });
+
+  it('says the server’s busy minutes while the window is the plan’s own', () => {
+    const now = at(17, 11);
+    const w = checkInWindow(null, { minutes: 49, until: iso(at(18)), from: iso(now), busyMin: 30 }, null, now);
+    expect(w.busyMin).toBe(30);
+    expect(w.label).toBe(`49m, 30m of it busy, from now until ${clock(at(18))}`);
+  });
+
+  it('counts the busy entries inside a moved window', () => {
+    const now = at(9);
+    const entries = [{ date: '2026-12-04', startMin: 10 * 60, endMin: 11 * 60 }];
+    const w = checkInWindow(180, { minutes: 540, until: iso(at(18)), from: iso(now), busyMin: 300 }, null, now, entries);
+    expect(w.busyMin).toBe(60);
+    expect(w.label).toBe(`3h, 1h of it busy, from now until ${clock(at(12))}`);
+  });
+
+  it('a server that sends no busyMin: the entries are counted', () => {
+    const now = at(17);
+    const entries = [{ date: '2026-12-04', startMin: 17 * 60 + 30, endMin: 18 * 60 }];
+    const w = checkInWindow(null, { minutes: 60, until: iso(at(18)), from: iso(now) }, null, now, entries);
+    expect(w.label).toBe(`1h, 30m of it busy, from now until ${clock(at(18))}`);
+  });
+
+  it('none today says no busy part', () => {
+    const w = checkInWindow(0, { minutes: 60, until: iso(at(18)), busyMin: 30 }, null, at(17));
+    expect(w.busyMin).toBe(0);
+    expect(w.label).toBe('none');
+  });
+});
+
 describe('busyMinutesIn: how much of the window is busy', () => {
   const today = (startMin: number, endMin: number) => ({ date: '2026-12-04', startMin, endMin });
 

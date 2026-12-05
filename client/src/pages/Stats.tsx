@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useUserStore } from '../store/useUserStore';
 import { useQuestStore } from '../store/useQuestStore';
 import { useAchievementsStore } from '../store/useAchievementsStore';
-import { LevelBadge } from '../components/LevelBadge';
+import { ProgressLevel } from './ProgressLevel';
 import { StreakHeatmap } from '../components/StreakHeatmap';
 import { LEVELS } from '../lib/levels';
 import { api, type XPEventDTO } from '../lib/api';
@@ -39,7 +39,7 @@ function weekdayLabel(d: Date): string {
 
 export default function Stats() {
   const { user, refresh } = useUserStore();
-  const { completed, loadCompleted } = useQuestStore();
+  const { completed, completedLoaded, loadCompleted } = useQuestStore();
   const { unlocked, load: loadAchievements } = useAchievementsStore();
   const [xpEvents, setXpEvents] = useState<XPEventDTO[] | null>(null);
   // When the page was opened: the start of the 30-day window below.
@@ -152,11 +152,23 @@ export default function Stats() {
         </Link>
       </header>
 
-      <LevelBadge
+      <ProgressLevel
         totalXP={user.totalXP}
         currentStreak={user.currentStreak}
         multiplier={user.multiplier}
       />
+
+      {/* Nothing finished yet: say what fills this page and where to go (N4.13). */}
+      {completedLoaded && completed.length === 0 && (
+        <div className="panel flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
+          <p className="min-w-0 flex-1 text-sm text-(--color-text)">
+            Finish your first quest to start your streak and fill these charts
+          </p>
+          <Link to={PAGES.today.path} className="btn-quiet min-h-11">
+            Go to {PAGES.today.label}
+          </Link>
+        </div>
+      )}
 
       {/* Headline stat row */}
       <div className="panel grid grid-cols-2 gap-y-4 py-4 sm:grid-cols-4">

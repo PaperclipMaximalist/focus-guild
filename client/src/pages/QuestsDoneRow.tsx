@@ -1,8 +1,8 @@
 /**
  * A finished quest on the Quests page: when it was finished, the time it
  * really took when that is known ("40m focused", else "45m estimated"), and
- * Not done to reopen it. The same shape as components/QuestListRows DoneRow,
- * which showed the bare estimate as if it were the time spent (S3.5).
+ * Not done to reopen it (S3.5). Its title opens the finished quest's sheet
+ * (S4.4), which says the same and offers Not done too.
  */
 
 import { useState } from 'react';
@@ -11,7 +11,7 @@ import type { Quest } from '../lib/api';
 import { doneMinutesLabel } from './questGroups';
 import { Check, RotateCcw } from 'lucide-react';
 
-export function QuestsDoneRow({ quest, onNotDone }: { quest: Quest; onNotDone: () => Promise<unknown> }) {
+export function QuestsDoneRow({ quest, onNotDone, onOpen }: { quest: Quest; onNotDone: () => Promise<unknown>; onOpen?: () => void }) {
   const [busy, setBusy] = useState(false);
   const at = quest.completedAt ? new Date(quest.completedAt) : null;
   const minutes = doneMinutesLabel(quest);
@@ -31,10 +31,22 @@ export function QuestsDoneRow({ quest, onNotDone }: { quest: Quest; onNotDone: (
           <Check size={13} strokeWidth={3} />
         </span>
         <div className="min-w-0 flex-1">
-          <div className="text-[15px] font-semibold leading-snug text-(--color-muted)">
-            <span className="sr-only">Done: </span>
-            {quest.title}
-          </div>
+          {onOpen ? (
+            <button
+              type="button"
+              onClick={onOpen}
+              aria-haspopup="dialog"
+              className="block w-full text-left text-[15px] font-semibold leading-snug text-(--color-muted)"
+            >
+              <span className="sr-only">Done: </span>
+              {quest.title}
+            </button>
+          ) : (
+            <div className="text-[15px] font-semibold leading-snug text-(--color-muted)">
+              <span className="sr-only">Done: </span>
+              {quest.title}
+            </div>
+          )}
           <div className="tnum mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[13px] text-(--color-muted)">
             {at && <span>Finished {at.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>}
             {minutes && <span>{minutes}</span>}

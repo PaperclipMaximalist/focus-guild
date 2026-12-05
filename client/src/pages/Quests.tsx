@@ -14,13 +14,16 @@
  * says "no quests" until the list has loaded (the store's `loaded`); a load
  * that fails says so and offers Try again, and a failed refresh keeps the
  * list that is showing.
+ *
+ * Round 4: the heading counts every open quest ("8 open · 2 late · …"). A
+ * finished quest's title opens its sheet (S4.4). The plan is read when no
+ * page has read it yet, so the rows' "No time planned" chips (S4.6) and the
+ * sheet's planned line (W4.6) have it.
  */
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useQuestStore } from '../store/useQuestStore';
-import { useUserStore } from '../store/useUserStore';
-import { useAchievementsStore } from '../store/useAchievementsStore';
 import { useScheduleStore } from '../store/useScheduleStore';
 import { backDay } from '../components/questWords';
 import { useCompleteQuest } from '../lib/useCompleteQuest';
@@ -32,6 +35,7 @@ import { HourLogs } from '../components/HourLogs';
 import { QuickAddBar } from '../components/QuickAddBar';
 import { LaterRow, RoutineRow } from '../components/QuestListRows';
 import { QuestsDoneRow } from './QuestsDoneRow';
+import { reopenQuest } from '../components/reopenQuest';
 import { api, errorText, type Quest } from '../lib/api';
 import { planInputsChanged } from '../lib/planEvents';
 import { QUEST_MODAL_OPEN } from '../lib/questEditor';
@@ -70,7 +74,6 @@ export default function Quests() {
     loadCompleted,
     removeWithUndo,
     bringBack,
-    uncomplete,
   } = useQuestStore();
   const complete = useCompleteQuest();
   const pushToast = useToastStore((s) => s.push);
@@ -98,6 +101,12 @@ export default function Quests() {
     void loadRecurring();
     void loadCompleted();
   }, [load, loadRecurring, loadCompleted]);
+
+  // The plan, for the "No time planned" chips: read (never made) when nothing has read it yet.
+  useEffect(() => {
+    const s = useScheduleStore.getState();
+    if (!s.loaded && !s.loading) void s.fetch();
+  }, []);
 
   const openNew = () => {
     setEditing(null);
@@ -189,19 +198,8 @@ export default function Quests() {
     }
   };
 
-  /** Reopen a finished quest: the store reloads the lists; the XP it gave is taken back. */
-  const handleNotDone = async (q: Quest) => {
-    try {
-      const back = await uncomplete(q.id);
-      useUserStore.getState().applyXPGain(back.totalXP, back.currentStreak, back.multiplier);
-      useAchievementsStore.getState().removeUnlocked(back.relockedAchievements);
-      window.dispatchEvent(new CustomEvent('fg:quest-uncompleted', { detail: { questId: q.id } }));
-      pushToast({ icon: Undo2, title: 'Not done after all', sub: `${q.title} is on your list again`, variant: 'xp' });
-    } catch (err) {
-      pushToast({ icon: TriangleAlert, title: "Couldn't reopen it", sub: errorText(err), variant: 'error' });
-      throw err;
-    }
-  };
+  /** Reopen a finished quest: the same path as Today's completed list and the quest sheet (reopenQuest). */
+  const handleNotDone = (q: Quest) => reopenQuest(q.id, q.title);
 
   const bulkComplete = async () => {
     if (selected.size === 0) return;
@@ -257,7 +255,10 @@ export default function Quests() {
 
   /** The sheet shows the latest copy of its quest, so counts and status move with the lists. */
   const sheetQuest = detail
-    ? (quests.find((q) => q.id === detail.quest.id) ?? recurring.find((q) => q.id === detail.quest.id) ?? detail.quest)
+    ? (quests.find((q) => q.id === detail.quest.id) ??
+      recurring.find((q) => q.id === detail.quest.id) ??
+      completed.find((q) => q.id === detail.quest.id) ??
+      detail.quest)
     : null;
 
   const filtering = search.trim() !== '' || activeTags.size > 0;
@@ -461,7 +462,7 @@ export default function Quests() {
                   <div className="panel rows overflow-hidden">
                     <AnimatePresence initial={false}>
                       {day.quests.map((q) => (
-                        <QuestsDoneRow key={q.id} quest={q} onNotDone={() => handleNotDone(q)} />
+                        <QuestsDoneRow key={q.id} quest={q} onNotDone={() => handleNotDone(q)} onOpen={() => setDetail({ quest: q, step: null })} />
                       ))}
                     </AnimatePresence>
                   </div>

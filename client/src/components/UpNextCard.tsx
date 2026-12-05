@@ -15,20 +15,37 @@ import { Link } from 'react-router-dom';
 import { useScheduleStore } from '../store/useScheduleStore';
 import { useQuestStore } from '../store/useQuestStore';
 import { useTimerStore } from '../store/useTimerStore';
+import { useUserStore } from '../store/useUserStore';
+import { markPlanSeen } from '../lib/welcome';
 import { sfxStart } from '../lib/sfx';
 import type { Quest, ScheduleBlock } from '../lib/api';
 import { formatDayAndTime, formatDeadline } from '../lib/formatters';
 import { isCurrent } from '../lib/questState';
-import { minutesLeftToday, nextToOffer, OFFER_MIN_MINUTES, spellMinutes, todayLists } from '../pages/todayPlan';
+import {
+  minutesLeftToday,
+  nextToOffer,
+  noTimeLeftToday,
+  OFFER_MIN_MINUTES,
+  spellMinutes,
+  startedWithoutYou,
+  startMinutes,
+  todayLists,
+} from '../pages/todayPlan';
 import { AddTimeNow } from './AddTimeNow';
 import { PAGES, WORDS } from '../lib/names';
-import { CalendarDays, ChevronRight, Play, Timer } from 'lucide-react';
+import { CalendarClock, CalendarDays, ChevronRight, Play, Timer } from 'lucide-react';
 
 interface Props {
   /** No longer needed for the timer (the app-wide timer screen completes quests itself); kept so callers need no change. */
   onCompleteQuest?: (questId: string) => Promise<void> | void;
   /** Render nothing while there is no block to show (the welcome guide already points at the plan). */
   hideWhenEmpty?: boolean;
+  /**
+   * Today already offers what to do about a day with no time left (the missed
+   * banner or the due-tonight row, each with "Work until"): show no row of
+   * its own then (contract 10).
+   */
+  quietWhenNoTime?: boolean;
 }
 
 function fmtClock(iso: string): string {
@@ -41,14 +58,21 @@ function fmtCountdown(ms: number): string {
   return `${total}m`;
 }
 
-export function UpNextCard({ hideWhenEmpty }: Props) {
-  const { schedule, blockQuests, available, fetch: fetchSchedule } = useScheduleStore();
+/** A block as the server may send it: `workedMin` is new in round 4 (contract 2), absent from older answers. */
+type MaybeWorked = ScheduleBlock & { workedMin?: number };
+
+export function UpNextCard({ hideWhenEmpty, quietWhenNoTime }: Props) {
+  const { schedule, blockQuests, available, generatedAt, summary, activeBlockId, replan, fetch: fetchSchedule } = useScheduleStore();
+  const userId = useUserStore((s) => s.user?.id ?? null);
   const quests = useQuestStore((s) => s.quests);
   const completed = useQuestStore((s) => s.completed);
   const startTimer = useTimerStore((s) => s.start);
   const timerActive = useTimerStore((s) => s.active);
   const showTimer = useTimerStore((s) => s.show);
   const [now, setNow] = useState(() => Date.now());
+  // The block "re-fit?" was answered for (task and start): a block the member worked on keeps its start, so it is not asked again.
+  const [refitFor, setRefitFor] = useState<string | null>(null);
+  const [refitting, setRefitting] = useState(false);
 
   useEffect(() => {
     // Fetch (never generate) — Today should reflect the plan, not create one.
@@ -108,6 +132,8 @@ export function UpNextCard({ hideWhenEmpty }: Props) {
 
   const startQuest = (q: Quest, minutes: number) => {
     sfxStart();
+    // Starting a block is following the plan: the welcome guide's step 3.
+    markPlanSeen(userId);
     startTimer({ questId: q.id, questTitle: q.title, durationMin: minutes, daily: q.isRecurring });
   };
 
@@ -123,25 +149,25 @@ export function UpNextCard({ hideWhenEmpty }: Props) {
         </p>
         <p className="mt-1.5 text-[17px] font-bold leading-snug">{offer.title}</p>
         <p className="tnum mt-0.5 text-[13px] text-(--color-muted)">
-          {/* Rounded as the Time available slider rounds it, so the two numbers agree. */}
-          You have {spellMinutes(minutesLeft >= 15 ? Math.round(minutesLeft / 15) * 15 : minutesLeft)} left today{due ? ` · ${due}` : ''}
+          {/* Not rounded: Time available and the energy check show the same minutes (N4.8). */}
+          You have {spellMinutes(minutesLeft)} left today{due ? ` · ${due}` : ''}
         </p>
         <div className="mt-3.5 flex items-center gap-2">
           {timerActive?.questId === offer.id ? (
-            <button type="button" onClick={showTimer} className="btn-primary">
+            <button type="button" onClick={showTimer} className="btn-primary max-lg:min-h-11">
               <Timer size={15} aria-hidden /> Resume
             </button>
           ) : (
             <button
               type="button"
               onClick={() => startQuest(offer, minutes)}
-              className="btn-primary"
+              className="btn-primary max-lg:min-h-11"
               aria-label={`Start ${offer.title}`}
             >
               <Play size={15} aria-hidden /> Start
             </button>
           )}
-          <Link to={PAGES.plan.path} className="btn-quiet min-h-10">
+          <Link to={PAGES.plan.path} onClick={() => markPlanSeen(userId)} className="btn-quiet min-h-10 max-lg:min-h-11">
             See the {WORDS.plan}
           </Link>
         </div>
@@ -168,7 +194,8 @@ export function UpNextCard({ hideWhenEmpty }: Props) {
             </span>
             <ChevronRight size={16} className="shrink-0 text-(--color-muted)" aria-hidden />
           </Link>
-          <AddTimeNow className="px-3.5 pb-3.5" />
+          {/* Today's own no-time row already offers "Work until": one way to add time, not two. */}
+          {!quietWhenNoTime && <AddTimeNow className="px-3.5 pb-3.5" />}
         </div>
       );
     }
@@ -176,8 +203,21 @@ export function UpNextCard({ hideWhenEmpty }: Props) {
     // Put-off quests are not today's, so they do not count here.
     const current = quests.filter(isCurrent).length;
     if (current === 0) return null;
-    // With quests waiting and no plan yet (a new member, or a new day), say what the Plan will do with them.
-    const waiting = schedule.length === 0;
+    // With quests waiting and no plan made yet (a new member, or a new day), say what the Plan will do with them.
+    // Once a plan exists, "Make my plan" would do nothing new (N4.2).
+    const waiting = schedule.length === 0 && generatedAt === null;
+    if (!waiting && noTimeLeftToday(summary?.today, available, now)) {
+      // No time left today: "Open the Plan to plan the day" would be a loop. Today's own row says what to do (contract 10).
+      if (quietWhenNoTime) return null;
+      return (
+        <div className="panel px-3.5 py-3.5">
+          <p className="flex items-center gap-2 text-sm font-semibold">
+            <CalendarClock size={18} className="shrink-0 text-(--color-muted)" aria-hidden /> No time left today
+          </p>
+          <AddTimeNow className="mt-2" />
+        </div>
+      );
+    }
     return (
       <Link to={PAGES.plan.path} className="panel flex items-center gap-3 px-3.5 py-3.5 transition-colors hover:bg-(--color-surface2)">
         <CalendarDays size={18} className="shrink-0 text-(--color-muted)" aria-hidden />
@@ -198,12 +238,29 @@ export function UpNextCard({ hideWhenEmpty }: Props) {
   }
 
   const startMs = new Date(block.start).getTime();
-  const endMs = new Date(block.end).getTime();
+  // One number for Start and the card: to the block's end, never more than the work left (S4.2 / W4.4).
+  const sessionMin = startMinutes(block, quest, now);
   const subtitle = isActive
-    ? `${fmtCountdown(endMs - now)} left in this block`
+    ? `${fmtCountdown(sessionMin * 60_000)} left in this block`
     : `${fmtClock(block.start)} · in ${fmtCountdown(startMs - now)}`;
 
-  const handleStart = () => startQuest(quest, block.durationMin);
+  const handleStart = () => startQuest(quest, sessionMin);
+
+  // Ten minutes or more into the block with no timer on it: say so, and offer to move it to now.
+  const timing = timerActive?.questId === quest.id || activeBlockId === block.id;
+  const refitKey = `${block.taskId}@${block.start}`;
+  const missedFor = isActive && refitFor !== refitKey ? startedWithoutYou(block as MaybeWorked, now, timing) : null;
+  const refit = async () => {
+    setRefitting(true);
+    let ok = false;
+    try {
+      ok = await replan();
+    } finally {
+      setRefitting(false);
+      // A failed re-plan keeps the line, so it can be tapped again.
+      if (ok) setRefitFor(refitKey);
+    }
+  };
 
   return (
     <>
@@ -217,17 +274,34 @@ export function UpNextCard({ hideWhenEmpty }: Props) {
         </p>
         <p className="mt-1.5 text-[17px] font-bold leading-snug">{quest.title}</p>
         <p className="tnum mt-0.5 text-[13px] text-(--color-muted)">{subtitle}</p>
+        {missedFor !== null && (
+          <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5" role="status">
+            <p className="min-w-0 flex-1 text-[13px] font-semibold" style={{ color: 'var(--color-gold)' }}>
+              {quest.title} started {missedFor} min ago without you: re-fit?
+            </p>
+            <button
+              type="button"
+              onClick={() => void refit()}
+              disabled={refitting}
+              aria-busy={refitting || undefined}
+              className="btn-quiet min-h-10 px-3 text-xs max-lg:min-h-11 disabled:opacity-70"
+              aria-label={`Re-fit ${quest.title}: move it to now`}
+            >
+              <CalendarClock size={14} aria-hidden /> {refitting ? 'Re-fitting…' : 'Re-fit'}
+            </button>
+          </div>
+        )}
         <div className="mt-3.5 flex items-center gap-2">
           {timerActive?.questId === quest.id ? (
-            <button type="button" onClick={showTimer} className="btn-primary">
+            <button type="button" onClick={showTimer} className="btn-primary max-lg:min-h-11">
               <Timer size={15} aria-hidden /> Resume
             </button>
           ) : (
-            <button type="button" onClick={handleStart} className="btn-primary">
+            <button type="button" onClick={handleStart} className="btn-primary max-lg:min-h-11">
               <Play size={15} aria-hidden /> Start
             </button>
           )}
-          <Link to={PAGES.plan.path} className="btn-quiet min-h-10">
+          <Link to={PAGES.plan.path} onClick={() => markPlanSeen(userId)} className="btn-quiet min-h-10 max-lg:min-h-11">
             See the {WORDS.plan}
           </Link>
         </div>

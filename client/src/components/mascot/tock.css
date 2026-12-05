@@ -9,6 +9,38 @@
   overflow: visible;
 }
 
+/* The full figure: one layer per pose drawn so far, stacked; only the pose's
+   own layer shows (R4.3). The others keep still and are not painted. */
+.tock-art:not([data-head]) {
+  position: relative;
+}
+.tock-layer {
+  position: absolute;
+  inset: 0;
+}
+.tock-layer:not([data-on]) {
+  visibility: hidden;
+}
+.tock-layer:not([data-on]) .tock-bob,
+.tock-layer:not([data-on]) .tock-blink {
+  animation-play-state: paused;
+}
+
+/* Every face is in the drawing; the figure's data-face picks the one shown. */
+.tock-art [data-face-mark] {
+  display: none;
+}
+.tock-art[data-face='idle'] [data-face-mark~='idle'],
+.tock-art[data-face='happy'] [data-face-mark~='happy'],
+.tock-art[data-face='delighted'] [data-face-mark~='delighted'],
+.tock-art[data-face='proud'] [data-face-mark~='proud'],
+.tock-art[data-face='focused'] [data-face-mark~='focused'],
+.tock-art[data-face='sleepy'] [data-face-mark~='sleepy'],
+.tock-art[data-face='worried'] [data-face-mark~='worried'],
+.tock-art[data-face='wink'] [data-face-mark~='wink'] {
+  display: inline;
+}
+
 .tock-art .tock-bob {
   animation: tock-bob 3s ease-in-out infinite;
 }
@@ -66,30 +98,30 @@
 /* ── The seal (R3.4). The stamp pose arrives with the tap; these play once as
    it is drawn. The arm lunges up and drives down (squash on impact at about
    190 ms), then the flash, the rays and the bloom fire, and the glow flares. */
-.tock-art[data-pose='stamp'] [id$='-arm-near'] {
+.tock-art[data-pose='stamp'] [data-layer='stamp'] [id$='-arm-near'] {
   transform-box: fill-box;
   transform-origin: 50% 100%;
   animation: tock-lunge 350ms cubic-bezier(0.3, 0, 0.2, 1) both;
 }
-.tock-art[data-pose='stamp'] [id$='-arm-near-upper'] {
+.tock-art[data-pose='stamp'] [data-layer='stamp'] [id$='-arm-near-upper'] {
   transform-box: fill-box;
   transform-origin: 0% 0%;
   animation: tock-lunge-upper 350ms cubic-bezier(0.3, 0, 0.2, 1) both;
 }
-.tock-art[data-pose='stamp'] [id$='-fx-front'] {
+.tock-art[data-pose='stamp'] [data-layer='stamp'] [id$='-fx-front'] {
   transform-box: fill-box;
   transform-origin: 50% 85%;
   animation: tock-fx 1000ms ease-out both;
 }
-.tock-art[data-pose='stamp'] [id$='-fx-back'] g[filter] {
+.tock-art[data-pose='stamp'] [data-layer='stamp'] [id$='-fx-back'] g[filter] {
   animation: tock-fx-glow 1000ms ease-out both;
 }
-.tock-art[data-pose='stamp'] [id$='-fx-bloom'] {
+.tock-art[data-pose='stamp'] [data-layer='stamp'] [id$='-fx-bloom'] {
   transform-box: fill-box;
   transform-origin: 50% 70%;
   animation: tock-bloom 520ms ease-out 180ms both;
 }
-.tock-art[data-pose='stamp'] [id$='-glow-front'] {
+.tock-art[data-pose='stamp'] [data-layer='stamp'] [id$='-glow-front'] {
   animation: tock-glow-flare 700ms ease-out 170ms both;
 }
 
@@ -128,7 +160,7 @@
 
 /* After the stamp, Tock settles back into the hero stance rather than
    cutting to it. */
-.tock-art[data-settle] > svg {
+.tock-art[data-settle] .tock-layer[data-on] > svg {
   animation: tock-settle 260ms ease-out both;
 }
 @keyframes tock-settle {
@@ -190,15 +222,25 @@
   100% { transform: translateY(0) scale(1, 1); }
 }
 
+/* The compact figure on a phone pops on a seal: a quick swell from its feet,
+   with the stamp's flash (the owner's ask: react at the moment of the seal).
+   TockPanel plays it (Web Animations, 420 ms, up to 1.5x); never under
+   reduced motion, where only the face changes. */
+.tock-pop {
+  position: relative;
+  z-index: 2;
+  transform-origin: 50% 100%;
+}
+
 /* Reduced motion: the face changes, nothing moves or flashes. */
 @media (prefers-reduced-motion: reduce) {
-  .tock-art[data-pose='stamp'] [id$='-arm-near'],
-  .tock-art[data-pose='stamp'] [id$='-arm-near-upper'],
-  .tock-art[data-pose='stamp'] [id$='-fx-front'],
-  .tock-art[data-pose='stamp'] [id$='-fx-back'] g[filter],
-  .tock-art[data-pose='stamp'] [id$='-fx-bloom'],
-  .tock-art[data-pose='stamp'] [id$='-glow-front'],
-  .tock-art[data-settle] > svg,
+  .tock-art[data-pose='stamp'] [data-layer='stamp'] [id$='-arm-near'],
+  .tock-art[data-pose='stamp'] [data-layer='stamp'] [id$='-arm-near-upper'],
+  .tock-art[data-pose='stamp'] [data-layer='stamp'] [id$='-fx-front'],
+  .tock-art[data-pose='stamp'] [data-layer='stamp'] [id$='-fx-back'] g[filter],
+  .tock-art[data-pose='stamp'] [data-layer='stamp'] [id$='-fx-bloom'],
+  .tock-art[data-pose='stamp'] [data-layer='stamp'] [id$='-glow-front'],
+  .tock-art[data-settle] .tock-layer[data-on] > svg,
   .tock-art [id$='-ring-1'],
   .tock-art [id$='-ring-2'],
   .tock-art [id$='-ring-3'],

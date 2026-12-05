@@ -116,6 +116,8 @@ export interface BusyParse {
   days?: number[];
   /** "today", "tomorrow", "Fri, Dec 11" or "every Mon, Wed". */
   dayLabel: string;
+  /** A one-off today whose end has already gone: saved as a time that has been, nothing moves (W4.10). */
+  over?: boolean;
 }
 
 export type Category = 'deep_work' | 'comms' | 'admin' | 'creative';
@@ -185,6 +187,16 @@ const CATEGORY_WORDS: Record<string, Category> = {
 };
 export const CATEGORY_NAMES: Record<Category, string> = { deep_work: 'deep work', comms: 'comms', admin: 'admin', creative: 'creative' };
 export const CATEGORY_ORDER: Category[] = ['deep_work', 'comms', 'admin', 'creative'];
+/**
+ * The category chip in the one-line box, in plain words with a line saying
+ * what it means (N4.11): an "admin" chip appeared unasked and meant nothing.
+ */
+export const CATEGORY_CHIP: Record<Category, { label: string; tip: string }> = {
+  deep_work: { label: 'Deep work', tip: 'Deep work: needs focus, like writing or code' },
+  comms: { label: 'Calls and messages', tip: 'Calls and messages: email, chats, phone calls' },
+  admin: { label: 'Admin task', tip: 'Admin task: forms, errands, bills, bookings' },
+  creative: { label: 'Creative work', tip: 'Creative work: ideas, sketches, design' },
+};
 
 /** First words that say what kind of work a line is. */
 const GUESS_COMMS = new Set(['call', 'phone', 'ring', 'email', 'e-mail', 'reply', 'respond', 'message', 'text', 'ping', 'dm']);
@@ -264,6 +276,9 @@ function readDayList(s: string): number[] | null {
   return days.length ? days.sort((a, b) => a - b) : null;
 }
 
+/** A month and day typed with no year that has gone by fewer days than this is a passed deadline, not next year's. */
+export const PAST_DATE_DAYS = 60;
+
 interface DayRead {
   length: number;
   day: Date | null;
@@ -285,12 +300,18 @@ function readDay(rest: string, now: Date): DayRead | null {
     // The 30th of February is not the 2nd of March.
     return at.getFullYear() === y && at.getMonth() === mo && at.getDate() === d ? at : null;
   };
-  /** A month and day with no year: the next time that date comes round. */
+  /**
+   * A month and day with no year: this year's, unless that is long gone, then
+   * next year's. A date gone less than PAST_DATE_DAYS ago ("by dec 1" on Dec 5)
+   * stays this year and is marked as passed, rather than becoming a deadline
+   * a year away (N4.5); "jan 10" typed in December is next January.
+   */
   const coming = (mo: number, d: number, year?: string) => {
     if (year) return exact(parseInt(year, 10), mo, d);
     const thisYear = exact(now.getFullYear(), mo, d);
     const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-    return thisYear && thisYear.getTime() < today ? exact(now.getFullYear() + 1, mo, d) : thisYear;
+    if (!thisYear || thisYear.getTime() >= today) return thisYear;
+    return today - thisYear.getTime() < PAST_DATE_DAYS * 86_400_000 ? thisYear : exact(now.getFullYear() + 1, mo, d);
   };
   const monthOf = (s: string) => MONTH_NAMES.indexOf(s.slice(0, 3).toLowerCase());
 
@@ -409,9 +430,15 @@ function readBareWhen(text: string, now: Date): { start: number; length: number;
       if (prev && ARTICLE.test(prev)) continue;
     }
     let start = at;
-    // "on fri", "next mon", "this thu": the little word goes too.
+    // "on fri", "next mon", "this thu", "for tuesday", "by fri": the little word
+    // goes too, and so does one more before "next" or "this" ("for next mon"),
+    // so the title is not left with a dangling "for" (W4.9).
     const lead = i > 0 ? words[i - 1]! : null;
-    if (lead && /^(on|next|this)$/i.test(lead[0])) start = lead.index!;
+    if (lead && /^(on|next|this|for|by)$/i.test(lead[0])) {
+      start = lead.index!;
+      const before = /^(next|this)$/i.test(lead[0]) && i > 1 ? words[i - 2]! : null;
+      if (before && /^(on|for|by)$/i.test(before[0])) start = before.index!;
+    }
     return { start, length: at + when.length - start, when, typed: text.slice(start, at + when.length).trim() };
   }
   return null;
@@ -607,8 +634,7 @@ export function parseBusy(input: string, now: Date = new Date()): BusyParse | nu
     if (!days) return null;
     cut(every.index, every[0].length);
   }
-  let day = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  let named = false;
+  const day = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   if (!days) {
     for (const m of text.matchAll(/\S+/g)) {
       const at = m.index!;
@@ -626,14 +652,12 @@ export function parseBusy(input: string, now: Date = new Date()): BusyParse | nu
         if (delta === 0 && (lead === 'next' || now.getHours() * 60 + now.getMinutes() >= startMin)) delta = 7;
         day.setDate(day.getDate() + delta);
       }
-      named = true;
       cut(at, from - at + d[1]!.length);
       break;
     }
-    // No day said and it is already over today: tomorrow.
-    if (!named && now.getHours() * 60 + now.getMinutes() >= endMin) {
-      day = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1);
-    }
+    // No day said and it is already over: it stays today, as a time that has
+    // been (the morning's meeting typed at 11). Rolling it to tomorrow left a
+    // phantom meeting on tomorrow's plan (W4.10). The box says it is over.
   }
 
   // What is left is the name, without tags, priorities or a dangling "at".
@@ -654,7 +678,8 @@ export function parseBusy(input: string, now: Date = new Date()): BusyParse | nu
   }
   const diff = Math.round((day.getTime() - new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()) / 86_400_000);
   const dayLabel = diff === 0 ? 'today' : diff === 1 ? 'tomorrow' : day.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
-  return { title, startMin, endMin, date: dayKey(day), dayLabel };
+  const over = diff === 0 && now.getHours() * 60 + now.getMinutes() >= endMin;
+  return { title, startMin, endMin, date: dayKey(day), dayLabel, ...(over ? { over: true } : {}) };
 }
 
 export function parseQuickAdd(input: string, now: Date = new Date(), options: QuickAddOptions = {}): QuickAddParse {
@@ -789,6 +814,12 @@ export function parseQuickAdd(input: string, now: Date = new Date(), options: Qu
       out.priorityTier = /^low/i.test(word[1]!) ? 'LOW' : 'HIGH';
       cut(word.index, word[0].length + (text[word.index + word[0].length] === ':' ? 1 : 0));
     }
+  }
+  // Once the tier is set, every other urgency word goes too ("urgent: … asap"),
+  // so none is left in the title (W4.9).
+  if (out.priorityTier) {
+    const urgency = /\s(?:urgent|asap|(?:high|top)\s+priority)!?:?(?=[\s.,!?])/i;
+    for (let m = urgency.exec(text); m; m = urgency.exec(text)) cut(m.index, m[0].length);
   }
 
   // ── settings ── key:value. Read right to left, so cutting one out doesn't

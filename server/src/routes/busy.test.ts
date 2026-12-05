@@ -124,3 +124,26 @@ describe('GET and DELETE /busy', () => {
     expect(await message(again)).toBe('That busy time is not there any more. Reload the page.');
   });
 });
+
+describe('round 4: every offset a browser reports (X4.2, R4.1)', () => {
+  const postTz = (body: unknown) => app().request('/busy', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  it('a busy time from UTC+13 or UTC+14 (tzOffsetMin -780, -840) is saved and planned in that zone', async () => {
+    for (const tz of [-780, -840]) {
+      replanMember.mockClear();
+      const res = await postTz({ title: 'Standup', startMin: 600, endMin: 630, days: [0, 1, 2, 3, 4, 5, 6], tzOffsetMin: tz });
+      expect(res.status, String(tz)).toBe(200);
+      expect(replanMember).toHaveBeenCalledWith('u1', tz);
+    }
+    expect((await postTz({ startMin: 600, endMin: 630, days: [1], tzOffsetMin: -841 })).status).toBe(400);
+  });
+});
+
+describe('round 4: one settings write at a time (PD6)', () => {
+  it('ten quick adds all land, each reading what the one before saved', async () => {
+    store.schedulerSettings = { gapMin: 10 };
+    const results = await Promise.all(Array.from({ length: 10 }, (_, i) => post({ title: `B${i}`, startMin: 600 + i, endMin: 660, date: future })));
+    for (const r of results) expect(r.status).toBe(200);
+    expect((store.schedulerSettings as { busy: unknown[]; gapMin: number }).busy).toHaveLength(10);
+    expect(store.schedulerSettings).toMatchObject({ gapMin: 10 });
+  });
+});

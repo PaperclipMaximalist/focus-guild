@@ -63,4 +63,12 @@ describe('the mascot store', () => {
     useMascotStore.getState().setRestingFace(null);
     expect(useMascotStore.getState().restingFace).toBeNull();
   });
+
+  it('says a time-logged line, not a seal line, for time logged (S4.13, contract 9)', () => {
+    duckReact('timeLogged', 75);
+    const s = useMascotStore.getState();
+    expect(linesFor('timeLogged', 75)).toContain(s.message);
+    expect(s.message).not.toMatch(/seal/);
+    expect(s.mood).toBe(MASCOT_EVENTS.timeLogged.mood);
+  });
 });

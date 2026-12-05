@@ -19,6 +19,7 @@
  * Nothing in this file touches the database, so it can be tested directly.
  */
 
+import { z } from 'zod';
 import { userMidnightUtc, workDayMidnightUtc, workDayStartUtc, type HoursWindow } from './scheduler/tz.js';
 
 /** The request header the client puts its `getTimezoneOffset()` in. */
@@ -34,6 +35,14 @@ export function parseTz(raw: unknown): number | undefined {
   const n = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw) : NaN;
   return Number.isFinite(n) && Math.abs(n) <= MAX_OFFSET_MIN ? n : undefined;
 }
+
+/**
+ * The one request-body schema for a `getTimezoneOffset()` value (round 4,
+ * X4.2, R4.1): the same ±14 hours as `parseTz`. Five schemas had
+ * `.min(-720).max(840)`, the sign backwards: UTC+13 is -780 and UTC+14 is
+ * -840, so New Zealand in summer, Samoa and Tonga were refused.
+ */
+export const TZ_OFFSET = z.number().int().min(-MAX_OFFSET_MIN).max(MAX_OFFSET_MIN);
 
 /** Just enough of a Hono context to read a header and the query string. */
 interface WithHeaders {

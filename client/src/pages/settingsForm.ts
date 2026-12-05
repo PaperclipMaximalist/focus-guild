@@ -86,6 +86,22 @@ export function diffFromDefault(defaults: SchedulerConfigShape & { workDays?: nu
   return out;
 }
 
+/**
+ * The body PUT /settings is sent: the differences from the defaults, always
+ * with `workDays` (all seven when none is off). The server keeps the stored
+ * days when a body has none (PD1, so an old tab cannot erase days off), so
+ * clearing the last day off must say every day out loud.
+ */
+export function settingsBody(
+  defaults: (SchedulerConfigShape & { workDays?: number[] }) | null,
+  overrides: PlannerOverrides,
+): PlannerOverrides {
+  const days = cleanDays(overrides.workDays);
+  if (days && days.length) return { ...overrides, workDays: days };
+  const fallback = cleanDays(defaults?.workDays);
+  return { ...overrides, workDays: fallback && fallback.length ? fallback : [...EVERY_DAY] };
+}
+
 /** Turn one weekday on or off. The last day on stays on: a week with no work days plans nothing at all. */
 export function toggleDay(days: readonly number[], day: number): number[] {
   const on = days.includes(day);

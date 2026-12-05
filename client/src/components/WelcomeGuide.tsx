@@ -6,10 +6,11 @@
  * empty plan, a prompt to do an energy check, a quick-add box and a panel of
  * zeros, with nothing saying which came first or what the words meant.
  *
- * Shown only while the member has nothing at all (no quests, no routines, no
- * XP), or until they hide it; Today decides. Once there is a quest, the page
- * itself leads: what is next, what is late, the box, the day's quests. Each
- * step explains its own word.
+ * It first shows while the member has nothing at all (no quests, no routines,
+ * no XP). It then stays, ticking its steps, until the energy check is done and
+ * the Plan has been opened (or a block started), or until the member closes
+ * it (N4.4); Today decides, with lib/welcome.ts. The box stays inside step 1
+ * for more jots. Each step explains its own word.
  */
 
 import { Link } from 'react-router-dom';
@@ -22,12 +23,16 @@ import { PAGES, WORDS } from '../lib/names';
 interface Props {
   hasQuests: boolean;
   checkedIn: boolean;
+  /** The Plan was opened or a block started: step 3 is done. */
+  planSeen?: boolean;
+  /** Told when the member follows the guide's link to the Plan. */
+  onPlanOpened?: () => void;
   onHide: () => void;
   /** The quick-add box, kept inside step 1 (on a phone, "the box below" was off screen); it stays after the step ticks, so a run of jots keeps its focus. */
   jot: React.ReactNode;
 }
 
-export function WelcomeGuide({ hasQuests, checkedIn, onHide, jot }: Props) {
+export function WelcomeGuide({ hasQuests, checkedIn, planSeen = false, onPlanOpened, onHide, jot }: Props) {
   const [hiding, setHiding] = useState(false);
   const hide = () => {
     setHiding(true);
@@ -56,11 +61,12 @@ export function WelcomeGuide({ hasQuests, checkedIn, onHide, jot }: Props) {
       cta: PAGES.energy.label,
     },
     {
-      done: false,
+      done: planSeen,
       title: `Follow your ${WORDS.plan}`,
       body: `The ${PAGES.plan.label} is your day, in order: one quest at a time. Tick a quest when it is done to earn XP.`,
       to: PAGES.plan.path,
       cta: `See the ${WORDS.plan}`,
+      onClick: onPlanOpened,
     },
   ];
   const next = steps.findIndex((s) => !s.done);
@@ -103,7 +109,7 @@ export function WelcomeGuide({ hasQuests, checkedIn, onHide, jot }: Props) {
               {/* Full width under the number, so the box has room on a phone. */}
               {'extra' in s && <div className="-ml-9">{s.extra}</div>}
               {!s.done && 'to' in s && s.to && (
-                <Link to={s.to} className="btn-quiet mt-2 h-9 min-h-0 px-3 text-xs">
+                <Link to={s.to} onClick={'onClick' in s ? s.onClick : undefined} className="btn-quiet mt-2 h-9 min-h-0 px-3 text-xs max-lg:h-11">
                   {s.cta} <ChevronRight size={14} aria-hidden />
                 </Link>
               )}

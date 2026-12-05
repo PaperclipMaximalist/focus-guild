@@ -21,15 +21,25 @@
  *
  * Priority shows as a word when it is high or low (normal says nothing), and
  * the mental load is labelled "Load", so neither is taken for the other.
+ *
+ * Round 4: the length reads "14m focused · 46m left" once time is logged on
+ * the quest (S4.7). A "No time planned" chip shows when the plan says the
+ * quest (or a step of it) does not fit and holds no time for it; it opens the
+ * Plan (S4.6). The 22px circle is drawn inside a 44px button, so a thumb
+ * finds it (X4.7).
  */
 
 import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { useScheduleStore } from '../store/useScheduleStore';
+import { noTimePlanned, rowMinutesLine } from './questTime';
+import { HIT } from './hitArea';
 import { motion } from 'framer-motion';
 import { type Quest } from '../lib/api';
-import { formatDeadline, formatMinutes } from '../lib/formatters';
+import { formatDeadline } from '../lib/formatters';
 import { questStatus, TONE_COLOR } from '../lib/departure';
 import { SubQuestList } from './SubQuestList';
-import { CalendarDays, Check, ChevronDown, ChevronRight, Flame, Leaf, ListChecks, Pencil, Trash2 } from 'lucide-react';
+import { CalendarDays, CalendarX2, Check, ChevronDown, ChevronRight, Flame, Leaf, ListChecks, Pencil, Trash2 } from 'lucide-react';
 
 interface Props {
   quest: Quest;
@@ -91,6 +101,13 @@ export function QuestCard({
   // Ticked the moment it is tapped; the server catches up behind it.
   const [done, setDone] = useState(false);
   const [stepsOpen, setStepsOpen] = useState(false);
+  const navigate = useNavigate();
+  // The plan cannot fit it and holds nothing for it (S4.6).
+  const unplanned = useScheduleStore(
+    (s) =>
+      s.feasibilityReport.issues.length > 0 &&
+      noTimePlanned(quest.id, { schedule: s.schedule, issues: s.feasibilityReport.issues, quests: s.blockQuests }),
+  );
   const stepTotal = quest.subQuestTotal ?? 0;
   const stepDone = quest.subQuestDone ?? 0;
   const tick = () => {
@@ -125,14 +142,18 @@ export function QuestCard({
           aria-checked={!!selected}
           aria-label={`Select ${quest.title}`}
           onClick={onToggleSelect}
-          className="mt-px grid h-[22px] w-[22px] shrink-0 place-items-center rounded-[5px] border-2 transition-colors"
-          style={{
-            borderColor: selected ? 'var(--color-primary)' : 'var(--color-border-strong)',
-            background: selected ? 'var(--color-primary)' : 'transparent',
-            color: 'var(--color-on-primary)',
-          }}
+          className={HIT}
         >
-          {selected && <Check size={14} strokeWidth={3} aria-hidden />}
+          <span
+            className="grid h-[22px] w-[22px] place-items-center rounded-[5px] border-2 transition-colors"
+            style={{
+              borderColor: selected ? 'var(--color-primary)' : 'var(--color-border-strong)',
+              background: selected ? 'var(--color-primary)' : 'transparent',
+              color: 'var(--color-on-primary)',
+            }}
+          >
+            {selected && <Check size={14} strokeWidth={3} aria-hidden />}
+          </span>
         </button>
       ) : (
         <button
@@ -141,14 +162,18 @@ export function QuestCard({
           title="Complete"
           aria-label={`Complete ${quest.title}`}
           aria-pressed={done}
-          className={`quest-check mt-px grid h-[22px] w-[22px] shrink-0 cursor-pointer place-items-center rounded-full border-2 transition-colors ${done ? 'is-done' : ''}`}
-          style={
-            done
-              ? { borderColor: 'var(--color-green)', background: 'var(--color-green)', color: 'var(--color-on-primary)' }
-              : { borderColor: RING[tier], color: 'var(--color-green)' }
-          }
+          className={`${HIT} cursor-pointer`}
         >
-          <Check size={13} strokeWidth={3} className={done ? '' : 'opacity-0 transition-opacity'} aria-hidden />
+          <span
+            className={`quest-check grid h-[22px] w-[22px] place-items-center rounded-full border-2 transition-colors ${done ? 'is-done' : ''}`}
+            style={
+              done
+                ? { borderColor: 'var(--color-green)', background: 'var(--color-green)', color: 'var(--color-on-primary)' }
+                : { borderColor: RING[tier], color: 'var(--color-green)' }
+            }
+          >
+            <Check size={13} strokeWidth={3} className={done ? '' : 'opacity-0 transition-opacity'} aria-hidden />
+          </span>
         </button>
       )}
 
@@ -189,9 +214,24 @@ export function QuestCard({
             </span>
           )}
           <span className="tnum">
-            {formatMinutes(quest.rolledUpMinutes ?? quest.estimatedMinutes)}
+            {rowMinutesLine(quest)}
             {quest.oneSitting && ' in one go'}
           </span>
+          {unplanned && !selecting && (
+            <button
+              type="button"
+              onClick={(e) => {
+                // The row behind it opens the sheet; this opens the Plan, where its banner says why.
+                e.stopPropagation();
+                navigate('/feed');
+              }}
+              aria-label={`No time planned for ${quest.title}. Open the Plan`}
+              className="fact-btn inline-flex items-center gap-1 font-semibold"
+              style={{ color: 'var(--color-gold)' }}
+            >
+              <CalendarX2 size={12} aria-hidden /> No time planned
+            </button>
+          )}
           {quest.priorityTier === 'HIGH' && (
             <span className="inline-flex items-center gap-1 font-medium text-(--color-text)">
               <Flame size={12} aria-hidden style={{ color: 'var(--color-fire)' }} /> High priority

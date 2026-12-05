@@ -22,7 +22,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { db } from '../db/client.js';
 import { logActivity } from '../lib/activity.js';
-import { tzOf } from '../lib/memberDay.js';
+import { TZ_OFFSET, tzOf } from '../lib/memberDay.js';
 import {
   BY_HAND_KINDS,
   GUILD_SYSTEM_PROMPT,
@@ -237,7 +237,7 @@ chronicle.get('/bundle', async (c) => {
 const AskSchema = z.object({
   question: z.string().trim().min(3).max(1000),
   days: z.number().int().min(1).max(90).optional(),
-  tz: z.number().int().min(-720).max(840).optional(),
+  tz: TZ_OFFSET.optional(),
 });
 
 /**

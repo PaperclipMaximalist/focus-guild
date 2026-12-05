@@ -6,19 +6,15 @@ import { useToastStore } from '../components/toastStore';
 import { rangeFill } from '../lib/rangeFill';
 import { errorText } from '../lib/api';
 import { availableText } from '../store/routePlan';
-import { busyMinutesIn, busyOfWindowText, checkInWindow, CHECKIN_MAX_MIN, CHECKIN_STEP_MIN } from './checkInTime';
-import { PAGES } from '../lib/names';
+import { checkInWindow, CHECKIN_MAX_MIN, CHECKIN_STEP_MIN } from './checkInTime';
+import { ENERGY_WORDS, PAGES } from '../lib/names';
 import { busyLine, useBusyStore } from '../store/useBusyStore';
 import { BatteryFull, BatteryLow, BatteryMedium, BatteryWarning, CalendarClock, CalendarOff, ChevronLeft, TriangleAlert, Zap } from 'lucide-react';
 
 // A battery that fills with the level: readable without colour or faces.
-const ENERGY_LABELS = [
-  { label: 'Fried', Icon: BatteryWarning },
-  { label: 'Low', Icon: BatteryLow },
-  { label: 'Meh', Icon: BatteryMedium },
-  { label: 'Good', Icon: BatteryFull },
-  { label: 'Peak', Icon: Zap },
-] as const;
+// The words are the one copy in names.ts (contract 8), level 1 to 5.
+const ENERGY_ICONS = [BatteryWarning, BatteryLow, BatteryMedium, BatteryFull, Zap] as const;
+const ENERGY_LABELS = ENERGY_WORDS.map((label, i) => ({ label, Icon: ENERGY_ICONS[i]! }));
 
 export default function CheckIn() {
   const { today, submit, load } = useCheckInStore();
@@ -53,17 +49,18 @@ export default function CheckIn() {
 
   // One place gives the label and what is saved: untouched, the plan's own
   // window (the working hours, from their start); moved, from the window start.
-  const time = checkInWindow(picked, available, today, now);
+  // The label also says how much of the window is busy ("49m, 30m of it busy, …"), as the slider does.
+  const time = checkInWindow(picked, available, today, now, busyEntries);
   const { minutes } = time;
   // `now` is the clock this page reads from (set on open and when the time moves).
   const busyToday = busyLine(busyEntries, new Date(now));
-  const busyOfIt = minutes > 0 ? busyOfWindowText(busyMinutesIn(busyEntries, time.startMs, time.endMs)) : null;
 
   const save = async () => {
     if (energy === null) return;
     setSaving(true);
     try {
-      // null (slider untouched) keeps the time available as it is.
+      // null (slider untouched) keeps the time available as it is; a number is
+      // the member's own pick, sent with setAvailable: true (PD3, in api.ts).
       await submit({
         energyLevel: energy,
         availableMinutes: time.save,
@@ -157,7 +154,7 @@ export default function CheckIn() {
           style={{ accentColor: 'var(--color-primary)', ...rangeFill(minutes, 0, CHECKIN_MAX_MIN) }}
         />
         <p id="checkin-hours-hint" className="text-xs text-(--color-muted)">
-          {busyOfIt ? `${busyOfIt}. ` : ''}The same as Time available on the {PAGES.plan.label} page: your plan fills this much.
+          The same as Time available on the {PAGES.plan.label} page: your plan fills this much.
         </p>
         {busyToday && (
           // Meetings and classes already take their time out of the day (they are set on the Plan page).

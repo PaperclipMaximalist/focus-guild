@@ -58,7 +58,8 @@ export function setHapticsEnabled(on: boolean): void {
 
 // ─── core audio ────────────────────────────────────────────────────────────────
 
-function getCtx(): AudioContext | null {
+/** Makes the AudioContext if there is none yet (suspended until a gesture resumes it). */
+function makeCtx(): AudioContext | null {
   if (typeof window === 'undefined') return null;
   const AC = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
   if (!AC) return null;
@@ -68,10 +69,33 @@ function getCtx(): AudioContext | null {
     masterGain.gain.value = 0.5;
     masterGain.connect(ctx.destination);
   }
-  // Resume if suspended (autoplay policy).
-  if (ctx.state === 'suspended') void ctx.resume();
   return ctx;
 }
+
+function getCtx(): AudioContext | null {
+  const audio = makeCtx();
+  // Resume if suspended (autoplay policy).
+  if (audio?.state === 'suspended') void audio.resume();
+  return audio;
+}
+
+/**
+ * Making an AudioContext can hold the page for a long moment (hundreds of ms
+ * on a slow device). Made on the first use, that moment fell on the first
+ * seal of a visit and froze Tock's stamp (R4.3). So it is made ahead, while
+ * the page is quiet after it loads; it waits suspended, and the first sound
+ * (always after a tap) resumes it, which is quick.
+ */
+export function warmSfx(): void {
+  if (typeof window === 'undefined' || !sfxEnabled || ctx) return;
+  const w = window as Window & { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number };
+  const make = () => {
+    if (sfxEnabled) makeCtx();
+  };
+  if (w.requestIdleCallback) w.requestIdleCallback(make, { timeout: 4000 });
+  else setTimeout(make, 1500);
+}
+warmSfx();
 
 /**
  * Play a single tone. `decay` shapes a quick exponential fade so notes

@@ -1,16 +1,22 @@
 /**
  * The member's day as Tock's three rings, worked out from the stores.
  *
- *   1. Quests: sealed today, out of sealed today plus those still planned
- *      for today (open quests with a block in today's plan).
- *   2. Focus: minutes really focused or logged today (the plan's
- *      summary.today.loggedMin, plus sessions saved since that read), out of
- *      the minutes of work planned for today (routines left out; each quest
- *      at the most it has had planned today), and never less than what was
- *      done plus what is still planned. Estimates of finished quests never
- *      count.
- *   3. Routines: done today, out of those due today. Routines move this
- *      ring only.
+ *   1. Quests: sealed today, out of sealed today plus the quests for today
+ *      (dayQuestIds: open quests with a work block starting today, late
+ *      ones, and ones due before today ends; round 4 contract 7). A quest
+ *      sealed at the tap ("fg:departed") counts at once, before the server
+ *      answers (R4.6).
+ *   2. Focus: when the plan's summary carries them (round 4 contract 3), the
+ *      server's pair: doneMin (quests finished today at their estimate, plus
+ *      minutes logged on open ones) out of goalMin (doneMin plus the work
+ *      planned ahead today). Ticking quests without the timer closes it too
+ *      (R4.2, R4.8). Otherwise the older count: minutes really focused or
+ *      logged today, out of the minutes of work planned for today (each
+ *      quest at the most it has had planned today), and never less than
+ *      what was done plus what is still planned.
+ *   3. Routines: done today, out of those with a time today (a routine the
+ *      plan could not fit today asks nothing of today, N4.14). Routines
+ *      move this ring only.
  *
  * "Sealed today" is what Today and Progress count: a completion stamped
  * today on this device's clock. A step finished from the plan is counted as
@@ -41,15 +47,23 @@ export interface TockDay {
   quests: DayRing;
   /** In minutes. */
   focus: DayRing;
+  /** Where the focus ring's numbers come from: the server's doneMin/goalMin ('plan'), or minutes logged ('logged'). */
+  focusFrom: 'plan' | 'logged';
   routines: DayRing;
-  /** The quests ring asks something and is closed, and so is every other ring that asks something. */
+  /** Every ring that asks something is closed, and at least one asks something (R4.8). */
   allClosed: boolean;
   /** The member has anything at all: open quests, routines, or something sealed today. */
   hasAnything: boolean;
   /** Something open is late, due by the end of today, or planned for right now. */
   urgent: boolean;
+  /** Open quests for today that are late. */
+  late: number;
   /** Minutes of work each quest has planned today in this plan (routines left out). */
   plannedById: Record<string, number>;
+  /** The open quest whose work block is on now, if any. */
+  nowTitle: string | null;
+  /** The open quest whose work block comes next today, if any. */
+  nextTitle: string | null;
 }
 
 export interface TockDayInput {
@@ -68,6 +82,17 @@ export interface TockDayInput {
    * goal, so sealing a quest never shrinks the goal (N3.7).
    */
   plannedEarlier?: Record<string, number>;
+  /** Quests sealed at the tap whose completion the server has not answered yet (R4.6). */
+  pendingSealed?: Iterable<string>;
+  /**
+   * The server's pair (summary.today, round 4 contract 3). When both are
+   * numbers the focus ring uses them.
+   */
+  plan?: { doneMin?: number | null; goalMin?: number | null } | null;
+  /** Minutes focused since the plan was read (already in loggedMin, not yet in plan.doneMin). */
+  freshMin?: number;
+  /** Quests sealed since the plan was read: their planned minutes move from ahead to done at once. */
+  sealedSinceRead?: Iterable<string>;
 }
 
 function ring(done: number, total: number): DayRing {
@@ -75,6 +100,56 @@ function ring(done: number, total: number): DayRing {
   const t = Math.max(0, total);
   return { done: d, total: t, value: t > 0 ? Math.min(1, d / t) : 0, closed: t > 0 && d >= t };
 }
+
+/** Today on this device's clock: [start, end) in epoch ms. */
+function dayBounds(now: number): [number, number] {
+  const start = new Date(now);
+  start.setHours(0, 0, 0, 0);
+  const end = new Date(start);
+  end.setDate(end.getDate() + 1);
+  return [start.getTime(), end.getTime()];
+}
+
+/**
+ * The quests for today (round 4 contract 7): open, current (not put off),
+ * non-routine quests that have a work block starting today (local), are
+ * late, or are due before today ends. Tock's quest ring total is its size
+ * plus the quests sealed today; Today's heading reads "N for today" from it.
+ *
+ * `blockQuests` (optional): the plan's own quests, so a quest whose steps
+ * have today's blocks counts as planned today.
+ */
+export function dayQuestIds(
+  quests: Quest[],
+  schedule: ScheduleBlock[],
+  now: number,
+  blockQuests?: Record<string, Quest | undefined>,
+): Set<string> {
+  const [dayStart, dayEnd] = dayBounds(now);
+  const plannedToday = new Set<string>();
+  for (const b of schedule) {
+    if (b.type !== 'work' || !b.taskId) continue;
+    const t = Date.parse(b.start);
+    if (!(t >= dayStart && t < dayEnd)) continue;
+    // An open step's block counts for every quest above it.
+    if (blockQuests?.[b.taskId]?.status === 'COMPLETE') continue;
+    let id: string | null | undefined = b.taskId;
+    for (let depth = 0; id && depth < 4; depth++) {
+      plannedToday.add(id);
+      id = blockQuests?.[id]?.parentQuestId;
+    }
+  }
+  const ids = new Set<string>();
+  for (const q of quests) {
+    if (!isCurrent(q) || q.isRecurring) continue;
+    const due = q.deadline ? Date.parse(q.deadline) : NaN;
+    if (plannedToday.has(q.id) || isLate(q, now) || (Number.isFinite(due) && due < dayEnd)) ids.add(q.id);
+  }
+  return ids;
+}
+
+/** A routine's block in the plan: a fixed time with the note "Daily: <title>". */
+const ROUTINE_NOTE = /^Daily:\s*/;
 
 export function tockDay({
   quests,
@@ -85,13 +160,12 @@ export function tockDay({
   now,
   loggedMin = 0,
   plannedEarlier = {},
+  pendingSealed = [],
+  plan = null,
+  freshMin = 0,
+  sealedSinceRead = [],
 }: TockDayInput): TockDay {
-  const start = new Date(now);
-  start.setHours(0, 0, 0, 0);
-  const end = new Date(start);
-  end.setDate(end.getDate() + 1);
-  const dayStart = start.getTime();
-  const dayEnd = end.getTime();
+  const [dayStart, dayEnd] = dayBounds(now);
   const isToday = (iso: string | null | undefined) => {
     if (!iso) return false;
     const t = new Date(iso).getTime();
@@ -101,6 +175,8 @@ export function tockDay({
   const routineIds = new Set(recurring.map((q) => q.id));
   const isRoutine = (id: string) => routineIds.has(id) || !!blockQuests[id]?.isRecurring;
   const routineDone = new Set(recurring.filter((q) => q.doneToday).map((q) => q.id));
+  const known = (id: string) => quests.some((q) => q.id === id) || !!blockQuests[id];
+  const pending = new Set([...pendingSealed].filter((id) => !isRoutine(id) && known(id)));
 
   // Today's work blocks, minus quests put off since the plan was made.
   const todays = schedule.filter(
@@ -112,7 +188,8 @@ export function tockDay({
       quests.find((q) => q.id === b.taskId)?.status !== 'NOT_TODAY',
   );
 
-  // Sealed today: the completed list, and plan quests the plan already knows are done.
+  // Sealed today: the completed list, plan quests the plan already knows are
+  // done, and quests sealed at the tap.
   const sealed = new Set(
     completed.filter((q) => !q.isRecurring && !routineIds.has(q.id) && isToday(q.completedAt)).map((q) => q.id),
   );
@@ -120,15 +197,18 @@ export function tockDay({
     const id = b.taskId!;
     if (!isRoutine(id) && blockQuests[id]?.status === 'COMPLETE') sealed.add(id);
   }
+  for (const id of pending) sealed.add(id);
 
   const isDone = (id: string) => sealed.has(id) || blockQuests[id]?.status === 'COMPLETE';
 
   // Focus planned: today's work blocks without routines, per quest, and what
   // is still open (a quest partly focused keeps only its remaining minutes).
-  const stillPlanned = new Set<string>();
   const plannedById: Record<string, number> = {};
   let openMin = 0;
   let nowOpen = false;
+  let nowTitle: string | null = null;
+  let next: { at: number; title: string } | null = null;
+  const titleOf = (id: string) => blockQuests[id]?.title ?? quests.find((q) => q.id === id)?.title ?? null;
   for (const b of todays) {
     const id = b.taskId!;
     if (isRoutine(id)) continue;
@@ -136,8 +216,15 @@ export function tockDay({
     plannedById[id] = (plannedById[id] ?? 0) + min;
     if (isDone(id)) continue;
     openMin += min;
-    stillPlanned.add(id);
-    if (Date.parse(b.start) <= now && now < Date.parse(b.end)) nowOpen = true;
+    const s = Date.parse(b.start);
+    const e = Date.parse(b.end);
+    if (s <= now && now < e) {
+      nowOpen = true;
+      nowTitle ??= titleOf(id);
+    } else if (s > now && (!next || s < next.at)) {
+      const title = titleOf(id);
+      if (title) next = { at: s, title };
+    }
   }
   // The day's planned work: each quest on today's plan or sealed today, at
   // the most minutes it has had planned today (this plan or an earlier read),
@@ -147,29 +234,64 @@ export function tockDay({
     plannedMin += Math.max(plannedById[id] ?? 0, plannedEarlier[id] ?? 0);
   }
 
+  // Routines: those with a time in today's plan (when the plan places
+  // routines at all), and any done today.
   const today = todayKey(new Date(now));
-  const due = new Set(recurring.filter((q) => repeatsOn(q.repeat, today)).map((q) => q.id));
+  const routineBlocks = schedule.filter((b) => b.type === 'fixed' && !!b.note && ROUTINE_NOTE.test(b.note));
+  const routinesToday = new Set(routineBlocks.filter((b) => isToday(b.start)).map((b) => b.note!.replace(ROUTINE_NOTE, '').trim()));
+  const due = new Set(
+    recurring
+      .filter((q) => repeatsOn(q.repeat, today) && (routineBlocks.length === 0 || routinesToday.has(q.title.trim())))
+      .map((q) => q.id),
+  );
   for (const id of routineDone) due.add(id);
 
-  const done = Math.max(0, Math.round(loggedMin));
-  const questsRing = ring(sealed.size, sealed.size + stillPlanned.size);
-  // Never less than what was done plus what is still planned.
-  const focusRing = ring(done, Math.max(plannedMin, done + openMin));
+  // The quests for today, less the ones sealed at the tap.
+  const forToday = dayQuestIds(quests, schedule, now, blockQuests);
+  for (const id of sealed) forToday.delete(id);
+  const questsRing = ring(sealed.size, sealed.size + forToday.size);
+
+  // Focus: the server's pair when it has one, else minutes logged.
+  let focusRing: DayRing;
+  let focusFrom: TockDay['focusFrom'];
+  const doneMin = plan?.doneMin;
+  const goalMin = plan?.goalMin;
+  if (typeof doneMin === 'number' && typeof goalMin === 'number' && Number.isFinite(doneMin) && Number.isFinite(goalMin)) {
+    // A quest sealed since the read moves its planned minutes from ahead to
+    // done (the server will say the same at the next read); the goal holds.
+    let moved = 0;
+    for (const id of new Set(sealedSinceRead)) moved += plannedById[id] ?? 0;
+    const counted = Math.max(0, doneMin) + Math.max(0, freshMin);
+    const goal = Math.max(goalMin, counted);
+    focusRing = ring(Math.round(Math.min(goal, counted + moved)), Math.round(goal));
+    focusFrom = 'plan';
+  } else {
+    const done = Math.max(0, Math.round(loggedMin));
+    // Never less than what was done plus what is still planned.
+    focusRing = ring(done, Math.max(plannedMin, done + openMin));
+    focusFrom = 'logged';
+  }
   const routinesRing = ring(routineDone.size, due.size);
 
   const open = quests.filter((q) => isCurrent(q) && !sealed.has(q.id) && !isRoutine(q.id));
   const dueToday = (q: Quest) => !!q.deadline && Date.parse(q.deadline) < dayEnd;
-  const urgent = nowOpen || open.some((q) => isLate(q, now) || dueToday(q));
+  const late = open.filter((q) => isLate(q, now)).length;
+  const urgent = nowOpen || late > 0 || open.some(dueToday);
 
-  const settled = (r: DayRing) => r.total === 0 || r.closed;
+  const rings = [questsRing, focusRing, routinesRing];
+  const asking = rings.filter((r) => r.total > 0);
   return {
     quests: questsRing,
     focus: focusRing,
+    focusFrom,
     routines: routinesRing,
-    allClosed: questsRing.closed && settled(focusRing) && settled(routinesRing),
+    allClosed: asking.length > 0 && asking.every((r) => r.closed),
     hasAnything: quests.length > 0 || recurring.length > 0 || sealed.size > 0,
     urgent,
+    late,
     plannedById,
+    nowTitle,
+    nextTitle: next?.title ?? null,
   };
 }
 
@@ -178,12 +300,12 @@ export function ringsAsked(day: TockDay): [boolean, boolean, boolean] {
   return [day.quests.total > 0, day.focus.total > 0, day.routines.total > 0];
 }
 
-/** "9", "9:30", "1 pm": when today's plan starts, for the early line. */
+/** "9 am", "9:30 am", "1 pm": when today's plan starts, for the early lines. */
 export function spellStart(at: Date): string {
   const h = at.getHours();
   const m = at.getMinutes();
   const hh = h % 12 || 12;
-  return `${hh}${m ? `:${String(m).padStart(2, '0')}` : ''}${h >= 12 ? ' pm' : ''}`;
+  return `${hh}${m ? `:${String(m).padStart(2, '0')}` : ''} ${h >= 12 ? 'pm' : 'am'}`;
 }
 
 export interface PanelStateOptions {
@@ -194,10 +316,15 @@ export interface PanelStateOptions {
   dayOff?: boolean;
   /** A brand-new member: no XP yet. */
   newcomer?: boolean;
+  /** This device's focus timer is running (not paused). */
+  timing?: boolean;
 }
 
 /** Which of Tock's panel lines fits the day (mascotLines.ts, PANEL_LINES). */
-export function panelState(day: TockDay, { now, workStart = null, dayOff = false, newcomer = false }: PanelStateOptions): PanelState {
+export function panelState(
+  day: TockDay,
+  { now, workStart = null, dayOff = false, newcomer = false, timing = false }: PanelStateOptions,
+): PanelState {
   if (!day.hasAnything) return newcomer ? 'welcome' : 'empty';
   if (day.allClosed) return 'closed';
   const { quests: q, routines: r } = day;
@@ -208,11 +335,18 @@ export function panelState(day: TockDay, { now, workStart = null, dayOff = false
   }
   if (q.closed) return r.total > 0 && !r.closed ? 'questsDone' : 'delivered';
   const hour = new Date(now).getHours();
-  const doneAny = q.done + r.done > 0 || day.focus.done > 0;
-  const beforeWork = workStart != null && workStart - now > 60_000;
-  if (!doneAny && (hour < 5 || beforeWork)) return 'early';
+  const sealedAny = q.done + r.done > 0;
+  const doneAny = sealedAny || day.focus.done > 0;
+  if (!doneAny && hour < 5) return 'preDawn';
+  if (!doneAny && workStart != null && workStart - now > 60_000) return 'beforeWork';
   if (hour >= 22) return day.urgent ? 'nightDue' : 'night';
-  return doneAny ? 'going' : 'start';
+  // Only while a timer runs does Tock say it keeps the time (W4.4).
+  if (timing) return 'timing';
+  if (day.nowTitle) return 'blockOn';
+  // Quests for today, but none has a time ahead (late, or due with no room): say so (N4.6).
+  if (!day.nextTitle) return 'noTimeLeft';
+  if (doneAny) return sealedAny ? 'going' : 'goingFocus';
+  return 'start';
 }
 
 /** "40m", "1h", "1h 2m". */
@@ -229,9 +363,11 @@ export function ringWords(day: TockDay): [string, string, string] {
   const { quests: q, focus: f, routines: r } = day;
   const routine = WORDS.routine.toLowerCase();
   const routines = WORDS.routines.toLowerCase();
+  // The server's pair counts finished quests too, so it is "work", not "focus".
+  const unit = day.focusFrom === 'plan' ? 'work' : 'focus';
   return [
     q.total > 0 ? `${q.done} of ${q.total} ${q.total === 1 ? 'quest' : 'quests'} today` : 'No quests today',
-    f.total > 0 ? `${spellFocus(f.done)} of ${spellFocus(f.total)} focus` : 'No focus time planned',
+    f.total > 0 ? `${spellFocus(f.done)} of ${spellFocus(f.total)} ${unit}` : `No ${unit} time planned`,
     r.total > 0 ? `${r.done} of ${r.total} ${r.total === 1 ? routine : routines}` : `No ${routines} today`,
   ];
 }
@@ -269,4 +405,21 @@ export function routinesTicked(prev: Quest[], next: Quest[], prevLoaded: boolean
   if (!prevLoaded) return 0;
   const was = new Set(prev.filter((q) => q.doneToday).map((q) => q.id));
   return next.filter((q) => q.doneToday && !was.has(q.id) && prev.some((p) => p.id === q.id)).length;
+}
+
+/**
+ * The quests sealed at the tap and not yet confirmed or taken back, after a
+ * seal event (R4.6, R4.5): 'sealed' adds the quest (on the stamp's impact),
+ * 'failed' (the server said no) and 'undone' (Undo) take it out.
+ */
+export function nextPending(pending: readonly string[], event: { kind: 'sealed' | 'failed' | 'undone'; id: string | null }): string[] {
+  if (!event.id) return [...pending];
+  if (event.kind === 'sealed') return pending.includes(event.id) ? [...pending] : [...pending, event.id];
+  return pending.filter((x) => x !== event.id);
+}
+
+/** A quest's title for one of Tock's lines: short enough for the bubble. */
+export function shortTitle(title: string, max = 28): string {
+  const t = title.trim().replace(/\s+/g, ' ');
+  return t.length > max ? `${t.slice(0, max - 1).trimEnd()}…` : t;
 }

@@ -3,6 +3,8 @@
  * Routines that are not due today (weekly, every few days) are listed
  * after them, quietly, with the day they next do. A routine put off today
  * ("Not today") is listed last, with Bring back, and left out of the count.
+ * A routine due today that the plan gave no time today says so, with when
+ * its first one is (N4.14; pages/todayPlan.ts routineNoTimeText).
  * The sorting and the words are in pages/questGroups.ts (tested).
  *
  * Each row:
@@ -14,6 +16,8 @@
 import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useQuestStore } from '../store/useQuestStore';
+import { useScheduleStore } from '../store/useScheduleStore';
+import { routineNoTimeText } from '../pages/todayPlan';
 import { useCompleteQuest } from '../lib/useCompleteQuest';
 import { useToastStore } from './toastStore';
 import { formatHour } from '../lib/formatters';
@@ -32,6 +36,7 @@ export function DailySection({ onEdit }: Props) {
   const complete = useCompleteQuest();
   const pushToast = useToastStore((s) => s.push);
   const [bringing, setBringing] = useState<string | null>(null);
+  const schedule = useScheduleStore((s) => s.schedule);
 
   if (recurring.length === 0) return null;
 
@@ -108,11 +113,21 @@ export function DailySection({ onEdit }: Props) {
                 >
                   {q.title}
                 </p>
-                <p className="tnum text-xs" style={{ color: 'var(--color-muted)' }}>
-                  {q.estimatedMinutes}m
-                  {q.preferredHour != null && ` · ${formatHour(q.preferredHour)}`}
-                  {q.repeat ? ` · ${describeRepeat(q.repeat)}` : q.category && ` · ${q.category.replace('_', ' ')}`}
-                </p>
+                {(() => {
+                  // Due today but the plan found it no time today: say when the first one is, not just "due".
+                  const noTime = q.doneToday ? null : routineNoTimeText(q.id, schedule, Date.now());
+                  return noTime ? (
+                    <p className="tnum text-xs" style={{ color: 'var(--color-muted)' }}>
+                      {noTime}
+                    </p>
+                  ) : (
+                    <p className="tnum text-xs" style={{ color: 'var(--color-muted)' }}>
+                      {q.estimatedMinutes}m
+                      {q.preferredHour != null && ` · ${formatHour(q.preferredHour)}`}
+                      {q.repeat ? ` · ${describeRepeat(q.repeat)}` : q.category && ` · ${q.category.replace('_', ' ')}`}
+                    </p>
+                  );
+                })()}
               </div>
 
               <div className="flex items-center transition-opacity lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100">

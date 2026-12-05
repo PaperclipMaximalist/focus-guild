@@ -73,3 +73,15 @@ export const WORDS = {
   /** Let the app choose a quest at random. Was "Dealer's choice". */
   pickOne: 'Pick one for me',
 } as const;
+
+/**
+ * The energy check's words, level 1 to 5 (the same as its buttons). One copy:
+ * the energy check, the Plan and Today all read these.
+ */
+export const ENERGY_WORDS = ['Fried', 'Low', 'Meh', 'Good', 'Peak'] as const;
+
+/** "Low" for level 2; null for a level the check does not have (or none yet). */
+export function energyWord(level: number | null | undefined): string | null {
+  if (typeof level !== 'number' || !Number.isInteger(level)) return null;
+  return ENERGY_WORDS[level - 1] ?? null;
+}

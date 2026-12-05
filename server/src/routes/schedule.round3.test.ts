@@ -181,7 +181,8 @@ describe('the time window starts at the working day when asked in the night (W3.
     member();
     for (const t of ['Write report', 'Email lab', 'Slides', 'Budget', 'Review PR']) quest(t);
     const { body } = await send('POST', '/u/available', { minutes: 180 });
-    expect(body.data.available).toEqual({ minutes: 180, until: new Date(la(12)).toISOString(), from: new Date(la(9)).toISOString(), set: true });
+    // busyMin is round 4's addition (contract 3): nothing busy here.
+    expect(body.data.available).toEqual({ minutes: 180, until: new Date(la(12)).toISOString(), from: new Date(la(9)).toISOString(), set: true, busyMin: 0 });
     expect((tables.user[0]!.schedulerSettings as Row).availableUntil).toBe(new Date(la(12)).toISOString());
     const today = work(body.data).filter((b) => b.s < la(24));
     expect(today.length).toBeGreaterThan(0);

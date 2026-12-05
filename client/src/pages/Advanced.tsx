@@ -36,7 +36,8 @@ const ROWS: Array<{ to: string; icon: LucideIcon; title: string; sub: string }> 
     to: PAGES.records.path,
     icon: ScrollText,
     title: PAGES.records.label,
-    sub: 'Activity log, permafile, Ask the Guild and the AI bundle',
+    // Plain words for what the Records tabs hold (N4.11).
+    sub: 'What the app noted as you went, notes about you for your AI, and a way to ask it about all of it',
   },
 ];
 

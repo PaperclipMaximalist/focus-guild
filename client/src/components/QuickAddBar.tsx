@@ -14,18 +14,27 @@
  * A meeting, call, class or shift typed with a time ("team meeting at 2pm 1h",
  * "lecture 10-11am") is a busy time, not a quest (W3.6): the preview says
  * "Busy 2:00 PM to 3:00 PM", Enter saves it through the busy store (which
- * tells the plan), and the notice offers Undo.
+ * tells the plan), and the notice offers Undo. One already over today is
+ * saved as today and says so (W4.10).
+ *
+ * Round 4: the text lives in sessionStorage as it is typed (quickAddDraft,
+ * W4.13), so a remount never loses it; the notice says only what is true
+ * (lib/addedWhere: S4.6, W4.1); and on Today the floating + steps aside
+ * while this box is in view, since it is the same action (X4.8, S4.11).
  */
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useQuestStore } from '../store/useQuestStore';
 import { useToastStore } from './toastStore';
 import { useBusyStore } from '../store/useBusyStore';
-import { CATEGORY_NAMES, CATEGORY_ORDER, QUICK_EXAMPLES, busySpan, clockFull, parseQuickAdd, questFields, type BusyParse, type Category } from '../lib/quickAdd';
-import { quickAddNotice } from './quickAddNotice';
-import { placedNotice, whereItLanded } from '../lib/addedWhere';
-import { WORDS } from '../lib/names';
+import { CATEGORY_CHIP, CATEGORY_ORDER, QUICK_EXAMPLES, clockFull, parseQuickAdd, questFields, type BusyParse, type Category } from '../lib/quickAdd';
+import { busyNotice, quickAddNotice } from './quickAddNotice';
+import { landing, placedNotice } from '../lib/addedWhere';
+import { PAGES, WORDS } from '../lib/names';
+import { clearQuickDraft, readQuickDraft, writeQuickDraft } from './quickAddDraft';
+import { setFabHiddenBy } from './fabOwner';
 import { isLate } from '../lib/questState';
 import { sfxClick } from '../lib/sfx';
 import { findDuplicate } from '../lib/duplicates';
@@ -42,7 +51,33 @@ export function QuickAddBar() {
   const quests = useQuestStore((s) => s.quests);
   const rounds = useQuestStore((s) => s.recurring);
   const pushToast = useToastStore((s) => s.push);
-  const [text, setText] = useState('');
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
+  // Kept as it is typed, so a box that remounts (the welcome box, W4.13) starts with it.
+  const [text, setTextState] = useState(readQuickDraft);
+  const setText = (v: string) => {
+    setTextState(v);
+    writeQuickDraft(v);
+  };
+  const box = useRef<HTMLDivElement>(null);
+  const onToday = pathname === PAGES.today.path;
+
+  // On Today, the + stays away while this box is in view: it is the same
+  // action, and it covered the box's hint and the Energy check row (X4.8, S4.11).
+  useEffect(() => {
+    const el = box.current;
+    if (!onToday || !el || typeof IntersectionObserver === 'undefined') return;
+    const me = Symbol('quick-add');
+    const watch = new IntersectionObserver((entries) => {
+      const e = entries[entries.length - 1];
+      if (e) setFabHiddenBy(me, e.isIntersecting);
+    });
+    watch.observe(el);
+    return () => {
+      watch.disconnect();
+      setFabHiddenBy(me, false);
+    };
+  }, [onToday]);
   const [busy, setBusy] = useState(false);
   /** A category picked by tapping the chip; it outranks the guess until the box is cleared. */
   const [pickedCategory, setPickedCategory] = useState<Category | null>(null);
@@ -73,11 +108,11 @@ export function QuickAddBar() {
     );
     sfxClick();
     setText('');
+    clearQuickDraft();
     setPickedCategory(null);
     pushToast({
       icon: CalendarClock,
-      title: `${WORDS.busy} ${b.dayLabel === 'today' ? '' : `${b.dayLabel} `}${busySpan(b.startMin, b.endMin)}: ${b.title}`,
-      sub: 'Work is planned around it.',
+      ...busyNotice(b),
       variant: 'xp',
       action: {
         label: 'Undo',
@@ -127,8 +162,22 @@ export function QuickAddBar() {
         // Free the box at once; the notice follows when the plan has the quest.
         const title = parsed.title;
         const tier = created.priorityTier ?? fields.priorityTier ?? null;
-        void whereItLanded(created.id).then((planned) => {
-          pushToast({ icon: Swords, ...placedNotice({ planned, title, priorityTier: tier }), variant: 'xp' });
+        void landing(created.id).then(({ planned, issue, today }) => {
+          const { openPlan, ...notice } = placedNotice({
+            planned,
+            title,
+            priorityTier: tier,
+            minutes: created.estimatedMinutes ?? fields.estimatedMinutes ?? null,
+            deadline: created.deadline ?? null,
+            doesNotFit: !!issue,
+            today,
+          });
+          pushToast({
+            icon: Swords,
+            ...notice,
+            variant: 'xp',
+            ...(openPlan ? { action: { label: 'Open', run: () => navigate(PAGES.plan.path) } } : {}),
+          });
         });
       } else {
         pushToast({
@@ -140,6 +189,7 @@ export function QuickAddBar() {
         });
       }
       setText('');
+      clearQuickDraft();
       setPickedCategory(null);
     } catch {
       pushToast({ icon: TriangleAlert, title: 'Could not add that quest', sub: 'Your text is still in the box. Try again.', variant: 'error' });
@@ -151,7 +201,7 @@ export function QuickAddBar() {
   const showPreview = text.trim() && (busyTime || parsed.chips.length > 0 || parsed.warnings.length > 0 || parsed.unread.length > 0 || dupNote);
 
   return (
-    <div className="mt-3 rounded-(--radius-card) border border-(--color-border-strong) bg-(--color-bg) py-2 pl-3.5 pr-2 transition-colors focus-within:border-(--color-primary)">
+    <div ref={box} className="mt-3 rounded-(--radius-card) border border-(--color-border-strong) bg-(--color-bg) py-2 pl-3.5 pr-2 transition-colors focus-within:border-(--color-primary)">
       <div className="flex items-center gap-2.5">
         <Plus size={18} className="shrink-0 text-(--color-muted)" aria-hidden />
         <input
@@ -206,13 +256,13 @@ export function QuickAddBar() {
                 <span className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold" style={CHIP_LOOK}>
                   <CalendarClock size={11} aria-hidden /> {WORDS.busy} {clockFull(busyTime.startMin)} to {clockFull(busyTime.endMin)}
                 </span>
-                {busyTime.dayLabel !== 'today' && (
+                {(busyTime.dayLabel !== 'today' || busyTime.over) && (
                   <span className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold" style={CHIP_LOOK}>
-                    {busyTime.dayLabel}
+                    {busyTime.over ? 'today, already over' : busyTime.dayLabel}
                   </span>
                 )}
                 <span className="w-full text-[0.65rem]" style={{ color: 'var(--color-muted)' }}>
-                  A busy time: nothing is planned over it.
+                  {busyTime.over ? 'Already over: it is saved for today and nothing moves.' : 'A busy time: nothing is planned over it.'}
                 </span>
               </div>
             ) : (
@@ -231,11 +281,11 @@ export function QuickAddBar() {
                       type="button"
                       onClick={nextCategory}
                       className="-my-3 inline-flex min-h-11 items-center"
-                      aria-label={`Category: ${CATEGORY_NAMES[category]}${pickedCategory ? '' : ', guessed'}. Tap to change`}
-                      title="Tap to change the category"
+                      aria-label={`${CATEGORY_CHIP[category].tip}${pickedCategory ? '' : ' (guessed from the first word)'}. Tap to change`}
+                      title={`${CATEGORY_CHIP[category].tip}${pickedCategory ? '' : ' (guessed from the first word)'}. Tap to change`}
                     >
                       <span className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold underline decoration-dotted underline-offset-2" style={look}>
-                        <c.icon size={11} aria-hidden /> {CATEGORY_NAMES[category]}
+                        <c.icon size={11} aria-hidden /> {CATEGORY_CHIP[category].label}
                       </span>
                     </button>
                   );

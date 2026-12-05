@@ -89,9 +89,9 @@ export default function Tracker() {
         { id: 'interviews', label: 'Interviews' },
       ]
     : [
-        { id: 'items', label: 'Items', hint: 'Your long projects' },
-        { id: 'lot', label: 'Stash', hint: 'Ideas you are not ready to start' },
-        { id: 'log', label: 'Decisions', hint: 'What you decided about each project, and when' },
+        { id: 'items', label: 'Items', hint: 'Your long projects, by area.' },
+        { id: 'lot', label: 'Stash', hint: 'Stash: ideas you are not ready to start yet.' },
+        { id: 'log', label: 'Decisions', hint: 'Decisions: what you decided about each project, and when.' },
       ];
 
   const [prevCasMode, setPrevCasMode] = useState(casMode);
@@ -257,6 +257,8 @@ export default function Tracker() {
               >
                 {used >= config.activeCap ? 'Cap reached · ' : ''}
                 {used} of {config.activeCap} slots in use
+                {/* Say what a slot is (N4.11). */}
+                <span className="font-normal"> · up to {config.activeCap} projects can be active at once</span>
               </p>
             )}
           </div>
@@ -267,6 +269,7 @@ export default function Tracker() {
             role="switch"
             aria-checked={casMode}
             aria-label="CAS view: Creativity, Activity, Service"
+            aria-describedby="cas-hint"
             title={CAS_HINT}
             onClick={() => setCasMode(!casMode)}
             className="flex h-10 shrink-0 items-center gap-2 rounded-md border pl-3 pr-1.5 text-xs font-bold"
@@ -306,6 +309,11 @@ export default function Tracker() {
             <SlidersHorizontal size={18} aria-hidden />
           </Link>
         </div>
+
+        {/* What CAS is, said on the page and not only in the switch's hover title (N4.11). */}
+        <p id="cas-hint" className="text-xs" style={{ color: 'var(--color-muted)' }}>
+          {CAS_HINT}
+        </p>
 
         {!casMode && (
           <div className="flex gap-1" aria-hidden>
@@ -373,6 +381,12 @@ export default function Tracker() {
           </button>
         ))}
       </nav>
+      {/* The open tab's one line, so Stash and Decisions say what they are (N4.11). */}
+      {tabs.find((t) => t.id === tab)?.hint && (
+        <p className="-mt-2 px-1 text-xs" style={{ color: 'var(--color-muted)' }}>
+          {tabs.find((t) => t.id === tab)?.hint}
+        </p>
+      )}
 
       {tab === 'items' && (
         <div className="flex flex-col gap-5">
