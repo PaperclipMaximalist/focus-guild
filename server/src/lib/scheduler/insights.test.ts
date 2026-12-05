@@ -40,6 +40,14 @@ describe('calibrateEstimates', () => {
     expect(calibrateEstimates([s('deep_work', 60, 75)])!.global).toBe(1);
   });
 
+  it('never plans shorter than the estimate from partly timed quests', () => {
+    // The timer ran for 25 minutes of each 60-minute quest; the rest was done without it.
+    expect(calibrateEstimates([s('deep_work', 60, 25)])!.global).toBe(1);
+    const three = calibrateEstimates(Array.from({ length: 3 }, () => s('deep_work', 60, 25)))!;
+    expect(three.global).toBe(1);
+    expect(multiplierFor(three, 'deep_work')).toBe(1);
+  });
+
   it('plans for the slower quests, not the middle one', () => {
     // Median 1.1 (inside the deadband: no change); a quarter took 1.3× or more.
     const cal = calibrateEstimates([80, 90, 100, 100, 120, 130, 130, 140].map((a) => s('deep_work', 100, a)))!;

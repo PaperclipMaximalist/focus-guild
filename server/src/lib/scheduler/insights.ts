@@ -56,8 +56,14 @@ const CAUTIOUS_QUANTILE = 0.75;
 /**
  * Bounds, so one wild session can't make every plan absurd. The top was 2.0,
  * which people who need about double (1.6× to 2.6×, quest by quest) hit.
+ *
+ * The bottom is 1: logged time can lengthen a plan, never shorten it below the
+ * member's own estimate. Logged minutes are not the whole of the work: someone
+ * who ran the timer for 25 minutes of a 60-minute quest and then ticked it off
+ * did not need 25 minutes. (It was 0.6, and one such quest planned the next
+ * 100-minute quest as 80.)
  */
-const CLAMP: [number, number] = [0.6, 2.5];
+const CLAMP: [number, number] = [1, 2.5];
 /** Within ±15% of the estimate is noise; don't change the plan for it. */
 const DEADBAND = 0.15;
 
@@ -312,12 +318,11 @@ export function computeInsights(input: InsightInput): PlanInsights {
 
   const hoursSuggestion = suggestWorkingHours(calendarBlocks, config, now);
 
-  if (calibration && calibration.global !== 1) {
+  // Only ever upward: see CLAMP.
+  if (calibration && calibration.global > 1) {
     say(
       'calibration',
-      calibration.global > 1
-        ? `Quests have been running to about ${calibration.global}× your estimates (from ${calibration.sample} finished), so the plan allows for that.`
-        : `Even your slower quests take about ${calibration.global}× your estimates (from ${calibration.sample} finished): you're faster than you think.`,
+      `Quests have been running to about ${calibration.global}× your estimates (from ${calibration.sample} finished), so the plan allows for that.`,
     );
   }
 
