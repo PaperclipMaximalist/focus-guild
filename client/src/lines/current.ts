@@ -2,10 +2,14 @@
  * Which line the app is running on. Saved on this device, like the other
  * Experience switches.
  *
- * The Night Line is built in: it is the default, and its colours are the
- * @theme defaults in index.css. Every other line is a folder beside this file,
- * loaded only when it is chosen, so one line cannot break another and nobody
- * downloads scenes they never see.
+ * The Night Line is built in: its colours are the @theme defaults in
+ * index.css, and it is what the app falls back to when a line fails to load.
+ * Every other line is a folder beside this file, loaded only when it is
+ * wanted, so one line cannot break another and nobody downloads scenes they
+ * never see.
+ *
+ * A device with no saved choice gets the Ring Line: the owner's pick
+ * ("the magical looking, ring line", 2026-12-05). A saved choice is kept.
  *
  * `?line=<id>` in the address picks a line for this visit without saving it
  * (used by `npm run line:shoot`).
@@ -16,7 +20,7 @@ import night from './night';
 import type { Line } from './types';
 
 const LS_KEY = 'fg:line';
-export const DEFAULT_LINE = night.id;
+export const DEFAULT_LINE = 'orbital';
 
 const loaders = import.meta.glob<{ default: Line }>(['./*/index.ts', '!./night/index.ts']);
 
