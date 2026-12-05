@@ -381,3 +381,10 @@ good just not for the main page".
    `ears` option of `courier()` and `tockMark()`, default on. Fixes to
    Tock in this round keep it: do not put the ears back on Today, and any new
    place Tock appears ON Today goes without them.
+
+Both decisions went live on 2026-12-05 at 11:35 (`main` = `2e67b58`). Seen
+on the live sign-in page afterwards, for this round's triage (polish, minor):
+the sign-in widget's main button is still the Night Line's yellow, because
+`client/src/main.tsx` gives Clerk a fixed `colorPrimary: '#F2B33D'`. It
+should take the current look's accent (the Ring Line's is pink), and follow a
+change of look.
