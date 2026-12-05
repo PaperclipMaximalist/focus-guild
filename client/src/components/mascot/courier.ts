@@ -37,6 +37,12 @@ export interface CourierOptions {
   simple?: boolean;
   /** Only the three rings. */
   ringsOnly?: boolean;
+  /**
+   * The neon ears (default on). Off, the mounts carry a small sensor stud each
+   * instead: the owner found the ears too loud for the main page ("it looks
+   * like a catgirl ... it's good just not for the main page", 2026-12-05).
+   */
+  ears?: boolean;
   /** A viewBox in place of the build's own. */
   vb?: string;
 }
@@ -51,7 +57,7 @@ const BLINKS: ReadonlySet<TockFace> = new Set(['idle', 'focused', 'worried', 'wi
 export function courier(opts: CourierOptions = {}): string {
   const o = {
     pid: 'c', face: 'idle' as TockFace, pose: 'hero' as TockPose, rings: [0.72, 0.45, 0.2] as readonly [number, number, number],
-    sil: false, light: false, headOnly: false, simple: false, ringsOnly: false, vb: '',
+    sil: false, light: false, headOnly: false, simple: false, ringsOnly: false, ears: true, vb: '',
     ...opts,
   };
   const P: PoseSpec = POSES[o.pose] || POSES.hero;
@@ -120,7 +126,7 @@ export function courier(opts: CourierOptions = {}): string {
     const dc = id('domeclip');
     defs += `<clipPath id="${dc}"><path d="${DOME}"/></clipPath>`;
     const ecL = id('ecl'), ecR = id('ecr'), ecF = id('ecf');
-    defs += `<clipPath id="${ecL}"><path d="${EAR_L}"/></clipPath><clipPath id="${ecR}"><path d="${EAR_R}"/></clipPath><clipPath id="${ecF}"><path d="${EAR_RF}"/></clipPath>`;
+    if (o.ears) defs += `<clipPath id="${ecL}"><path d="${EAR_L}"/></clipPath><clipPath id="${ecR}"><path d="${EAR_R}"/></clipPath><clipPath id="${ecF}"><path d="${EAR_RF}"/></clipPath>`;
     // one ear: ink edge, dark shell with a shade side, the neon run just inside the edge, an inner neon tube
     const ear = (e: string, cid: string, inner: string, shadeD: string) =>
       `<path d="${e}" fill="${C.indD}" stroke="${C.ink}" stroke-width="5.5" stroke-linejoin="round"/>` +
@@ -131,7 +137,13 @@ export function courier(opts: CourierOptions = {}): string {
       (inner ? `<path d="${inner}" fill="none" stroke="${C.magS}" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round"/>` +
         `<path d="${inner}" fill="none" stroke="${C.mag}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>` +
         `<path d="${inner}" fill="none" stroke="${C.magC}" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/>` : '');
-    const ears = `<g id="${id('ears')}">` +
+    // without the ears: a low sensor stud on each mount, dark, with one small cyan light
+    const STUD = 'M-11,3 L-11,-11 Q-11,-21 0,-21 Q11,-21 11,-11 L11,3 Z';
+    const stud = (x: number, y: number, a: number) => `<g transform="translate(${x},${y}) rotate(${a})">` +
+      `<path d="${STUD}" fill="#21165A" stroke="${C.ink}" stroke-width="5" stroke-linejoin="round"/>` +
+      `<path d="M-6,-11 Q-6,-16 -1,-17" fill="none" stroke="${C.indH}" stroke-width="2" stroke-linecap="round"/>` +
+      `<rect x="-5.5" y="-12" width="11" height="4.4" rx="2.2" fill="${C.cy}"/></g>`;
+    const ears = !o.ears ? `<g id="${id('ears')}" data-ears="off">` + stud(-61, -84, -42) + stud(62, -84, 42) + `</g>` : `<g id="${id('ears')}">` +
       ear(EAR_L, ecL, EAR_Li, 'M-60,-120 Q-46,-110 -30,-104 L-50,-80 Z') +
       ear(EAR_R, ecR, EAR_Ri, 'M88,-112 Q90,-86 86,-56 L70,-70 Z') +
       // the folded tip: its own shadow on the ear, then the flap with the neon running round it
@@ -608,7 +620,7 @@ export function courier(opts: CourierOptions = {}): string {
   const fx = (part: 'back' | 'front') => (extras[part] ? `<g class="nosil" id="${id('fx-' + part)}">${extras[part]}</g>` : '');
 
   const headGlowShapes = (w: number) => `<g transform="${HT}">` +
-    `<g stroke="${C.mag}" fill="none" stroke-width="${w}" stroke-linejoin="round"><path d="${EAR_L}"/><path d="${EAR_R}"/></g><path d="${EAR_RF}" stroke="${C.mag}" fill="none" stroke-width="${R(w * 0.35)}"/>` +
+    (o.ears ? `<g stroke="${C.mag}" fill="none" stroke-width="${w}" stroke-linejoin="round"><path d="${EAR_L}"/><path d="${EAR_R}"/></g><path d="${EAR_RF}" stroke="${C.mag}" fill="none" stroke-width="${R(w * 0.35)}"/>` : '') +
     `<g fill="${C.mag}" stroke="${C.mag}">${faceMarks(o.face, false)}</g>` +
     `<rect x="6" y="23" width="16" height="6" fill="${C.mag}"/>` +
     `</g>`;

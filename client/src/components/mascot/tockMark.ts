@@ -18,13 +18,15 @@ export interface TockMarkOptions {
   face?: TockFace;
   /** For a pale ground: the faint glow strokes are left out. */
   light?: boolean;
+  /** The neon fins (default on). Off, a small dark stud sits on each side instead (the main page). */
+  ears?: boolean;
 }
 
 /** Faces whose eyes are open, so a blink reads as one. */
 const BLINKS: ReadonlySet<TockFace> = new Set(['idle', 'focused', 'worried', 'wink']);
 
 /** The head mark as an SVG string, viewBox -128 -168 256 216. */
-export function tockMark({ pid = 'm', face = 'idle', light = false }: TockMarkOptions = {}): string {
+export function tockMark({ pid = 'm', face = 'idle', light = false, ears: withEars = true }: TockMarkOptions = {}): string {
   const id = (s: string) => (pid ? `${pid}-${s}` : s);
   const url = (s: string) => `url(#${id(s)})`;
   // the face is drawn a size up on the small mark, so the eyes read at 32 px
@@ -48,11 +50,15 @@ export function tockMark({ pid = 'm', face = 'idle', light = false }: TockMarkOp
   const halo = light
     ? ''
     : `<g fill="none" stroke="${C.mag}" stroke-linejoin="round">` +
-      ears.map((e) => `<g transform="${earT(e)}"><path d="${e}" stroke-width="30" opacity="0.12"/><path d="${e}" stroke-width="22" opacity="0.18"/></g>`).join('') +
+      (withEars ? ears.map((e) => `<g transform="${earT(e)}"><path d="${e}" stroke-width="30" opacity="0.12"/><path d="${e}" stroke-width="22" opacity="0.18"/></g>`).join('') : '') +
       // and a faint glow all round the dome
       `<path d="${DOME}" stroke="${C.vi}" stroke-width="22" opacity="0.16"/>` +
       `</g>`;
-  const earShapes = ears
+  // without the fins: one low dark stud a side, no neon
+  const stud = (x: number, a: number) =>
+    `<g transform="translate(${x},-84) rotate(${a})"><path d="M-13,3 L-13,-12 Q-13,-25 0,-25 Q13,-25 13,-12 L13,3 Z" fill="#22175C" stroke="${C.ink}" stroke-width="12" stroke-linejoin="round"/>` +
+    `<rect x="-7" y="-15" width="14" height="7" rx="3.5" fill="${C.cy}"/></g>`;
+  const earShapes = !withEars ? stud(-61, -42) + stud(62, 42) : ears
     .map(
       (e) =>
         `<g transform="${earT(e)}">` +

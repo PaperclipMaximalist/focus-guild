@@ -176,6 +176,36 @@ describe('courier (the full figure)', () => {
   });
 });
 
+describe('the ears switch (off on the main page)', () => {
+  const EAR_START = 'M-86,-56 Q-98,-100'; // how the left ear's outline begins
+
+  it('draws the ears by default and leaves them out when asked, in every pose', () => {
+    for (const pose of TOCK_POSES) {
+      const on = courier({ pid: 'e', pose });
+      const off = courier({ pid: 'e', pose, ears: false });
+      expect(on).toContain(EAR_START);
+      expect(off).not.toContain(EAR_START);
+      expect(off).toContain('data-ears="off"');
+      expect(xmlProblems(off)).toEqual([]);
+      expect(off.length).toBeLessThan(on.length);
+    }
+  });
+
+  it('keeps the part ids and the face without the ears', () => {
+    const off = courier({ pid: 'e', face: 'happy', ears: false });
+    for (const part of ['e-head', 'e-ears', 'e-face', 'e-rings', 'e-body']) expect(off).toContain(`id="${part}"`);
+  });
+
+  it('leaves the fins off the small mark too', () => {
+    const on = tockMark({ pid: 'm' });
+    const off = tockMark({ pid: 'm', ears: false });
+    expect(on).toContain(EAR_START);
+    expect(off).not.toContain(EAR_START);
+    expect(xmlProblems(off)).toEqual([]);
+    expect(tockMark({ pid: 'm', ears: false })).toBe(off);
+  });
+});
+
 describe('tockMark (the small head)', () => {
   for (const face of TOCK_FACES) {
     it(`draws well-formed markup with no filters for the ${face} face`, () => {

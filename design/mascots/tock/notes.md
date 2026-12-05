@@ -129,3 +129,15 @@ The critic's biggest change was the middle of the body, from collar to belt, reb
 - **Fin (C11).** The crest fin is gone, and the crown of the dome is a calm area. The guild glyph is stamped into the collar instead. In its place, new gear that says what the courier does: a brass headset mic boom on the near side, with a lit tip.
 
 The pass took eleven rounds of photograph, look and fix on the hero (full frame plus 2x crops of the head, mid-body and seal), then rounds on the two poses and the sheet.
+
+## 2026-12-05: the ears are off on the main page
+
+The owner, on seeing Tock live on Today: "make the mascot not have those overly
+attention catching ears on the default page cuz it looks like a catgirl and is
+kinda out of place, it's good just not for the main page". The app's copy of
+the drawing (`client/src/components/mascot/courier.ts`, `tockMark.ts`) has
+an `ears` option, default on. Today turns it off for the figure and for the
+small head mark: each ear mount then carries a low dark sensor stud with one
+cyan light, and the magenta ear glow is left out. The sheet here and every
+other page keep the ears. `courier.js` in this folder does not have the
+option; add it there too if the sheet is ever re-baked.

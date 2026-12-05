@@ -65,6 +65,8 @@ export interface TockProps {
   wave?: boolean;
   /** The small head mark instead of the full figure. */
   headOnly?: boolean;
+  /** The neon ears (default on). The main page turns them off: there they pulled the eye from the day. */
+  ears?: boolean;
   /** Read out by screen readers; leave out when the words beside the drawing say it. */
   title?: string;
   className?: string;
@@ -84,9 +86,10 @@ interface FigureProps {
   dim?: readonly [boolean, boolean, boolean];
   seal?: number;
   wave?: boolean;
+  ears: boolean;
 }
 
-function Figure({ size, face, pose, rings, pid, dim, seal = 0, wave = false }: FigureProps) {
+function Figure({ size, face, pose, rings, pid, dim, seal = 0, wave = false, ears }: FigureProps) {
   const [mod, setMod] = useState<CourierModule | null>(art);
   const host = useRef<HTMLDivElement | null>(null);
   // The rings as they are on screen now, so a redraw (a new pose) starts from them.
@@ -131,8 +134,8 @@ function Figure({ size, face, pose, rings, pid, dim, seal = 0, wave = false }: F
   // { __html } object is memoised too: React 19 compares it by identity, and
   // a fresh one on every render would redraw the figure (and lose the rings).
   const markup = useMemo(
-    () => (mod ? mod.courier({ pid, face, pose, rings: EMPTY, vb: FIGURE_VB }) : ''),
-    [mod, pid, face, pose],
+    () => (mod ? mod.courier({ pid, face, pose, rings: EMPTY, vb: FIGURE_VB, ears }) : ''),
+    [mod, pid, face, pose, ears],
   );
   const html = useMemo(() => ({ __html: markup }), [markup]);
 
@@ -188,11 +191,11 @@ function Figure({ size, face, pose, rings, pid, dim, seal = 0, wave = false }: F
   );
 }
 
-function TockImpl({ size, face = 'idle', pose = 'hero', rings = EMPTY, dim, seal, wave, headOnly = false, title, className }: TockProps) {
+function TockImpl({ size, face = 'idle', pose = 'hero', rings = EMPTY, dim, seal, wave, headOnly = false, ears = true, title, className }: TockProps) {
   // Ids in the drawing must be unique on the page and safe in url(#...).
   const pid = 't' + useId().replace(/[^a-zA-Z0-9]/g, '');
   // Memoised as the { __html } object itself, so a re-render never redraws it.
-  const head = useMemo(() => ({ __html: headOnly ? tockMark({ pid, face }) : '' }), [headOnly, pid, face]);
+  const head = useMemo(() => ({ __html: headOnly ? tockMark({ pid, face, ears }) : '' }), [headOnly, pid, face, ears]);
   const label = title ? { role: 'img', 'aria-label': title } : { 'aria-hidden': true };
 
   return (
@@ -205,7 +208,7 @@ function TockImpl({ size, face = 'idle', pose = 'hero', rings = EMPTY, dim, seal
           dangerouslySetInnerHTML={head}
         />
       ) : (
-        <Figure size={size} face={face} pose={pose} rings={rings} pid={pid} dim={dim} seal={seal} wave={wave} />
+        <Figure size={size} face={face} pose={pose} rings={rings} pid={pid} dim={dim} seal={seal} wave={wave} ears={ears} />
       )}
     </span>
   );

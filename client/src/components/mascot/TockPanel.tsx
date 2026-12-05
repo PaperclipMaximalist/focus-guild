@@ -279,6 +279,8 @@ export default function TockPanel({ variant = 'full' }: { variant?: 'full' | 'co
       dim={loaded && day.hasAnything ? [!asked[0], !asked[1], !asked[2]] : undefined}
       seal={seal}
       wave={state === 'welcome' && !reduce}
+      // The main page: no neon ears (the owner, 2026-12-05). Other pages keep them.
+      ears={false}
       className="-my-1"
     />
   ) : (
