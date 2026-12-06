@@ -49,7 +49,8 @@ export default function CheckIn() {
 
   // One place gives the label and what is saved: untouched, the plan's own
   // window (the working hours, from their start); moved, from the window start.
-  // The label also says how much of the window is busy ("49m, 30m of it busy, …"), as the slider does.
+  // With busy times in the window the label leads with the free part, as the
+  // Plan's Time available panel does ("19m free (30m busy), …", N5.3).
   const time = checkInWindow(picked, available, today, now, busyEntries);
   const { minutes } = time;
   // `now` is the clock this page reads from (set on open and when the time moves).

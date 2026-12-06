@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ScheduleBlock } from '../lib/api';
-import { finishedLine, minutesLine, noTimePlanned, plannedWhen, rootOf, rowMinutesLine, treeIds, treeLogged, workLeft } from './questTime';
+import { finishedLine, focusedMinutes, minutesLine, noTimePlanned, plannedWhen, rootOf, rowMinutesLine, treeIds, treeLogged, withStepMinutes, workLeft } from './questTime';
 
 // Saturday 5 December 2026, 11:30 local.
 const NOW = new Date(2026, 11, 5, 11, 30);
@@ -109,5 +109,30 @@ describe('finishedLine (S4.4)', () => {
     expect(finishedLine({ completedAt: at(4, 18), actualMinutes: null, estimatedMinutes: 45 }, NOW)).toBe(
       `Finished yesterday ${clock(at(4, 18))} · 45m estimated`,
     );
+  });
+});
+
+describe('rows show the minutes focused on the quest and its steps (decision 4, contract 6)', () => {
+  it('reads rolledUpActualMinutes when the server sends it', () => {
+    // 10m on the quest itself, 35m on its steps.
+    expect(rowMinutesLine({ estimatedMinutes: 30, rolledUpMinutes: 120, actualMinutes: 10, rolledUpActualMinutes: 45 })).toBe('45m focused · 1h 15m left');
+    expect(focusedMinutes({ actualMinutes: 10, rolledUpActualMinutes: 45 })).toBe(45);
+  });
+  it('falls back to the quest’s own minutes from a server without the field', () => {
+    expect(rowMinutesLine({ estimatedMinutes: 60, actualMinutes: 14 })).toBe('14m focused · 46m left');
+    expect(focusedMinutes({ actualMinutes: null })).toBe(0);
+  });
+  it('a finished quest says the minutes of its steps too', () => {
+    expect(finishedLine({ completedAt: at(5, 9, 6), actualMinutes: 0, rolledUpActualMinutes: 50, estimatedMinutes: 180 }, NOW)).toBe(
+      `Finished today ${clock(at(5, 9, 6))} · 50m focused`,
+    );
+  });
+  it('the finished quest’s sheet adds the minutes of the steps it has read (round 5B: /quests/completed has no rolled-up field)', () => {
+    // The walk: Lab write-up, 20m of its own, 35m on its step; the sheet said "20m focused" over "55m focused" under Steps.
+    const lab = { completedAt: at(5, 10, 3), actualMinutes: 20, estimatedMinutes: 30 };
+    expect(finishedLine(withStepMinutes(lab, 35), NOW)).toBe(`Finished today ${clock(at(5, 10, 3))} · 55m focused`);
+    // Steps not read yet: the quest as the server sent it.
+    expect(withStepMinutes(lab, null)).toBe(lab);
+    expect(withStepMinutes<{ actualMinutes: number | null; rolledUpActualMinutes?: number }>({ actualMinutes: null }, 15).rolledUpActualMinutes).toBe(15);
   });
 });

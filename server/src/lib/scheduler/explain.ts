@@ -293,10 +293,14 @@ export function explainPlan(
     for (const x of before) {
       const t = taskMap.get(x.taskId!)!;
       // "Due sooner" only for work due that day (or late): High beats the rest.
-      const sooner = !t.undated && (t.late || (t.deadline < task.deadline && t.deadline <= userMidnightUtc(b.start, tz) + DAY_MS));
+      // (Late is sooner than anything that is not late itself.)
+      const sooner = !t.undated && ((t.late && !task.late) || (t.deadline < task.deadline && t.deadline <= userMidnightUtc(b.start, tz) + DAY_MS));
       const going = underWay ? underWay.has(x.id) : x.start <= now;
       const why = sooner ? 'due sooner' : x.locked ? 'pinned' : going ? 'under way' : null;
-      if (!why) continue;
+      // Lower work before it with none of these reasons: naming one of the
+      // others would mislead (W5.2: "after email Dana (due sooner)" on a quest
+      // that also came after two quests with no date). Say nothing then.
+      if (!why) return null;
       const rank = sooner ? 0 : x.locked ? 1 : 2;
       const at = sooner ? t.deadline : x.start;
       if (!best || rank < best.rank || (rank === best.rank && at < best.at)) best = { name: t.name, why, rank, at };

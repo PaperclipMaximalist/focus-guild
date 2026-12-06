@@ -16,6 +16,7 @@ import {
 } from '../lib/api';
 import { onPlanInputsChanged } from '../lib/planEvents';
 import { firstMovableAhead, nextStop, replanNotice } from './routePlan';
+import { workUntilFor } from '../pages/planView';
 import { useTimerStore } from './useTimerStore';
 
 // Contract 4: while this device's timer runs, every plan request says which
@@ -61,8 +62,12 @@ interface ScheduleState {
   generate: () => Promise<boolean>;
   /** Read the stored plan. Resolves true when the read succeeded: only then may a caller build one. */
   fetch: () => Promise<boolean>;
-  /** Keep what is pinned or done, refit the rest. `say` leaves a notice of what moved; `fillToday` fills today's free time too. */
-  replan: (opts?: { say?: boolean; fillToday?: boolean }) => Promise<boolean>;
+  /**
+   * Keep what is pinned or done, refit the rest. `say` leaves a notice of what
+   * moved; `fillToday` fills today's free time too; `refit` also moves a begun
+   * block nobody worked on whole to now (Re-fit, contract 1).
+   */
+  replan: (opts?: { say?: boolean; fillToday?: boolean; refit?: boolean }) => Promise<boolean>;
   /**
    * Resolves once no re-plan for a change (planInputsChanged) is waiting or
    * under way, so a caller can say where a new quest went. Never waits more
@@ -78,7 +83,8 @@ interface ScheduleState {
   /**
    * "Do it today" (contract 6): move the quest's first block still ahead to the
    * front of what is left today. `message` is for a toast: "Planned today
-   * 2:15 PM", or why it could not be done.
+   * 2:15 PM", with what else left today when the move pushed it off
+   * ("· Email Dana moves to Sunday"), or why it could not be done.
    */
   doToday: (questId: string) => Promise<{ ok: boolean; message: string }>;
   /** Mark a quest finished in the plan's own copy, so its blocks read Done before the re-plan answers. */
@@ -168,7 +174,12 @@ export const useScheduleStore = create<ScheduleState>((set, get) => ({
 
   replan: async (opts) => {
     const before = nextStop(get().schedule, Date.now());
-    const r = await planRequest(set, () => api.schedule.replan(opts?.fillToday ? { fillToday: true } : {}));
+    const r = await planRequest(set, () =>
+      api.schedule.replan({
+        ...(opts?.fillToday ? { fillToday: true } : {}),
+        ...(opts?.refit ? { refit: true } : {}),
+      }),
+    );
     if (!r) return false;
     if (opts?.say) {
       const s = get();
@@ -182,13 +193,18 @@ export const useScheduleStore = create<ScheduleState>((set, get) => ({
   applyEdit: async (edit) => !!(await planRequest(set, () => api.schedule.edit(edit))),
 
   doToday: async (questId) => {
+    const noTime = () => ({ ok: false, message: noTimeTodayText(get(), questId, Date.now()) });
+    // What today held before the move, to say what the move pushed off it.
+    const startedAt = Date.now();
+    const questsBefore = get().blockQuests;
+    const heldBefore = questsAheadToday(get().schedule, questsBefore, startedAt);
     let target = questBlockAhead(get().schedule, get().blockQuests, questId, Date.now());
     // Nothing planned for it yet: place it first, then move what was placed.
     if (!target) {
       if (!(await get().insertQuest(questId))) return { ok: false, message: get().error ?? NOT_MOVED_TEXT };
       target = questBlockAhead(get().schedule, get().blockQuests, questId, Date.now());
     }
-    if (!target) return { ok: false, message: NO_TIME_TODAY_TEXT };
+    if (!target) return noTime();
     const now = Date.now();
     const today = todayBlocks(get().schedule, now);
     const first = firstMovableAhead(today, now);
@@ -196,13 +212,13 @@ export const useScheduleStore = create<ScheduleState>((set, get) => ({
     if (isToday(target, now) && (!first || first.id === target.id || startMs(target) <= startMs(first))) {
       return { ok: true, message: plannedTodayText(startMs(target)) };
     }
-    if (noTimeToday(get())) return { ok: false, message: NO_TIME_TODAY_TEXT };
+    if (noTimeToday(get())) return noTime();
     let edit: ScheduleEdit;
     if (first) {
       edit = { kind: 'reorder_block', blockId: target.id, beforeId: first.id };
     } else {
       const last = lastWork(today, target.id);
-      if (!last) return { ok: false, message: NO_TIME_TODAY_TEXT };
+      if (!last) return noTime();
       edit = { kind: 'reorder_block', blockId: target.id, afterId: last.id };
     }
     if (!(await get().applyEdit(edit))) return { ok: false, message: get().error ?? NOT_MOVED_TEXT };
@@ -210,8 +226,10 @@ export const useScheduleStore = create<ScheduleState>((set, get) => ({
     const placed = get()
       .schedule.filter((b) => isQuestBlock(b, get().blockQuests, questId) && endMs(b) > after)
       .sort((a, b) => startMs(a) - startMs(b))[0];
-    if (!placed || !isToday(placed, after)) return { ok: false, message: NO_TIME_TODAY_TEXT };
-    return { ok: true, message: plannedTodayText(startMs(placed)) };
+    if (!placed || !isToday(placed, after)) return noTime();
+    // Titles from before the move too: a quest pushed off the plan may be gone from the answer's quests.
+    const pushed = pushedOffText(heldBefore, get().schedule, { ...questsBefore, ...get().blockQuests }, questId, startedAt);
+    return { ok: true, message: pushed ? `${plannedTodayText(startMs(placed))} · ${pushed}` : plannedTodayText(startMs(placed)) };
   },
 
   markQuestStatus: (questId, status) =>
@@ -224,7 +242,7 @@ export const useScheduleStore = create<ScheduleState>((set, get) => ({
 
   whenPlanned: async () => {
     const until = Date.now() + WHEN_PLANNED_CAP_MS;
-    while ((debounce !== undefined || inFlight > 0) && Date.now() < until) {
+    while ((debounce !== undefined || inFlight > 0 || pendingInserts > 0) && Date.now() < until) {
       await new Promise((r) => setTimeout(r, 50));
     }
   },
@@ -234,8 +252,27 @@ export const useScheduleStore = create<ScheduleState>((set, get) => ({
 
 // ─── Do it today (contract 6) ────────────────────────────────────────────────
 
-/** What doToday says when today cannot take the quest. "Work until …" is the Plan's own button. */
-export const NO_TIME_TODAY_TEXT = 'Today has no time left: Work until … on the Plan';
+/**
+ * What doToday says when today cannot take the quest and the Plan has no
+ * planner time to offer for it. With one, noTimeTodayText names it.
+ */
+export const NO_TIME_TODAY_TEXT = 'Today has no time left: use Work until on the Plan';
+
+/**
+ * "Today has no time left: Work until 9:15 PM on the Plan": the time the
+ * Plan's own Work until button offers (the planner's work_until suggestion
+ * for this quest or its steps, else for any quest, as workUntilFor picks it).
+ * Without one, NO_TIME_TODAY_TEXT. Never a literal "…" (decision 7).
+ */
+export function noTimeTodayText(
+  s: Pick<ScheduleState, 'feasibilityReport' | 'blockQuests'>,
+  questId: string,
+  now: number,
+): string {
+  const taskIds = [questId, ...Object.keys(s.blockQuests).filter((id) => rootOf(s.blockQuests, id) === questId)];
+  const choice = workUntilFor({ issues: s.feasibilityReport.issues, taskIds, needMin: 0, now });
+  return choice ? `Today has no time left: ${choice.label} on the Plan` : NO_TIME_TODAY_TEXT;
+}
 const NOT_MOVED_TEXT = "Couldn't move it. Try again.";
 
 const startMs = (b: Pick<ScheduleBlock, 'start'>) => Date.parse(b.start);
@@ -297,6 +334,67 @@ function noTimeToday(s: Pick<ScheduleState, 'summary' | 'available'>): boolean {
   return s.summary ? s.summary.today.availableMin <= 0 : false;
 }
 
+/** The top quest a block's quest belongs to (a step's quest, a sub-step's quest's quest). */
+function rootOf(quests: Record<string, Quest | undefined>, id: string): string {
+  let at = id;
+  for (let i = 0; i < 5; i++) {
+    const parent = quests[at]?.parentQuestId;
+    if (!parent) break;
+    at = parent;
+  }
+  return at;
+}
+
+/** The top quests with a work block still ahead today (the one on now counts). */
+function questsAheadToday(schedule: ScheduleBlock[], quests: Record<string, Quest | undefined>, now: number): Set<string> {
+  const held = new Set<string>();
+  for (const b of schedule) {
+    if (b.type === 'work' && b.taskId && endMs(b) > now && isToday(b, now)) held.add(rootOf(quests, b.taskId));
+  }
+  return held;
+}
+
+/** At most this many quests are named; the rest are counted. */
+const PUSHED_NAMED = 2;
+
+/**
+ * What "Do it today" pushed off today (decision 11): "Email Dana moves to
+ * Sunday", "Email Dana and Call Sam move to Sunday", "Email Dana, Call Sam
+ * and 2 more move later". Null when nothing left today.
+ */
+export function pushedOffText(
+  heldBefore: Set<string>,
+  schedule: ScheduleBlock[],
+  quests: Record<string, Quest | undefined>,
+  movedId: string,
+  now: number,
+): string | null {
+  const heldAfter = questsAheadToday(schedule, quests, now);
+  const gone = [...heldBefore].filter((id) => id !== movedId && !heldAfter.has(id));
+  if (gone.length === 0) return null;
+  // The day each one now starts on, from its first block still ahead.
+  const days = new Set<string>();
+  for (const id of gone) {
+    let first: ScheduleBlock | null = null;
+    for (const b of schedule) {
+      if (b.type !== 'work' || !b.taskId || endMs(b) <= now || rootOf(quests, b.taskId) !== id) continue;
+      if (!first || startMs(b) < startMs(first)) first = b;
+    }
+    days.add(first ? new Date(startMs(first)).toLocaleDateString(undefined, { weekday: 'long' }) : '');
+  }
+  const titles = gone.slice(0, PUSHED_NAMED).map((id) => quests[id]?.title ?? 'a quest');
+  const more = gone.length - titles.length;
+  const names =
+    more > 0
+      ? `${titles.join(', ')} and ${more} more`
+      : titles.length === 2
+        ? `${titles[0]} and ${titles[1]}`
+        : titles[0];
+  const day = days.size === 1 ? [...days][0] : '';
+  const verb = gone.length === 1 ? 'moves' : 'move';
+  return day ? `${names} ${verb} to ${day}` : `${names} ${verb} later`;
+}
+
 export function plannedTodayText(at: number): string {
   return `Planned today ${new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
 }
@@ -326,8 +424,34 @@ async function replanForInputs(): Promise<void> {
   await useScheduleStore.getState().replan({ say: true });
 }
 
-onPlanInputsChanged(() => {
+/** Reopened quests still waiting to be inserted. */
+let pendingInserts = 0;
+
+/**
+ * Undo (contract 3): put the reopened quest back by insert, so the planner
+ * places it first among the same or later deadlines. The insert plans the
+ * whole day with every input, so it stands in for a re-plan that was waiting;
+ * it waits for a request already under way, so that answer cannot land on top
+ * of it.
+ */
+async function insertReopened(questId: string): Promise<void> {
+  pendingInserts += 1;
+  try {
+    const until = Date.now() + WHEN_PLANNED_CAP_MS;
+    while (inFlight > 0 && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
+    await useScheduleStore.getState().insertQuest(questId);
+  } finally {
+    pendingInserts -= 1;
+  }
+}
+
+onPlanInputsChanged((reason, questId) => {
   lastInputAt = Date.now();
   if (debounce) clearTimeout(debounce);
+  debounce = undefined;
+  if (reason === 'quest-reopened' && questId && hasPlan()) {
+    void insertReopened(questId);
+    return;
+  }
   debounce = setTimeout(() => void replanForInputs(), PLAN_DEBOUNCE_MS);
 });

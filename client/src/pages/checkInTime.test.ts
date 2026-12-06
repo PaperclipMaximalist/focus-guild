@@ -85,7 +85,7 @@ describe('checkInWindow: the same minutes as the slider, busy time said beside t
     const now = at(17, 11);
     const w = checkInWindow(null, { minutes: 49, until: iso(at(18)), from: iso(now), busyMin: 30 }, null, now);
     expect(w.busyMin).toBe(30);
-    expect(w.label).toBe(`49m, 30m of it busy, from now until ${clock(at(18))}`);
+    expect(w.label).toBe(`19m free (30m busy), from now until ${clock(at(18))}`);
   });
 
   it('counts the busy entries inside a moved window', () => {
@@ -93,14 +93,30 @@ describe('checkInWindow: the same minutes as the slider, busy time said beside t
     const entries = [{ date: '2026-12-04', startMin: 10 * 60, endMin: 11 * 60 }];
     const w = checkInWindow(180, { minutes: 540, until: iso(at(18)), from: iso(now), busyMin: 300 }, null, now, entries);
     expect(w.busyMin).toBe(60);
-    expect(w.label).toBe(`3h, 1h of it busy, from now until ${clock(at(12))}`);
+    expect(w.label).toBe(`2h free (1h busy), from now until ${clock(at(12))}`);
   });
 
   it('a server that sends no busyMin: the entries are counted', () => {
     const now = at(17);
     const entries = [{ date: '2026-12-04', startMin: 17 * 60 + 30, endMin: 18 * 60 }];
     const w = checkInWindow(null, { minutes: 60, until: iso(at(18)), from: iso(now) }, null, now, entries);
-    expect(w.label).toBe(`1h, 30m of it busy, from now until ${clock(at(18))}`);
+    expect(w.label).toBe(`30m free (30m busy), from now until ${clock(at(18))}`);
+  });
+
+  it('leads with the free figure the Time available panel shows (N5.3)', () => {
+    const now = at(12, 28);
+    // The newcomer's laptop: 5h 31m to 6:00 PM with a 1h class; the panel says "4h 31m free · until 6:00 PM".
+    const w = checkInWindow(null, { minutes: 331, until: iso(at(18)), from: iso(now), busyMin: 60 }, null, now);
+    expect(w.label).toBe(`4h 31m free (1h busy), from now until ${clock(at(18))}`);
+    // The slider's value and what is saved do not change.
+    expect(w.minutes).toBe(330);
+    expect(w.save).toBeNull();
+  });
+
+  it('a window that is all busy says nothing is free', () => {
+    const now = at(17);
+    const w = checkInWindow(null, { minutes: 60, until: iso(at(18)), from: iso(now), busyMin: 60 }, null, now);
+    expect(w.label).toBe(`Nothing free (1h busy), from now until ${clock(at(18))}`);
   });
 
   it('none today says no busy part', () => {

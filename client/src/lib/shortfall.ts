@@ -188,24 +188,19 @@ export function cantFitText(
   return null;
 }
 
-/** A step as the banner needs it: its own fields, and the quest it belongs to. */
-type StepNode = Quest & { subQuests?: StepNode[] };
-
 /**
- * The steps beneath some quests, by id, each knowing its parent (id and
- * title). The plan's own quest list only holds quests that have a block, so a
- * short step with no time at all is looked up here, from the quests' step
- * trees, to fold it into its quest (S4.9).
+ * Minutes short on quests due today (S5.4): the shortfalls whose quest's
+ * deadline falls on today's local date (a step with no deadline of its own
+ * goes by its top quest's, through `rootQuestId`). While this is above zero,
+ * the Plan's header says "short 4h" and shows no "% done".
  */
-export function indexSteps(trees: Array<{ parent: Pick<Quest, 'id' | 'title'>; subQuests: StepNode[] }>): Record<string, Quest> {
-  const out: Record<string, Quest> = {};
-  const walk = (nodes: StepNode[], parent: Pick<Quest, 'id' | 'title'>) => {
-    for (const n of nodes) {
-      const { subQuests, ...rest } = n;
-      out[n.id] = { ...rest, parentQuestId: n.parentQuestId ?? parent.id, parentTitle: parent.title };
-      if (subQuests?.length) walk(subQuests, n);
-    }
-  };
-  for (const t of trees) walk(t.subQuests, t.parent);
-  return out;
+export function dueTodayShortMin(issues: FeasibilityIssue[], questById: QuestLookup, now: number): number {
+  const today = new Date(now).toDateString();
+  let sum = 0;
+  for (const issue of issues) {
+    const deadline = questById[issue.taskId]?.deadline ?? questById[rootQuestId(issue.taskId, questById)]?.deadline;
+    const at = deadline ? Date.parse(deadline) : NaN;
+    if (Number.isFinite(at) && new Date(at).toDateString() === today) sum += issue.shortfallMin;
+  }
+  return sum;
 }

@@ -401,7 +401,7 @@ async function loadQuestsForUser(user: { id: string; schedulerSettings?: unknown
 const ROUTINE_MAX_MIN = 240;
 
 function recurringToFillers(
-  recurring: Array<{ id: string; title: string; estimatedMinutes: number; preferredHour: number | null; repeat?: unknown }>,
+  recurring: Array<{ id: string; title: string; estimatedMinutes: number; preferredHour: number | null; repeat?: unknown; createdAt?: Date | null }>,
 ): DailyFiller[] {
   return recurring.map((q) => ({
     // Prefix to namespace away from user-configured state.fillers ids.
@@ -412,6 +412,8 @@ function recurringToFillers(
     enabled: true,
     // Weekly, every few days, or (none) every day.
     repeat: parseRepeat(q.repeat),
+    // Made after its usual time today, it still gets a time today (N5.2).
+    ...(q.createdAt instanceof Date && Number.isFinite(q.createdAt.getTime()) ? { createdAt: q.createdAt.getTime() } : {}),
   }));
 }
 
@@ -573,28 +575,52 @@ function serializeBlock(b: Block, workedMin?: number) {
  * without this the Route shows a dash where a step's name should be. A step
  * also says what it is part of, and a quest whose own blocks are the rest of
  * it beside its steps says it has open steps (`hasOpenSteps`).
+ *
+ * Round 5 (contract 4, the director's decision 3), additive: also every
+ * quest a feasibility issue names (`issues[].taskId`), a step with no block
+ * among them, and every ancestor of each block or issue quest up to its
+ * top-level quest, so the Plan and Today roll a shortfall up to its quest
+ * without a step-tree fetch. Clients look entries up by id only.
  */
-async function blockQuests(userId: string, blocks: Array<{ taskId: string | null }>) {
-  const ids = [...new Set(blocks.map((b) => b.taskId).filter((id): id is string => !!id))];
+/** How many levels of steps blockQuests walks up; steps are never this deep. */
+const MAX_STEP_DEPTH = 12;
+
+async function blockQuests(
+  userId: string,
+  blocks: Array<{ taskId: string | null }>,
+  issues: ReadonlyArray<{ taskId?: string | null }> = [],
+) {
+  const named = [...blocks.map((b) => b.taskId), ...issues.map((i) => i.taskId)];
+  const ids = [...new Set(named.filter((id): id is string => typeof id === 'string' && !!id))];
   if (ids.length === 0) return [];
   const rows = await db.quest.findMany({ where: { userId, id: { in: ids } } });
-  const above = [...new Set(rows.map((r) => r.parentQuestId).filter((id): id is string => !!id))];
-  const parents = above.length
-    ? await db.quest.findMany({ where: { userId, id: { in: above } }, select: { id: true, title: true } })
-    : [];
-  const titleOf = new Map(parents.map((p) => [p.id, p.title]));
+  // Walk up level by level: one query per level of steps, not per quest.
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  let above = [...new Set(rows.map((r) => r.parentQuestId).filter((id): id is string => !!id && !byId.has(id)))];
+  for (let depth = 0; above.length && depth < MAX_STEP_DEPTH; depth += 1) {
+    const level = await db.quest.findMany({ where: { userId, id: { in: above } } });
+    for (const r of level) byId.set(r.id, r);
+    above = [...new Set(level.map((r) => r.parentQuestId).filter((id): id is string => !!id && !byId.has(id)))];
+  }
+  const all = [...byId.values()];
+  const titleOf = new Map(all.map((p) => [p.id, p.title]));
+  // Parents outside the walk (deeper than MAX_STEP_DEPTH) still get a title.
+  const missing = [...new Set(all.map((r) => r.parentQuestId).filter((id): id is string => !!id && !titleOf.has(id)))];
+  if (missing.length) {
+    for (const p of await db.quest.findMany({ where: { userId, id: { in: missing } }, select: { id: true, title: true } })) titleOf.set(p.id, p.title);
+  }
   // A quest with open steps is planned for the part its steps leave
   // (lib/scheduler/questPlan.ts): its blocks are "the rest of" it, and
   // finishing one is not finishing the quest. The Route can say so.
   const withSteps = new Set(
     (
       await db.quest.findMany({
-        where: { userId, parentQuestId: { in: ids }, status: { in: ['ACTIVE', 'RESCUE', 'NOT_TODAY'] } },
+        where: { userId, parentQuestId: { in: [...byId.keys()] }, status: { in: ['ACTIVE', 'RESCUE', 'NOT_TODAY'] } },
         select: { parentQuestId: true },
       })
     ).map((r) => r.parentQuestId),
   );
-  return rows.map((r) => ({
+  return all.map((r) => ({
     ...r,
     parentTitle: r.parentQuestId ? titleOf.get(r.parentQuestId) ?? null : null,
     hasOpenSteps: withSteps.has(r.id),
@@ -768,7 +794,7 @@ async function planPayload(
     b.type === 'work' && b.taskId && b.start < now && spans.length ? workedMinutesIn(spans, b.taskId, b.start, Math.min(b.end, now), parentOf) : undefined;
   return {
     schedule: state.schedule.map((b) => serializeBlock(b, workedOf(b))),
-    quests: await blockQuests(user.id, state.schedule),
+    quests: await blockQuests(user.id, state.schedule, state.feasibilityReport?.issues ?? []),
     // `busyMin`: the busy minutes inside the window (contract 3); `minutes` keeps its meaning.
     available: { ...availableNow(cfg, now), busyMin: today.busyMin },
     // The plan's days, a day off marked, so the Plan can say so, and the meal.
@@ -873,6 +899,8 @@ schedule.get('/:clerkId', async (c) => {
 interface ReplanAsk {
   /** "Fill the rest of today" (ReplanOptions.fillToday). */
   fillToday?: boolean;
+  /** "Re-fit" (contract 1, round 5): a begun, unworked block moves whole to now (ReplanOptions.refit). */
+  refit?: boolean;
   /** The quest this device's timer runs on (contract 4). */
   timingQuestId?: string;
 }
@@ -896,7 +924,7 @@ async function replanNow(user: { id: string; schedulerSettings?: unknown }, tzOf
   const fillers = [...recurringToFillers(loaded.recurring), ...state.fillers];
   const withRoutines = refreshRoutines(current, fillers, loaded.doneToday, cfg, now);
   const worked = await workedFor(user.id, cfg, now, opts.timingQuestId);
-  const result = replan(withRoutines, tasks, cfg, now, planOptions({ routines: fillers, ...(opts.fillToday ? { fillToday: true } : {}) }, worked));
+  const result = replan(withRoutines, tasks, cfg, now, planOptions({ routines: fillers, ...(opts.fillToday ? { fillToday: true } : {}), ...(opts.refit ? { refit: true } : {}) }, worked));
   state.schedule = result.schedule;
   state.feasibilityReport = finishReport(result.feasibilityReport, tasks, cfg, now);
   stamp(state, cfg, now);
@@ -942,7 +970,8 @@ schedule.post('/:clerkId/replan', async (c) => {
   // Read from the body as sent, so one field that fails its schema cannot
   // silently drop "Fill the rest of today" (X4.2).
   const tz = rememberTz(user.id, tzHint(c, parsed.success ? parsed.data.tzOffsetMin : parseTz(body.tzOffsetMin)));
-  return ok(c, await replanFor(user, tz, { fillToday: body.fillToday === true, timingQuestId: timingOf(body) }));
+  // `refit` the same way (contract 1): only `true` counts; absent means false.
+  return ok(c, await replanFor(user, tz, { fillToday: body.fillToday === true, refit: body.refit === true, timingQuestId: timingOf(body) }));
 });
 
 const RestsSchema = z

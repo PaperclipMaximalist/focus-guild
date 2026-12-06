@@ -1,0 +1,575 @@
+[
+ {
+  "tester": "worker",
+  "verdict": "Walked on a phone (390x844) in Pacific/Honolulu (tz=600) from 15:29 to 16:28 local on Saturday, 2026-12-05, in real time. Sam (r5wb-sam) typed 14 lines into the one-line box: two meetings as busy times, a routine, deadlines and an urgent item. Sam then did the energy check (Low), started, paused and completed a session, added an urgent item, ticked, undid, put two things off, let a block with a 4 PM deadline pass untouched, used \"Fit them back in\", and looked at tomorrow. Jo (r5wb-jo) added six quests, did the energy check (Meh), never touched the timer, and opened the app or ticked a quest every 5 to 15 minutes from 15:40 to 16:27.\n\n**What works well now.** Quick add reads people's phrasing correctly. \"meeting 10-11am\" becomes a busy time, \"gym every mon,thu\" becomes a routine, and \"urgent:\" sets High. Adding and ticking each take one tap. The session start/pause/complete flow is clear. The missed-block card shows up, and the energy check is short. Opening the app without changing anything no longer moves Jo's plan, because GET does not re-plan. On these points things are better than rounds 3 and 4 describe.\n\n**What still costs confidence: the plan does not follow what the user says.**\n- A High item still goes to tomorrow while undated work fills today. The toast then says it \"did not fit today\", which is not true (decision 1 is not built yet; it is reproduced here on the insert path).\n- A 1-hour 5 PM deadline task drops in and out of today with each small change.\n- Undo can turn a task that had a slot into \"has no time\".\n- A task that is already late is put last.\n- For Jo, the round 4 rule \"a block nobody started moves whole to now\" makes a quest Jo has been working on for 37 minutes, without the timer, slide until the app says it will miss its deadline. Its \"45m left\" never goes down. Jo would read this as broken, not honest.\n- The smallest fix: leave an unstarted block where it is while it is on now, and move it whole to now only after its planned end has passed.\n\n**Count mismatches I saw but did not report** (already decided as 9 and 10 in round 4):\n- Plan header 1.8h vs today's chip 1.9h.\n- \"6 for today · 1 done\" vs Tock's \"1 of 7\".\n\n**What I could not check:**\n- The 17:00 deadline passing and the 18:00 look back. It was only 16:28 local when my time ran out, so I used a quest due at 16:00 instead.\n- Coming back after a full hour away.\n- \"Not done\" on the session-completed quest: my selector hit another row. \"Not done\" itself worked on that row and said \"Back on your list\".\n- The round 3 client against this server, the laptop size, and Tock's poses on Today. The ear-less head on Today looked as decided.\n\nAll pictures are in C:/Users/User/AppData/Local/Temp/claude/e7ec494adb6af773/29b67bec-f6a0-4878-92d3-8ead24e217dd/scratchpad/live/r5/worker/b/shots/. The specs and the plan-dump helpers (plan.sh, blocks.py) are in the folder above it.",
+  "findings": [
+   {
+    "id": "W5.1",
+    "kind": "bug",
+    "severity": "major",
+    "where": "Plan and Today for someone who never uses the timer (re-plan in server/src/lib/scheduler/reflow.ts)",
+    "steps": "As r5wb-jo (tz=600) at 15:40, quick-add 'write client proposal 45m by 5pm' plus 5 other quests, do the Meh energy check, and don't touch the timer. At 15:50, 16:02 and 16:16 tick a different quest on Quests (clean up inbox, plan next week, answer support tickets), as Jo works on the proposal in between.",
+    "expected": "Jo has been on the proposal since 15:40, so its block stays put (15:40 to 16:25) or shows less time left. The 5 PM deadline is never in doubt.",
+    "actual": "Each tick moved the whole 45-minute block to now: 15:40-16:25, then 15:51-16:36, then 16:02-16:47, then 16:17-16:55. Everything after it slid by the same amount. Today kept saying '45m left in this block' at 16:02 after 22 minutes of work. At 16:17 the Plan said '1 quest won't finish before deadline — short 7m · write client proposal: 38m of 45m fits before Sat 5:00 PM' and offered 'Due Sun 5:00 PM instead' and 'Trim it by 7m'. Jo had been working on it for 37 minutes and finished it at 16:27. The times stop meaning anything and the warning is false.",
+    "evidence": "j09-plan.png (the warning), j06-today.png ('45m left in this block' at 16:02), j03-plan.png. Plan dumps after each tick (blocks.py): the starts 15:40, 15:51, 16:02 and 16:17, then 'Due today · 7 min short after this', feasibilityReport shortfallMin 7.",
+    "cause": "reflow.ts:252-258: a block that began before now with no logged work gets start=now and end=now+full length. Line 260 (`if (b.end > t.deadline) continue`) and the feasibility check then count the whole length as still needed, so untimed work on the block never counts.",
+    "fix": "Smallest fix: while now is still before an unstarted block's original end, keep the block where it was (treat it as 'on now'). Move it whole to now only once its original end has passed with no tick. That keeps W4.2 (a block that went by untouched comes back whole) and stops the slide under someone who is working. At the least, the feasibility check should not report a shortfall for the block that is on now."
+   },
+   {
+    "id": "W5.2",
+    "kind": "bug",
+    "severity": "major",
+    "where": "Insert path (quick add on Today) and first plan; toast text in client/src/lib/addedWhere.ts",
+    "steps": "As r5wb-sam at 15:31, quick-add the 14 lines, including 'urgent: send CFO the numbers'. At 15:37, with 2h24m left today, quick-add 'urgent: call client back re invoice 15m'.",
+    "expected": "High items with no date go today, before undated work that can wait (decided as round 4 decision 1). The toast only says 'did not fit' when that is true.",
+    "actual": "First plan: CFO (High) on Sun 09:00, while 'call the plumber' (16:51) and 'reply to Mark's slack thread' (17:26), both normal with no date, were on today. After the energy check, CFO ended up today at 17:11 with the reason 'High priority, after \"email Dana re bud…\" (due sooner)'. That is misleading: it also came after the plumber and Mark, neither of which is due sooner. The urgent client call was placed Sun 09:00 with the toast 'Planned tomorrow 9:00 AM · High priority, but it did not fit today: call client back re invoice'. Today then held 'prep slides' (due tomorrow) and 'reply to Mark' (no date).",
+    "evidence": "Returned toast in s09-urgent-add.png's run. Plan dumps (blocks.py) at 15:31, 15:35 and 15:37. Every summary.today had openMin 0 even with availableMin 144 and plannedMin 105.",
+    "cause": "Planner: decision 1 is not built yet. Toast: addedWhere.ts placedNotice sets noRoomToday = today.openMin < minutes, and openMin was 0 in every summary I read, so HIGH_MISSED always shows.",
+    "fix": "Build decision 1 on the insert path as well as generate, replan and fill. In addedWhere, only say 'did not fit today' when (availableMin - plannedMin) < minutes, or when the server says so. Otherwise say 'Planned tomorrow 9:00 AM'."
+   },
+   {
+    "id": "W5.3",
+    "kind": "bug",
+    "severity": "major",
+    "where": "Plan and Today: a 1-hour task due at 17:00 ('finish status report')",
+    "steps": "r5wb-sam has 4 tasks due at 17:00 (15m, 20m, 30m, 60m) and about 90 minutes before 17:00. Watch the plan through the afternoon's small changes.",
+    "expected": "The biggest deadline either keeps a place or gets the minutes before 17:00 that are left, as Jo's proposal did ('38m of 45m fits'). It does not drop in and out of today while undated work keeps slots before 17:00.",
+    "actual": "15:31: 'None of its 1h fits', with banner 'finish status report is due tonight and has no time'. 15:37 (after the undo): placed 15:38-16:38. 15:41 (after adding a 15m task due at 4pm): dropped again, while 'reply to Mark's slack thread' (no date) kept 16:47-16:57, before 17:00. The 'has no time' banner keeps coming back on Today.",
+    "evidence": "Plan dumps at 15:37 ('Sat 15:38 Sat 16:38 finish status report') and 15:41 ('Sat 16:47 Sat 16:57 reply to Mark's slack thread' plus feasibility shortfallMin 60 for the report). s16-today.png and s05-energy-low-plan.png (banner).",
+    "cause": "The deadline packing maximises the number of deadlines met and gives a quest it cannot fit in full nothing at all, rather than the time left. Undated work is still placed before the deadline.",
+    "fix": "When a deadline quest cannot fit in full, give it the minutes left before its deadline (the partial path the Jo case already uses), ahead of undated work. Keep a deadline quest that already had a place unless a new quest has an earlier deadline."
+   },
+   {
+    "id": "W5.4",
+    "kind": "bug",
+    "severity": "major",
+    "where": "Undo after ticking a quest (Today)",
+    "steps": "r5wb-sam at 15:37: 'email Dana re budget' (15m, due 5 PM) is on the plan at 15:36. Tap its Complete circle on Today, then tap UNDO in the toast.",
+    "expected": "Dana goes back to its slot.",
+    "actual": "Right after UNDO the toasts read 'Taken back · email Dana re budget is on your list again' and 'email Dana re budget is due tonight and has no time · MOVE TO TOMORROW'. Undo pushed out the task the user had just taken back, with 85 minutes left before 5 PM. It got a slot again only after the next change (16:43 once the tracker was ticked).",
+    "evidence": "Returned value of s10-tick-undo.png's run: 'UNDO: email Dana re budget is due tonight and has no time MOVE TO TOMORROW || Taken back …'.",
+    "cause": "The re-plan after uncomplete goes through the same count-maximising deadline packing as W5.3, and the reopened quest loses to the others.",
+    "fix": "On uncomplete, put the quest back in its old block if that block is still ahead, or at now, before re-packing. Do not show 'has no time' for the quest the user has just taken back."
+   },
+   {
+    "id": "W5.5",
+    "kind": "bug",
+    "severity": "major",
+    "where": "Plan: 'Fit them back in' after a missed block whose deadline has passed",
+    "steps": "r5wb-sam at 15:42: quick-add 'send Lee the signed form 15m by 4pm' (planned 15:42-15:57) and leave it untouched. At 16:01 open Plan and tap FIT THEM BACK IN.",
+    "expected": "The late task comes first: it is already overdue.",
+    "actual": "It was placed last today at 17:37-17:52 ('Late · this finishes it'). That is after 'reply to Mark's slack thread' (no date, 16:47) and 'expense report' (due in 6 days, 17:02).",
+    "evidence": "s17-fit-back.png and the plan dump after it: 'Sat 17:37 Sat 17:52 work send Lee the signed form Late'.",
+    "cause": "A late quest's stand-in deadline (late.ts) seems to rank it below work that is due soon.",
+    "fix": "Rank a late quest as due now: first after a block that is under way."
+   },
+   {
+    "id": "W5.6",
+    "kind": "confusing",
+    "severity": "minor",
+    "where": "Today and Plan: the 'You missed 1 block (15m)' card",
+    "steps": "Same as W5.5, at 16:01.",
+    "expected": "The card names the quest and says its deadline has passed.",
+    "actual": "'You missed 1 block (15m) · Fit them back in: re-plan the rest of today'. It does not say which task, or that it is now late.",
+    "evidence": "s16-today.png",
+    "fix": "Name it, for example 'You missed send Lee the signed form (due 4:00 PM, now late)'. Name the first two when there are several."
+   },
+   {
+    "id": "W5.7",
+    "kind": "confusing",
+    "severity": "minor",
+    "where": "Plan row of the block that is on now when no timer runs",
+    "steps": "Open the Plan when the block that is on now has not been started (Sam at 15:33, Jo at 15:41 and 16:17).",
+    "expected": "A plain 'on now · until 4:47 PM', with no stopwatch, unless a timer is running.",
+    "actual": "A stopwatch icon with a ticking '29:59 left' / '43:47 left' / '37:55 left' in timer pink. It looks as if a timer is running. For Jo it starts over with every slide (see W5.1).",
+    "evidence": "s05-energy-low-plan.png, j03-plan.png, j09-plan.png",
+    "fix": "Show the stopwatch countdown only when this device's timer runs on that quest. Otherwise show 'on now · until <end>'."
+   },
+   {
+    "id": "W5.8",
+    "kind": "confusing",
+    "severity": "minor",
+    "where": "Today's NOW/NEXT card after any re-plan",
+    "steps": "Tick or complete anything, then look at Today straight away.",
+    "expected": "The re-planned block that starts now shows as NOW.",
+    "actual": "'NEXT · email Dana re budget · 3:36 PM · in 1m' (s07), '4:02 PM · in 1m' (s16), '4:17 PM · in 1m' (j09) and '4:28 PM · in 1m' (j11). This is round 4's watch item 14 and it happens every time.",
+    "evidence": "s07-session-complete.png, s16-today.png, j09-today.png",
+    "cause": "The re-plan rounds 'now' up to the next whole minute, so the block starts up to 59 s in the future.",
+    "fix": "On Today, treat a block that starts within the next 60 s as NOW. Or have the server start re-planned blocks at now floored to the minute."
+   },
+   {
+    "id": "W5.9",
+    "kind": "bug",
+    "severity": "minor",
+    "where": "Re-plan after a tick: Jo's 40m 'review pull requests'",
+    "steps": "r5wb-jo at 16:27: tick 'write client proposal' on Quests.",
+    "expected": "The 40-minute task in one sitting: 93 minutes are free and only 70 are planned.",
+    "actual": "It was split into 16:28-16:53 ('15 min left after this') and 17:33-17:48, with 'draft newsletter' 16:58-17:28 placed between the two parts.",
+    "evidence": "Plan dump after j10-tick.png.",
+    "fix": "When the rest of a quest fits right after the first part, do not split it. Keep the pieces next to each other."
+   },
+   {
+    "id": "W5.10",
+    "kind": "confusing",
+    "severity": "minor",
+    "where": "Today: Tock panel's work line",
+    "steps": "Open Today twice a few minutes apart without doing anything.",
+    "expected": "The day's total stays the same unless something changes.",
+    "actual": "Sam: '0m of 1h 45m' at 15:31. Jo: '0m of 1h 55m' at 15:40, then '0m of 1h 54m' at 15:41; '45m of 2h 30m' at 16:02, then '45m of 2h 22m' at 16:10 with nothing done. The total is done work plus work planned from now, so it shrinks with the clock.",
+    "evidence": "Returned text of j01-adds, j03-today, j06-today and j07-today.",
+    "fix": "Count the block that is on now at its full planned length, or reword the line to '1h 54m still planned'."
+   },
+   {
+    "id": "W5.11",
+    "kind": "missing",
+    "severity": "minor",
+    "where": "Today when a deadline is only partly covered",
+    "steps": "Jo at 16:17, in the W5.1 state (proposal short 7m).",
+    "expected": "Today warns about the deadline the same way it does for a task with no time at all.",
+    "actual": "Only the Plan shows 'won't finish before deadline — short 7m'. Today shows only 'NEXT write client proposal'. For Sam's report with no time, Today did show a banner.",
+    "evidence": "j09-today.png vs j09-plan.png; s16-today.png",
+    "fix": "Show the same shortfall banner on Today for a partial shortfall (after fixing W5.1, so it is not false)."
+   },
+   {
+    "id": "W5.12",
+    "kind": "polish",
+    "severity": "minor",
+    "where": "Plan, tomorrow's board (tap SUN)",
+    "steps": "r5wb-sam at 16:02: Plan, then tap the Sunday chip.",
+    "expected": "Tomorrow's header shows no live clock.",
+    "actual": "'SUNDAY, DEC 6' sits next to a red '4:02 PM' clock, and 'The time is 4:02 PM' is in its label, as if now were on that day.",
+    "evidence": "s18-sunday.png",
+    "fix": "Show the live clock only on today's board."
+   }
+  ]
+ },
+ {
+  "tester": "student",
+  "verdict": "I walked Mai's evening crunch in America/Los_Angeles (tz=480, the \"tz\" spec field set to America/Los_Angeles) on Saturday 2026-12-05, from 17:29 to about 18:05 local time. Main member r5sb-mai: a month of seeded history (4 finished quests with focus time, 2 daily routines, a 12h hour log, an expedition), then everything else entered in the UI. Today's lab report was added with quick add, split into 4 steps in the sheet, and Work until 11:59 PM pressed. Busy times went in through the Plan's Busy sheet: lectures, weekday lectures and a one-off Saturday shift added with quick add. Sunday was turned off in Settings. I ticked a step, logged hours, used the palette and the shortcuts, then checked the same account on a phone (390x844). Two helper members: r5sb-mai2 (the same lab report with steps, never presses Work until, seen before and after 18:00) and r5sb-mai3 (the lab report without steps). Pictures are in C:/Users/User/AppData/Local/Temp/claude/e7ec494adb6af773/29b67bec-f6a0-4878-92d3-8ead24e217dd/scratchpad/live/r5/student/b/shots/.\n\nWhat works: the Plan's crunch flow. Its warning offers \"Work until 11:59 PM\". The longer day holds after the 6 PM end of hours. Steps carry the parent's deadline (\"Due today · Chem lab report\" on every row). Sunday off and the busy times are respected. The week strip and calendar show Friday is safe (Problem set 5 sits on Monday). Ctrl+K finds done quests, steps and hour logs. Every shortcut tested worked (g p, g q, /, N, ?). The hour log adds up: 12h in all, 4h 30m this week, then 12h 45m and 5h 15m after logging 45m. Tock wears studs, not ears, on Today.\n\nWhat is wrong: Today, the page Mai opens first, loses the due-tonight warning as soon as the quest has steps or part of it fits (S5.1). After 6 PM it offers \"Do it tomorrow\" and \"Work until 6:30 PM\" for 4 hours of work due at 11:59 PM (S5.2). Inside the extended evening the planner spends crunch time on dateless or later work (S5.3). The headline numbers (\"97% done\", Tock's hours) count estimates and leave out the quest due tonight (S5.4, S5.5). Overall the app is clearly better than the round 3 notes describe, but the deadline story is not yet told the same way on Today and on the Plan.\n\nNot checked:\n- \"Finished last week\": I could only seed completions dated today; the hour-log entries are dated in the past. Search and the palette do find done quests.\n- A timer kept running across 6 PM: the headless tab was closed mid-run (\"Inspected target navigated or closed\"), so I ticked steps and logged hours instead.\n- The round 3 client, and the Saturday shift in the plan (it is beyond the 7-day horizon).\n\nLeft out on purpose:\n- Progress showing no hours or focus time (left in S3.11).\n- The Today count mismatch and the Plan's today chip (\"4.8h\", not \"4.8h left\"): round 5 to-dos 9 and 10.\n- The CAS block on Expeditions.\n- The Journal not listing today's completions and timer sessions.",
+  "findings": [
+   {
+    "id": "S5.1",
+    "kind": "bug",
+    "severity": "major",
+    "where": "Today page (client/src/pages/todayPlan.ts dueTodayNoTime, used at Today.tsx:327-331)",
+    "steps": "Laptop, 17:32 LA. Quick add 'Chem lab report 4h by tonight 11:59pm !high'. Today shows 'Chem lab report is due tonight and has no time · Work until 11:59 PM · Move to tomorrow'. Open the quest from Quests and add 4 steps (1h, 1h, 1h30m, 30m) with the step input. Reload Today. Also: member r5sb-mai2 has the same quest with steps; open Today at 17:46 while 15 of its 240 minutes fit before 6 PM.",
+    "expected": "Today keeps saying the lab report is due tonight and does not fit, as the Plan does ('1 quest won't finish before deadline — short 4h' / 'Chem lab report: 15m of 4h fits before Sat 11:59 PM'), with Work until 11:59 PM.",
+    "actual": "Once the quest has steps, the warning is gone from Today. Today shows only 'NOW Problem set 5' or 'NEXT Data analysis · in 1m' and 'Time available 16m'. Tock says '0m of 15m work'. A due-tonight quest that partly fits never shows either: 3h 45m short and Today says nothing.",
+    "evidence": "shots/05-quickadd-saved.png (warning present, before steps); shots/12-today-steps.png and 13 (after steps: no warning); shots/40-mai2-today-1746.png vs shots/41-mai2-plan-1746.png (Plan: 'short 3h 45m'; Today: nothing). API feasibilityReport.issues for r5sb-mai2 lists the four step ids (cmxb6hddl..., etc.), not the parent.",
+    "cause": "dueTodayNoTime (todayPlan.ts:296-312) looks each issue's taskId up in `quests`, the top-level list only. Issues for steps carry step ids, so byId.get(issue.taskId) misses and the row is dropped. It also drops any quest whose shortfallLine fitsMin > 0, so a partial shortfall never shows.",
+    "fix": "Look issue ids up in { ...blockQuests, ...quests } (round 4 made blockQuests carry the quests behind issues). Map each step to its root with topQuestId, sum the shortfall per root, and emit one row per root quest. Show the row whenever shortfall > 0, saying '3h 45m of it does not fit' when part fits. Add a test with a stepped quest due tonight."
+   },
+   {
+    "id": "S5.2",
+    "kind": "bug",
+    "severity": "major",
+    "where": "Today page after the working day ends (missed row, Today.tsx:333-338)",
+    "steps": "Member r5sb-mai2 (lab report due 23:59, 4 steps, 15m planned 17:45-18:00, Work until never pressed). Open Today at 18:01 on a laptop. Then press 'WORK UNTIL 6:30 PM'.",
+    "expected": "For 4h of work due at 11:59 PM tonight: 'Chem lab report is due tonight: 3h 45m doesn't fit · Work until 11:59 PM · Move deadline'. The Plan offers exactly this (WORK UNTIL 11:59 PM).",
+    "actual": "Today says only 'You missed Data analysis. DO IT TOMORROW · WORK UNTIL 6:30 PM'. Do it tomorrow would make a quest due tonight late. Work until 6:30 PM fits 27 more minutes and leaves 3h 33m unplanned. Afterwards Today shows 'NEXT Data analysis' and nothing about the rest (shortfalls 33/60/90/30 min in the API). Top Quests lists Problem set 5 (due Fri) above the lab report.",
+    "evidence": "shots/52-mai2-today-after6.png; shots/53-mai2-plan-after6.png (Plan offers WORK UNTIL 11:59 PM); shots/54-mai2-today-workuntil630.png; schedule after the press: 'Sat 6:03 PM - 6:30 PM Data analysis', then Sunday.",
+    "cause": "missedAfterHours filters out only quests already in dueNoTime. dueNoTime is empty because of S5.1, so the stepped due-tonight quest falls into the generic missed row with its 'Do it tomorrow' and work-until-the-missed-minutes actions.",
+    "fix": "Fixing S5.1 removes it from this row. Also make the missed row safe: when the missed block's root quest is due today, offer 'Work until <deadline>' and the deadline move, never 'Do it tomorrow'."
+   },
+   {
+    "id": "S5.3",
+    "kind": "bug",
+    "severity": "major",
+    "where": "Planner, extended evening (server/src/lib/scheduler/planner.ts priorityScore lines 96-98, urgencyFit lines 296-300)",
+    "steps": "r5sb-mai at 17:38. Sunday set as a day off. Quests: lab report due 23:59 (4 steps), 'Reading: Ch. 7' due Sun 22:00 (1h), Laundry (45m, no date), Problem set 5 due Fri. Press Work until 11:59 PM on the Plan.",
+    "expected": "Tonight holds the lab report first and then the Reading. Tomorrow is a day off, so tonight is the Reading's only time. Dateless Laundry waits for Monday.",
+    "actual": "Tonight's plan puts Laundry 6:31-7:16 PM in the middle of the lab report, cutting Data analysis into 50m + 10m. The Reading gets no time; the Plan says 'Reading: None of its 1h fits before Sun 10:00 PM' and offers only 'Due Mon 10:00 PM instead'. Putting Laundry off (not-today) made the Reading fit tonight at once (feasibility ok:true). Later re-plans also put Problem set 5 (due Fri) 30m at 8:38 PM and 22m at 11:37 PM inside the crunch; the lab report then ends 11:48 PM.",
+    "evidence": "shots/14-plan-workuntil.png (Laundry at 6:31 PM between lab steps); shots/21-plan-reading-issue.png and 23-week-view.png (Reading banner, only a deadline move); API dump before and after not-today on Laundry (Reading moved to 6:53 PM, issues []).",
+    "cause": "Deadline pressure is measured in wall-clock minutes. priorityScore uses remainingMin / minutesUntilDeadline and urgencyFit uses minsToDeadline - remainingMin. That counts the night and the whole of Sunday (a day off) as slack, so a 60m quest due in about 28h looks loose and ranks with a dateless chore.",
+    "fix": "Measure time to deadline in plannable minutes: the capacity of working windows (days off and busy excluded) between the block and the deadline. If that is 0 after tonight, the quest is due tonight for ranking. Smaller version: on the day a work_until is applied, place only quests with a deadline before the next working day's start, then fill."
+   },
+   {
+    "id": "S5.4",
+    "kind": "confusing",
+    "severity": "major",
+    "where": "Plan header (client/src/pages/GuildFeed.tsx:1488-1492, dayProgress)",
+    "steps": "r5sb-mai at 17:33, after adding the 4h lab report due tonight (none of it planned). Open the Plan.",
+    "expected": "The header shows the day is not on track: 4h is due tonight and unplanned.",
+    "actual": "'8.4h of work today · 97% done', with a nearly full bar, directly above '1 quest won't finish before deadline — short 4h'. After Work until it reads '12.9h of work today · 63% done'; after ticking one step, '14h · 65%'.",
+    "evidence": "shots/06-plan.png; shots/14-plan-workuntil.png; summary.today {doneMin:490, plannedMin:15, waitingMin:510}.",
+    "cause": "dayProgress uses doneMin / (doneMin + plannedMin). Minutes of quests due today that the plan has no room for are not in the denominator, so the less that fits, the closer the bar gets to 100%.",
+    "fix": "Add today's due-today shortfall (sum of feasibility shortfalls whose deadline is today) to the denominator, or drop the '% done' while a due-today shortfall exists and show 'short 4h'."
+   },
+   {
+    "id": "S5.5",
+    "kind": "confusing",
+    "severity": "minor",
+    "where": "Tock's stats on Today, and the Plan header 'h of work today'",
+    "steps": "r5sb-mai: finished quests with 3h, 2.5h and 50m focused (Quests shows 'Lab 3 report · 3h focused'). Tick the 1h step 'Data analysis' with 0 minutes worked, and log 45m on the hour log. Open Today on a phone.",
+    "expected": "Time worked today matches the focus and logged time shown elsewhere (6h20m focused + 45m logged = 7h05m).",
+    "actual": "Tock says '9h 55m of 14h 44m work'. Lab 3 report counts as 4h (its estimate), not the 3h focused, and the ticked step counts 1h with no time spent. The server has the real figure (summary.today.loggedMin 425) but it is not shown.",
+    "evidence": "shots/48-today-tock-line.png; shots/39-quests-search-done.png ('3h focused'); summary.today {loggedMin:425, doneMin:595}.",
+    "fix": "Label the figure as done work ('9h 55m of 14h 44m planned work done'), or show loggedMin as 'worked' beside it. Do not call estimate minutes 'work' when focus time exists."
+   },
+   {
+    "id": "S5.6",
+    "kind": "bug",
+    "severity": "minor",
+    "where": "Planner unfold of steps (server/src/lib/scheduler/steps.ts unfoldSteps; STEP_MIN_CHUNK_MIN = 25 in adapter.ts:85)",
+    "steps": "r5sb-mai: lab report with steps 60/60/90/30, press Work until 11:59 PM. Read today's Plan.",
+    "expected": "No piece of a step shorter than 25 minutes (round 4, S4.1).",
+    "actual": "'Write methods 7:31 PM 5m', 'Write methods 9:01 PM 5m', 'Data analysis 7:21 PM 10m', 'Results and discussion 11:01 PM 10m'.",
+    "evidence": "shots/14-plan-workuntil.png.",
+    "cause": "Steps are folded into one task, so the 25-minute minimum applies to the folded block. unfoldSteps then cuts each block back into steps in list order, and a step boundary inside a block leaves a 5-10 minute sliver.",
+    "fix": "In unfoldSteps, when the piece of a step left in a block would be under STEP_MIN_CHUNK_MIN, give that time to the neighbouring step in the same block, or carry the step's remainder whole into the next block. Add a test with steps 60/60/90/30 around a break."
+   },
+   {
+    "id": "S5.7",
+    "kind": "confusing",
+    "severity": "minor",
+    "where": "Plan deadline banner (GuildFeed.tsx:872 `useState(lines.length <= 2)`)",
+    "steps": "r5sb-mai: after splitting the due-tonight lab report into 4 steps, open the Plan in a fresh tab.",
+    "expected": "The banner opens, as it did before the steps, showing 'Work until 11:59 PM'.",
+    "actual": "The banner is collapsed to '1 quest won't finish before deadline — short 4h' with a chevron. The only way to work on tonight is hidden behind a click (my first press of 'Work until' found no button).",
+    "evidence": "shots/09-plan-steps-before.png and shots/10-plan-after-workuntil.png (collapsed) vs shots/06-plan.png (open, no steps).",
+    "cause": "The open state is set once at mount from lines.length. On first render the lines appear to be per step (4) before the roll-up, so the initial state stays false.",
+    "fix": "Base the initial state on the rolled-up quest count, or open the banner whenever any line is due today: useEffect(() => { if (dueTodayLines) setOpen(true) }, [dueTodayLines])."
+   },
+   {
+    "id": "S5.8",
+    "kind": "bug",
+    "severity": "minor",
+    "where": "Planner, last half hour of the working day",
+    "steps": "r5sb-mai at 17:32 (window ends 18:00, 28m left). Lab report 4h due 23:59 !high, not yet split, minChunk 15. Problem set 5 due Fri.",
+    "expected": "The last minutes of the day go to the quest due tonight: 28m on the lab report.",
+    "actual": "15m of Problem set 5 ('Easy start · due in 6 days') at 5:32 PM, nothing for the lab report, and 13 minutes left empty (availableMin 28, plannedMin 15).",
+    "evidence": "API block {start 01:32Z, durationMin 15, taskId Problem set 5, reason 'Easy start · due in 6 days'}; summary.today {availableMin:28, plannedMin:15}; shots/06-plan.png.",
+    "cause": "An infeasible quest seems to be left out of placement instead of getting the time that is there. Not traced to a line.",
+    "fix": "Give a quest whose deadline is today the available time first even when it cannot finish (it shrinks the shortfall), and report the rest as the shortfall."
+   },
+   {
+    "id": "S5.9",
+    "kind": "confusing",
+    "severity": "minor",
+    "where": "Busy sheet on the Plan ('Every week')",
+    "steps": "Plan > + Busy. Set 09:00-11:00, name 'Lectures AM', choose 'Every week on the days below', save.",
+    "expected": "Weekly lectures land on weekdays, or the sheet asks which days.",
+    "actual": "Only today's weekday (Sat) is preselected and saving gives days:[6], weekly lectures on Saturdays only. Nothing on save says 'every Saturday'. The toast for the one-off shift was clear ('Busy Sat, Dec 12 10:00 AM to 4:00 PM').",
+    "evidence": "GET /busy: {\"title\":\"Lectures AM\",\"days\":[6]}; shots/18-busy-saved.png.",
+    "fix": "Name the days in the Save button or the toast ('Every Saturday'). Consider preselecting Mon-Fri when 'Every week' is chosen on a weekend day."
+   },
+   {
+    "id": "S5.10",
+    "kind": "confusing",
+    "severity": "minor",
+    "where": "Routines labels: Quests vs Today",
+    "steps": "r5sb-mai at 17:40, with 'Revise 30 minutes' and 'Morning stretch' (every day), Sunday off, and Work until 11:59 PM set (6h window tonight).",
+    "expected": "One answer about tonight. A daily 30-minute revision could fit in a 6h evening.",
+    "actual": "Quests labels both routines 'TODAY'. Today says 'No time today · first one Monday 9:00 AM', and Tock says 'No routines today'.",
+    "evidence": "shots/07-quest-sheet.png (routine rows 'TODAY'); shots/33-today-routines.png.",
+    "fix": "Base the Quests label on the routine's next planned time ('Mon 9:00 AM'), as Today does. Optionally let an untimed daily routine use an extended evening."
+   },
+   {
+    "id": "S5.11",
+    "kind": "polish",
+    "severity": "minor",
+    "where": "Tock's greeting (client/src/lib/mascotLines.ts greetEvening)",
+    "steps": "r5sb-mai, Settings page at 17:40 (working day ends 18:00; 4h due tonight).",
+    "expected": "A working-day line before 18:00, as Today and the Plan showed at 17:44 ('still on the clock...').",
+    "actual": "On Settings Tock says 'evening shift. keep it light.' 20 minutes before the end of the working day, in the middle of a crunch.",
+    "evidence": "shots/20-settings-sunday-off.png (bubble bottom left) vs shots/37-phone-step-sheet.png at 5:44 PM.",
+    "cause": "On pages that do not load available.until, the greeting seems to fall back to greetEvening.",
+    "fix": "Pick the greeting from the same available/settings source on every page, and do not tell someone with a deadline-tonight shortfall to 'keep it light'."
+   }
+  ]
+ },
+ {
+  "tester": "robot",
+  "verdict": "This was the round 5 robot and delight walk. I used three zones, one member per zone:\n- **America/Los_Angeles (tz=480):** Saturday 14:05 to 14:40. Members r5r-la1 to la23, cl1, cl2, un1, po1, off1, off2, rm1, emp1, eq1, ft1, new1, new2.\n- **Europe/London (tz=0):** about 22:25 to 22:40 on Saturday night. Members r5r-lon1 (day closed) and r5r-lon2 (a quest due 23:30).\n- **Australia/Sydney (tz=-660):** about 09:20 on Sunday. Member r5r-syd1.\n\nSpecs, seed scripts and my copy of the picture tool are in C:/Users/User/AppData/Local/Temp/claude/e7ec494adb6af773/29b67bec-f6a0-4878-92d3-8ead24e217dd/scratchpad/live/r5/robot/. The copy is shoot.mjs, extended with a CPU profiler. Pictures are in its shots/ folder.\n\n**Overall: Tock is better than the round 3 and 4 notes describe.**\n- **Phone:** the compact panel is on the first screen in every state I tried: returning member, newcomer, all closed, night (a-today-phone.png, g-new-phone.png, g-closed-phone.png, n-lon2-phone.png).\n- **Looks like the sheet:** the figure matches the sheet: dome, LED face, poncho, seal, halo, rings.\n- **Glow:** at 4x it renders as light, not a smudge (b-panel-phone-x4.png, c-panel-laptop-x3.png).\n- **Cheer:** the all-closed cheer, with star eyes, burst and lit rings, is the best moment in the app (g-closed-phone.png).\n- **Faces:** the head mark follows the mood:\n  - happy on Today, idle elsewhere (b-side-today-x3.png vs b-side-laptop-x3.png);\n  - star eyes when all is closed;\n  - sleepy with a \"z\" at night in London (h-lon-phone.png).\n- **Night:** at 22:25 in London, with a quest due 23:30, Tock is sleepy and says \"something's still due. one small step, then rest.\" The heading says GOOD EVENING, and the \"due tonight\" card is under it (n-lon2-phone.png).\n- **Morning:** in Sydney the heading says GOOD MORNING and the line names the first quest.\n- **Newcomer:** a brand-new member gets the wave pose and \"i'm tock, the guild courier. hand me your first quest.\", on phone and laptop.\n- **Reduced motion:** only the face and the line change (g-reduce-phone.png).\n- **Mascot off:** removes the dock and the figure; rings and numbers stay (g-off-phone.png), except the XP toast (R5.3).\n- **Ring arithmetic:** right at the start and after a seal plus re-plan:\n  - 1 of 5 / 30m of 2h, then 2 of 5 / 50m of 2h;\n  - a 15-minute quest: 0m of 15m, then 15m of 15m and the cheer.\n\n**The earless head on Today.** I saw it at every Today size and state:\n- the panel at 140 px (phone) and 200 px (laptop);\n- the stamp and cheer poses;\n- the welcome wave;\n- the 34 and 40 px marks;\n- the XP toast's head.\n\nIt still reads as Tock, because the LED face and the brass collar carry it. The small brass studs make it look deliberate rather than broken, but the silhouette loses its cat-robot outline and at 34 px reads more like a generic dome. The ears are correctly back:\n- on the top bar and sidebar marks away from Today (b-side-laptop-x3.png);\n- on the 404 page's figure.\n\n**The Ring Line.** A computed-colour scan of 11 pages found no Night Line yellow (#FFD23A) or navy (#06081A, #131A3D). They appear only in the Settings look-picker swatch, which is intended.\n\n**Tock's lines.** I read all of mascotLines.ts:\n- none is garbled, scolding, written for a duck, or too long for the bubble;\n- \"still here, still on your side.\" as the first afternoon hello reads a little as if he had been waiting, which is a nit.\n\n**Performance.** On the dev server, idle and scrolling frames on a phone held 16.7 ms at p95, so the figure's filters do not jank scrolling (headless Chrome with the GPU off). A forced layout of the figure took 0.7 to 2.8 ms. The cost that does show:\n- the seal's long frame (R5.1);\n- two whole figures on every Today (R5.4).\n\n**What I could not check:**\n- **A production build.** All timings are from the Vite dev server, and dev-only React work (jsxDEV and prop validation) is roughly a third of the long frame.\n- **Whether the WAAPI pop keeps running on the compositor during the frozen frame.** My sampler reads the main thread, so it cannot tell. The SVG stamp lunge, the ring easing and the count do freeze.\n- **The welcome wave's motion** (stills only).\n- **A put-off from the UI.** My script could not find \"Not today\" in the quest sheet, so a put-off is untested.\n- **A real phone GPU, and sound.**\n\n**Where Tock should appear next.** These are the features round 4 left for later; I suggest them, I do not report them as findings:\n- **Focus timer (with ears):** today it is a plain screen with no Tock. Put the 120 px figure in the \"focused\" face above the clock, the halo ring filling with the session, and a stamp when Complete is pressed.\n- **Empty Quests page (with ears):** the waving figure and \"hand me your first quest\", with the add box under it.\n- **Completion notice:** use the happy or proud face (R5.6), and let the head stamp thump in sync with the panel's impact.\n- **Welcome:** a 200 px wave on the welcome guide's first step.\n\n**The single change most likely to make the owner say \"cool\":** make the seal actually play. Remove the long frame (R5.1) so the 1.5x phone pop, the lunge and the ring pulse land at about 180 ms instead of being swallowed by a 480 to 570 ms freeze. Every other part of the reward is already drawn and waiting.",
+  "findings": [
+   {
+    "id": "R5.1",
+    "kind": "slow",
+    "severity": "major",
+    "where": "Today, the moment a quest is sealed (phone 390x844, also laptop): the Complete tick on a quest row, Tock's stamp, pop and quest ring",
+    "steps": "1. Seed member r5r-la7, r5r-la12 or r5r-la21/22 (seed.mjs: 4 open quests planned today, 1 done), America/Los_Angeles, about 14:15.\n2. Open /?member=<id> on a phone and wait for the panel.\n3. Tap the round Complete button on the first quest (Fix invoice error), with a rAF sampler and a long-animation-frame observer running (seal.js), and separately with the CDP profiler (shoot.mjs, \"profile\").",
+    "expected": "A smooth stamp:\n- the stamp lunge;\n- the 420 ms 1.5x pop of the compact figure;\n- the quest ring counting the seal at the impact (about 180 ms) and easing up.",
+    "actual": "Two long frames on every seal:\n- **At the tap:** 136 to 167 ms, of which 66 to 84 ms is framer-motion processBatch (a forced layout).\n- **When the completion answer arrives** (from about 150 ms): 499 to 574 ms; the script is \"Response.json.then\" in api.ts, 481 to 536 ms.\n\nWhat the member sees:\n- The quest count changes at 663 ms, not 180 ms.\n- Run k-pop-phone: the pop's scale stays 1 throughout; the main thread is frozen from 151 to 635 ms.\n- Run k-pop-phone2: the pop reaches 1.43 at 211 ms, then freezes from 294 to 727 ms and has ended when frames resume.\n- The SVG stamp lunge (350 ms, CSS on SVG elements) and the ring's rAF easing run inside the freeze.\n- With the mascot off the same frame was seen in round 4, so it is not Tock's own work.",
+    "evidence": "Shoot output for d-seal-phone (r5r-la7):\n- gaps [[3,133],[153,517],...]\n- long-animation-frame entries {s:-3,d:136} and {s:150,d:499,blk:447, scripts:[Response.json.then api.ts 481ms]}\n- the count reads \"2 of 5\" first at 663 ms.\n\nk-pop-phone and k-pop-phone2 (rAF samples \"ms:scale:pose\"):\n- 151:1:s 635:1:s ...\n- 177:1.22 194:1.42 211:1.43 261:1.18 294:1.08 727:1\n\nWhole-profile inclusive times from the CPU profile (r5r-la9/la10):\n- framer-motion measureScroll/updateLayout 141 to 153 ms;\n- lucide-react icons 125 to 192 ms;\n- QuestCard 57 to 65 ms;\n- Tock.tsx 60 ms;\n- TockPanel 56 to 62 ms (two panels);\n- BottomNav/Sidebar 54 ms;\n- Today 35 to 53 ms;\n- DeepStatsPanel 27 ms;\n- UpNextCard 23 ms;\n- BadgesPanel 22 ms;\n- DailySection 17 ms;\n- WeekChart 8 ms;\n- dev-only exports.jsxDEV 227 ms self.\n\nPictures:\n- C:/Users/User/AppData/Local/Temp/claude/e7ec494adb6af773/29b67bec-f6a0-4878-92d3-8ead24e217dd/scratchpad/live/r5/robot/shots/d-seal-phone.png\n- C:/Users/User/AppData/Local/Temp/claude/e7ec494adb6af773/29b67bec-f6a0-4878-92d3-8ead24e217dd/scratchpad/live/r5/robot/shots/e-stamp-250-phone.png",
+    "cause": "The completion's store writes re-render the whole Today tree at once:\n- useQuestStore.complete's set(), applyXPGain and pushToast (useQuestStore.ts:336-345, useCompleteQuest.ts:44).\n- Today subscribes to the entire quest store: `useQuestStore()` with no selector (Today.tsx:191).\n- So does useCompleteQuest: `useQuestStore()` at useCompleteQuest.ts:29, plus `useUserStore((s) => s.user)` at line 27.\n- Every QuestCard renders again (not memoised, with new inline callbacks).\n- Each card is a motion.div with `layout` (QuestCard.tsx:128; also DailySection.tsx:82/158/190), so framer-motion measures every card on every commit: the measureScroll and updateLayout time above, in both the tap frame and the response frame.\n- Both TockPanels also render, the phone's hidden one included (R5.4), as do the aside's panels and the Sidebar.",
+    "fix": "The smallest sure change: drop `layout` from QuestCard's motion.div (QuestCard.tsx:128) and from DailySection's rows. The removed row then leaves with its exit fade, without the siblings sliding. That removes the forced layout from both frames (about 80 to 150 ms each in dev).\n\nTwo other one-liners help:\n- in useCompleteQuest use selectors, `useQuestStore((s) => s.complete)` etc., and read `useUserStore.getState().user` inside the callback, so a completion stops re-rendering Today through that hook;\n- mount only the visible TockPanel (R5.4).\n\nIf the frame is still long after these, delay the post-response `set` in useQuestStore.complete until the pop is over, with `setTimeout(..., 450)` after the await, so the pop and lunge play first.\n\nProve it with seal.js: no long-animation-frame entry over 100 ms between 0 and 700 ms."
+   },
+   {
+    "id": "R5.2",
+    "kind": "bug",
+    "severity": "major",
+    "where": "Today, Tock's second ring and its words \"Xm of Ym work\" (phone and laptop), when a planned block passes without being worked",
+    "steps": "1. Member r5r-la1 (seeded at 14:05 LA): 4 quests planned today, including Fix invoice error (20m, due 5 PM) at 2:06 to 2:26 PM, and 1 quest done.\n2. Open Today at 14:05: the ring reads \"30m of 2h work\".\n3. Do nothing and come back at 14:37.",
+    "expected": "Missing a block should not bring the work ring closer to closed. The invoice quest is still open and due today (Today itself says \"You missed 1 block (20m)\"), so the goal stays 2h (25%) until the member re-plans, drops or puts off the work.",
+    "actual": "At 14:37 Tock shows \"30m of 1h 34m work\". The ring rose from 25% to 32% with nothing done.\n\nThe goal also shrinks by a minute every minute while a block is on but not started: 2h, 1h 59m, 1h 58m (r5r-rm1 and others). It jumps back to 2h after a re-plan moves the block whole to now (r5r-un1: '30m of 2h' after the re-plan).\n\nThe member gets a fuller reward ring for skipping work, and a goal that wobbles.",
+    "evidence": "GET /schedule/r5r-la1?tz=480:\n- at 14:34: summary.today {plannedMin:66, doneMin:30, goalMin:96};\n- 61 s later: {plannedMin:65, goalMin:95};\n- the missed block 22:06-22:26Z is still in schedule[0].\n\nThe UI at 14:37 shows \"on now: Email Dana about the trip… | 1 of 5 quests today | 30m of 1h 34m work\" and the card \"You missed 1 block (20m)\" (C:/Users/User/AppData/Local/Temp/claude/e7ec494adb6af773/29b67bec-f6a0-4878-92d3-8ead24e217dd/scratchpad/live/r5/robot/shots/m-back-phone.png). Compare a-today-phone.png at 14:05: \"30m of 2h work\".",
+    "cause": "server/src/lib/scheduler/todaySummary.ts:178 sets `goalMin: doneMin + plannedMin`, where plannedMin counts only the work still ahead of now. So the minutes of a missed block, and the elapsed part of an unstarted current block, drop out of the goal. client/src/components/mascot/tockDay.ts:257-265 then uses goal = max(goalMin, counted).",
+    "fix": "In todaySummary.ts, add to goalMin the minutes of today's blocks that are past or under way but unstarted, while their quest is still open:\n\n`goalMin = doneMin + plannedMin + missedOpenMin`\n\nThis is the same 20m the Today 'missed' card already computes. Passed time still never counts as done, but it no longer shrinks the goal. A re-plan that moves the block whole to now keeps the same total, so the figure stops wobbling. The change is additive (same field name, same meaning for the round 3 client's \"% done\"). Add a test: a missed unstarted block keeps goalMin."
+   },
+   {
+    "id": "R5.3",
+    "kind": "bug",
+    "severity": "minor",
+    "where": "Settings > Tock off (\"mascot off\"), then the XP notice after any completion (phone and laptop)",
+    "steps": "1. Set the mascot off (localStorage fg:mascot-enabled=0, as the Settings switch does) for r5r-off1.\n2. Open Today on a phone.\n3. Tick Fix invoice error.",
+    "expected": "With Tock off, no Tock anywhere. The XP notice shows its plain star icon, as before round 4's head stamp.",
+    "actual": "The dock and the panel figure are gone (rings only), but the XP notice \"+5 XP · Fix invoice error\" still shows Tock's head stamp, with its thump animation.",
+    "evidence": "C:/Users/User/AppData/Local/Temp/claude/e7ec494adb6af773/29b67bec-f6a0-4878-92d3-8ead24e217dd/scratchpad/live/r5/robot/shots/g-off-phone.png: rings-only panel, Tock head in the toast at the bottom.",
+    "cause": "client/src/components/Toasts.tsx:33 `if (toastStamp(t) === 'tock') return <TockStamp …/>`, and toastStamp (components/toastStore.ts:24-27) turns every Star 'xp' toast into the Tock stamp. Neither checks useMascotStore.enabled.",
+    "fix": "In ToastIcon: `const tockOn = useMascotStore((s) => s.enabled); if (tockOn && toastStamp(t) === 'tock') return <TockStamp …/>`. Otherwise the existing `<t.icon>` star renders. Also guard the STAMP_CSS injection at line 70 the same way."
+   },
+   {
+    "id": "R5.4",
+    "kind": "slow",
+    "severity": "minor",
+    "where": "Today on any screen: Tock's panel is mounted twice (Today.tsx:469 compact inside `lg:hidden`, Today.tsx:741 full inside `hidden lg:block`)",
+    "steps": "1. Open /?member=r5r-la1 at 390x844, and again at 1280x800.\n2. Count the SVG nodes in each [data-tock-panel] and time how long the figure takes to appear (s11.json).",
+    "expected": "One Tock figure on the page: the visible one.",
+    "actual": "Both panels are mounted, each with a full figure: 2049 SVG nodes (hero and stamp layers), 8 filters and 6 blurs each.\n- That is 4098 of the page's 4921 elements, and half of it is invisible on any screen.\n- Both panels re-render on every store change and both handle each seal (TockPanel shows twice in the seal profile).\n- Both prebuild the stamp layer in idle time.\n- The figure appears 600 ms after the panel on a phone and 1.4 s on a laptop (dev).",
+    "evidence": "j-perf-phone: panels [[\"compact\",true,2049,2,8],[\"full\",false,2049,2,8]], page 4921, svgAll 4451, panel at 3545 ms, figure at 4150 ms.\n\nj-perf-laptop: [[\"compact\",false,…],[\"full\",true,…]], panel at 4814 ms, figure at 6179 ms.\n\nPictures:\n- C:/Users/User/AppData/Local/Temp/claude/e7ec494adb6af773/29b67bec-f6a0-4878-92d3-8ead24e217dd/scratchpad/live/r5/robot/shots/j-perf-phone.png\n- C:/Users/User/AppData/Local/Temp/claude/e7ec494adb6af773/29b67bec-f6a0-4878-92d3-8ead24e217dd/scratchpad/live/r5/robot/shots/j-perf-laptop.png",
+    "cause": "Today.tsx shows and hides the two variants with CSS only. TockPanel.tsx already reads `wide` (useSyncExternalStore on min-width 1024px) but renders anyway.",
+    "fix": "In TockPanel, after the hooks (before the JSX returns), add `if (compact === wide) return null;`. The compact panel then renders only below 1024 px and the full one only at or above it. The hooks order is unchanged, so this is safe. Today.tsx needs no change."
+   },
+   {
+    "id": "R5.5",
+    "kind": "polish",
+    "severity": "minor",
+    "where": "Today on a laptop, at a seal: Tock's panel line and the sidebar Tock's bubble",
+    "steps": "1. Member r5r-la15 at 1280x800.\n2. Tick Fix invoice error.\n3. Look at the panel and the sidebar head.",
+    "expected": "One Tock speaks per seal: the panel beside the rings, which already reacts.",
+    "actual": "Both Tocks speak at once, two bubbles for one seal. They pick independently from the same six lines, so about one seal in six they say the very same words. Here both said \"you did the work. i did the stamp.\" On a phone the dock's line is muted by the toast, so this only shows on wide screens.",
+    "evidence": "C:/Users/User/AppData/Local/Temp/claude/e7ec494adb6af773/29b67bec-f6a0-4878-92d3-8ead24e217dd/scratchpad/live/r5/robot/shots/e-stamp-laptop.png: the panel line and the sidebar bubble are identical.",
+    "cause": "useQuestStore.complete calls `duckReact('questDone')` (useQuestStore.ts:335), so the dock picks a line. TockPanel.tsx stamp() separately calls `pickLine('questDone', …)`. MascotDock's mute (MascotDock.tsx:128-134) applies only on a phone.",
+    "fix": "In MascotDock, do not show a questDone or undo line while on Today (`onMainPage`), because the panel says it there. The nod and the proud face still play. Alternatively, have TockPanel take the dock's message as its seal line instead of picking its own."
+   },
+   {
+    "id": "R5.6",
+    "kind": "polish",
+    "severity": "minor",
+    "where": "The XP notice after a completion (\"+5 XP · Fix invoice error\"): Tock's head stamp",
+    "steps": "1. Member r5r-la23, phone at 4x.\n2. Tick a quest.\n3. Zoom on the notice's icon.",
+    "expected": "At the reward moment Tock looks pleased: the happy or proud face, as the dock's head shows during a seal.",
+    "actual": "The head stamp has the neutral idle face (plain square eyes) at the moment of reward. Next to the panel's proud face it looks flat.",
+    "evidence": "C:/Users/User/AppData/Local/Temp/claude/e7ec494adb6af773/29b67bec-f6a0-4878-92d3-8ead24e217dd/scratchpad/live/r5/robot/shots/l-toast-x4.png",
+    "cause": "client/src/components/Toasts.tsx:28 calls `tockMark({ pid: `toast-${id}`, ears: false })` with no face, so it defaults to idle.",
+    "fix": "Pass a face: `tockMark({ pid: `toast-${id}`, ears: false, face: 'proud' })`, or 'happy'. It stays earless, as decided."
+   },
+   {
+    "id": "R5.7",
+    "kind": "bug",
+    "severity": "minor",
+    "where": "Today, Tock's work ring after Undo on the completion notice (phone)",
+    "steps": "1. Member r5r-un1: ring \"1 of 5 quests today | 30m of 1h 59m work\".\n2. Tick Fix invoice error (20m) and wait 1.5 s: \"2 of 5 | 50m of 2h\".\n3. Tap UNDO on the notice.\n4. Read the panel at +1 s and at +4.5 s.",
+    "expected": "The undo takes the seal back on both rings together: \"1 of 5\" and \"30m of 2h\".",
+    "actual": "At +1 s the quest ring is back to \"1 of 5 quests today\", but the work ring still says \"50m of 2h work\", still counting the undone quest. It drops to \"30m of 2h\" only at +4.5 s, after the re-plan returns. The line says \"unstamped. no harm done.\" while the ring still shows the stamp.",
+    "evidence": "g-undo-phone shoot output:\n- mid: '2 of 5 quests today | 50m of 2h work';\n- a1 (+1 s after undo): '1 of 5 quests today | 50m of 2h work';\n- a3 (+4.5 s): '1 of 5 quests today | 30m of 2h work'.\n\nPicture: C:/Users/User/AppData/Local/Temp/claude/e7ec494adb6af773/29b67bec-f6a0-4878-92d3-8ead24e217dd/scratchpad/live/r5/robot/shots/g-undo-phone.png",
+    "cause": "The summary re-read after the completion already has the quest in doneMin. TockPanel's undo handler (TockPanel.tsx, `drop`) only removes the id from pending and sealedSinceRead, which do not hold it any more. Nothing subtracts it from the server's doneMin until the next plan read.",
+    "fix": "In TockPanel keep an `unsealedSinceRead` list, the mirror of sealedSinceRead, filled by the fg:quest-uncompleted handler. tockDay then subtracts those quests' planned minutes (plannedById) from `counted`, capped at 0, until a new summary arrives (base !== summary). Add a test in tockDay.test.ts: undo after a re-read gives 30m at once."
+   }
+  ]
+ },
+ {
+  "tester": "newcomer",
+  "verdict": "The newcomer's first fifteen minutes are much better than the round 1 to 4 notes describe. I could do every step without help on both devices. The welcome guide leads (jot, energy check, Plan), the box understood every line I typed (a quest with a length and a day, a daily routine, a busy time, an hour log, a past date with its \"already passed\" warning), I got a plan, started and finished a block, and the reward toast and First Steps trophy appeared. I saw no console errors and none of the old journey words (Route, Mileage, Stragglers, Fuel check, Boarding, Reroute, Rounds, Trophy Room, stop) on any screen. Every More row matched my one-line guess before I opened it: Late quests, Expeditions, Journal, Trophies, Energy check, Settings, Advanced. Tock has studs on Today (phone header, panel, laptop sidebar head) and ears elsewhere, as decided. What is left is mostly two numbers or two names for one thing, plus one real planning gap: a daily routine added after about 11 AM gets no time today.\n\nZones and times:\n- Phone, member r5n-syd1: Australia/Sydney (tz -660), Sunday 09:04 to about 09:30 local.\n- Laptop, member r5n-hnl1: Pacific/Honolulu (tz 600), Saturday 12:24 to 12:40 local.\n\nSeen but not reported, because the director's round 5 decisions already cover them:\n- At 12:31 and 12:34 the Lunch row moved to start at now (12:34 to 1:04 PM) and pushed the lab report from 1:00 to 1:05 (decision 2).\n- Today's heading \"1 for today · 1 late · 1 done\" beside Tock's \"1 of 2\" (decision 10).\n\nNot checked:\n- A double tap on Add (round 4 left it for later on purpose).\n- Back closing the quest sheet (decision 6, being fixed now).\n- Real phones.\n- A round 3 client.\n\nThe editor draft does survive a reload: reopening New quest offers \"Continue your draft?\". Back from the editor closes it and stays on the page. An empty box does nothing and shows no error, and Add stays hidden.\n\nAll pictures are in C:/Users/User/AppData/Local/Temp/claude/e7ec494adb6af773/29b67bec-f6a0-4878-92d3-8ead24e217dd/scratchpad/live/r5/newcomer/shots/ in order: phone p01 to p44, laptop l01 to l26. The specs are in the folder above it.",
+  "findings": [
+   {
+    "id": "N5.1",
+    "kind": "confusing",
+    "severity": "major",
+    "where": "Today, Up next card (client/src/components/UpNextCard.tsx), on phone and laptop",
+    "steps": "Brand-new member (r5n-syd1, Sydney 09:07). Type 'Study for chem quiz 1h by mon' in the box and Add. Look at the card. Then do the energy check (Good, Save and see my plan), go back to Today and press START, minimise the timer and look at the card again.",
+    "expected": "A plan made just now starts its first block now: the card says NOW. While the timer runs on that quest, the card says it is being worked on, with a button to open the timer.",
+    "actual": "Every new plan puts its first block one minute ahead, so the card reads 'NEXT · 9:08 AM · in 1m'. While the timer is already running on that quest (header chip 59:49), the card still says 'NEXT · Study for chem quiz · 9:14 AM · in 1m' with a 'Resume' button, as if the work were paused and not yet due. The same 'in 1m' appeared after the late quest was added ('NEXT Pay phone bill 9:20 AM · in 1m'). This is the 'lands in 1m rather than at now' that director's note 14 asked us to watch for.",
+    "evidence": ".../shots/p05-added.png ('9:08 AM · in 1m'); .../shots/p19-today-running.png (timer chip 59:49 beside 'NEXT … in 1m' and RESUME); .../shots/p37-today-with-late.png ('9:20 AM · in 1m'). The API dump for r5n-syd1 had the work block at 09:20 with the plan generated at 09:19.",
+    "cause": "server/src/lib/scheduler/planner.ts:596 and reflow.ts:133 round now up to the next whole minute (Math.ceil(now / MS_PER_MIN)). UpNextCard.tsx:110-117 calls a block active only when block.start <= now, and the button at :294-297 says 'Resume' whenever timerActive.questId matches, even though the timer is running.",
+    "fix": "Client only, no route change. In UpNextCard's useMemo, also treat a block as active when it starts within 60 s of now (start - now < 60_000) or when timerActive?.questId === block.taskId, so the card says NOW and shows the 'Nm left' subtitle. Rename the running-timer button from 'Resume' to 'Open timer'. Add a todayPlan or UpNextCard test for a block starting 40 s from now and for a running timer on the next block."
+   },
+   {
+    "id": "N5.2",
+    "kind": "confusing",
+    "severity": "major",
+    "where": "Today (Tock's routine ring, Routines list), Quests (routine row), planner routine placement (server/src/lib/scheduler/dailyFiller.ts)",
+    "steps": "Laptop member r5n-hnl1, Honolulu 12:25 Saturday, working hours 9 AM to 6 PM by default. Type 'Stretch 10m every day' in the box and Add. Look at Today and at Quests.",
+    "expected": "A daily routine added at lunchtime, with 4.5 free hours left, gets a time today, or at least every screen says the same thing about it.",
+    "actual": "It gets no time today. Today's Routines row says 'No time today · first one tomorrow 9:00 AM', while its header says '0 of 1 done' and Tock's ring on the same screen says 'No routines today'. Quests labels the same routine 'TODAY'. The plan has a 10-minute routine at 09:00 every later day and none today. In Sydney, a routine added at 09:08 got 10:20 today, so whether a newcomer's first routine counts depends on whether they joined before 11 AM.",
+    "evidence": ".../shots/l07-today.png (Routines: 'Stretch · No time today · first one tomorrow 9:00 AM', Tock: 'No routines today', header '0 of 1 done'); .../shots/l21-quests-after.png (Stretch 'TODAY'); schedule dump for r5n-hnl1: fixed 09:00 to 09:10 on 12-06 to 12-11 and nothing on 12-05, availableMin 332.",
+    "cause": "dailyFiller.ts:139-163: a routine with no hour gets a usual time spread from window.start (09:00 for the first routine), and `if (now - preferredStart > ROUTINE_MISSED_AFTER_MIN * MS_PER_MIN) return;` (120 min, line 92) skips today even when the routine was created after that time, so today's time was never missed. tockDay.ts:240-247 counts only routines with a block today, and QuestListRows.tsx:68 labels by the repeat rule ('Today').",
+    "fix": "Smallest sure fix, server: give FillerPlacementInput the routine's createdAt, and skip the missed rule when the routine was created after today's preferredStart. Place it with findNearestSlot(now, durMs, now, wEnd, padded), so the day it is added it lands in the next free gap, and from tomorrow it keeps its usual 9:00. Add a dailyFiller test: created 12:25 with hours 9 to 18 gives a block today. If that is too much for the last round, client words only: Tock's ring '1 routine, no time today' instead of 'No routines today', and the Quests label 'Today · no time' when no block exists."
+   },
+   {
+    "id": "N5.3",
+    "kind": "confusing",
+    "severity": "minor",
+    "where": "Energy check page (client/src/pages/CheckIn.tsx), compared with Time available on Today and the Plan",
+    "steps": "Laptop member r5n-hnl1 with a 2 to 3 PM busy time. Open More > Energy check at 12:28. Then open the Plan.",
+    "expected": "The energy check shows the same figure as Time available, since it says it is the same.",
+    "actual": "The energy check reads 'Time available today: 5h 31m, 1h of it busy, from now until 6:00 PM', and directly under it 'The same as Time available on the Plan page'. The Plan and Today both say '4h 31m free · until 6:00 PM'. On the phone it was 8h 48m against 4h 28m. A newcomer reads two different numbers that are both called time available and said to be the same.",
+    "evidence": ".../shots/l09-checkin.png (5h 31m) and .../shots/l08-plan.png (4h 31m); .../shots/p11-checkin.png (8h 48m, 4h 20m of it busy) and .../shots/p12-plan.png (4h 28m).",
+    "cause": "CheckIn.tsx:135 shows the window (available.minutes) first and the busy part second (checkInTime.ts:57, :139-141), while the Time available panel leads with the free minutes. CheckIn.tsx:157 then says they are the same.",
+    "fix": "Words only in checkInTime.ts and CheckIn.tsx: lead with the free figure, as the panel does: 'Time available today: 4h 31m free (1h busy) from now until 6:00 PM'. The slider keeps its value; available.minutes and the round 3 contract do not change. Update the checkInTime test strings."
+   },
+   {
+    "id": "N5.4",
+    "kind": "confusing",
+    "severity": "minor",
+    "where": "Category names: one-line box chip (client/src/lib/quickAdd.ts:194-199) compared with editor, Plan rows, quest sheet and Progress",
+    "steps": "Type 'Reply to Prof Kim email 15m' in the box and read the chip. Add it, then open the Plan. Type 'Pay phone bill 10m by dec 3' and read the chip, then open New quest > More options.",
+    "expected": "One name for each kind of work.",
+    "actual": "The box chip says 'Calls and messages' and 'Admin task'. The Plan row for the same quest says 'Comms · This finishes it', and the editor's category list, the quest sheet and Progress's Category mix say 'Comms', 'Admin' and 'Creative'.",
+    "evidence": "l04 js output: preview 'Reply to Prof Kim email 15m Calls and messages'; .../shots/l08-plan.png (row 'Comms · This finishes it'); .../shots/p35-pastdate-preview.png (chip 'Admin task').",
+    "cause": "CATEGORY_CHIP in quickAdd.ts:196-198 was renamed in round 4 (N4.11), but QuestModal.tsx:80-82, planView.ts:506 CATEGORY_NAME, QuestDetail.tsx:73 and Stats.tsx:26 kept 'Comms', 'Admin' and 'Creative'.",
+    "fix": "Use one map: export the labels from quickAdd.ts CATEGORY_CHIP (or planView's CATEGORY_NAME), and import it in QuestModal, planView, QuestDetail and Stats. 'Calls and messages' is long for a Plan row; 'Messages', 'Admin' and 'Creative' everywhere would also do, as long as they are the same words everywhere."
+   },
+   {
+    "id": "N5.5",
+    "kind": "confusing",
+    "severity": "minor",
+    "where": "Quest editor, 'Longest session (minutes)' (client/src/lib/questForm.ts)",
+    "steps": "Laptop member r5n-hnl1. Type 'Write lab report 2h by tue !high' in the box and Add. The Plan splits it into 50m at 1:00 PM and 1h 10m at 3:20 PM. Open the quest and press Edit.",
+    "expected": "The editor shows what the planner actually uses for this quest.",
+    "actual": "The editor says 'Longest session (minutes) 50' and 'Longer work is split into pieces this long', but the plan has a 70-minute piece of this quest, and Settings says 'Longest single block 90 min'. Three figures for one idea. Saving an unrelated change (the title) did not write 50, so no data is lost; checked: maxChunkMin stayed null and the plan kept its pieces.",
+    "evidence": ".../shots/l23-edit-labreport.png (Longest session 50); .../shots/l08-plan.png (3:20 PM, 1h 10m); .../shots/p29-settings.png (Longest single block 90 min); GET /quests after the rename: maxChunkMin null.",
+    "cause": "questForm.ts:113 `maxChunk: String(q.maxChunkMin ?? 50)`, and the blank form at :85 defaults to '50', while a quest with no limit of its own is planned up to the member's soft maximum (server config DEFAULT_SOFT_MAX_BLOCK_MIN = 90).",
+    "fix": "When maxChunkMin is null, show the field empty with the placeholder 'Planner decides (up to your Longest single block)', and leave it out of the payload while it is empty (questForm.ts:190 then sends null instead of 50). Keep '50' only if the member types it. Update the questForm tests."
+   },
+   {
+    "id": "N5.6",
+    "kind": "confusing",
+    "severity": "minor",
+    "where": "Plan, the row of the block that is on now (client/src/pages/GuildFeed.tsx:398-402, :507-510)",
+    "steps": "Phone member r5n-syd1 at 09:12. After adding the first quest, open the Plan before starting anything.",
+    "expected": "The row says how long the block has left in the same words Today uses, and does not look like a running timer.",
+    "actual": "The row shows a pink stopwatch icon and '57:00 left' in minutes and seconds, which reads as a timer already running. Today says '59m left in this block' for the same block, and no timer was running.",
+    "evidence": ".../shots/p12-plan.png (row 'Study for chem quiz · ⏱ 57:00 left'); .../shots/p20-today-before.png text ('59m left in this block').",
+    "cause": "GuildFeed.tsx:401 and :509 use formatCountdown(msRemaining) with the Timer icon for any active block, whether or not a timer runs.",
+    "fix": "Use the Today wording and a clock icon when no timer runs on the quest: '57m left in this block'. Keep the mm:ss stopwatch only when timerActive.questId === block.taskId."
+   },
+   {
+    "id": "N5.7",
+    "kind": "confusing",
+    "severity": "minor",
+    "where": "Today heading after the last quest is done (client/src/pages/Today.tsx)",
+    "steps": "Phone member r5n-syd1 with one quest and the daily routine 'Walk the dog' planned at 10:20. Start the quest and press Complete.",
+    "expected": "The heading does not say the day is over while a routine is still planned.",
+    "actual": "The heading says 'Nothing left for today · 1 done'. Tock says 'every quest delivered. routines left.', and the Routines list below shows Walk the dog '0 of 1 done' with its 10:20 time still on the Plan.",
+    "evidence": ".../shots/p23-today-after-complete.png",
+    "cause": "The heading's empty case counts only non-routine quests (dayQuestIds), so 'Nothing left' ignores routines that are still due.",
+    "fix": "When quests are done but routines are due, say 'Quests done · 1 routine left' (or 'All quests done · Walk the dog at 10:20 AM'). This is a words change in the heading's empty branch, compatible with director's decision 10."
+   },
+   {
+    "id": "N5.8",
+    "kind": "polish",
+    "severity": "minor",
+    "where": "Today first screen: the Tock bubble by the phone header and the laptop sidebar, compared with Tock's panel",
+    "steps": "Open / as a brand-new member on a phone (r5n-syd1) and on a laptop (r5n-hnl1).",
+    "expected": "Tock's opening line is said once.",
+    "actual": "The same sentence, 'i'm tock, the guild courier. hand me your first quest.', appears twice on the first screen: in the bubble next to the header head (phone) or the sidebar head (laptop), and in Tock's panel.",
+    "evidence": ".../shots/p01-first.png (header bubble and panel); .../shots/l01-first.png (sidebar bubble and panel).",
+    "cause": "Not traced to a line. The header and sidebar bubble shows the mascot's current line even on Today, where the panel already shows it.",
+    "fix": "On Today, do not open the header or sidebar bubble while Tock's panel is mounted, or when its line equals the panel's line. Keep the bubble on other pages."
+   },
+   {
+    "id": "N5.9",
+    "kind": "polish",
+    "severity": "minor",
+    "where": "Today, Energy check row on a phone (client/src/pages/Today.tsx:623)",
+    "steps": "Phone 390 wide, member who has quests but no energy check yet. Look at the Energy check row above the box.",
+    "expected": "The line under 'Energy check' is readable in full.",
+    "actual": "It is cut off: 'Your energy and free time set how much today's p…'.",
+    "evidence": ".../shots/p10-today-after.png",
+    "cause": "Today.tsx:623 sub text is too long for one truncated line at 390 px.",
+    "fix": "Shorten it to 'Sets how much today's plan holds' (or 'How much today's plan holds'), which fits one line on a phone."
+   },
+   {
+    "id": "N5.10",
+    "kind": "polish",
+    "severity": "minor",
+    "where": "One-line box, hour logs (client/src/lib/quickAdd.ts title building)",
+    "steps": "Type 'log guitar practice' in the box on Today and press Enter. Open Quests.",
+    "expected": "The new hour log's title starts with a capital, like every other title in the list.",
+    "actual": "The toast and the Quests row say 'guitar practice' in lower case, under 'Write lab report', 'Reply to Prof Kim email' and 'Stretch'.",
+    "evidence": "l18 js output: 'Added to Hour logs guitar practice'; .../shots/l21-quests-after.png (Hour logs row 'guitar practice').",
+    "cause": "The 'log' prefix is stripped and the rest is kept as typed. The title is not capitalised after stripping.",
+    "fix": "In quickAdd's title step, capitalise the first letter of the final title when it begins with a lower-case letter, after removing 'log' and the day and length words. Add a quickAdd test: 'log guitar practice' gives the title 'Guitar practice'."
+   }
+  ]
+ },
+ {
+  "tester": "sweep",
+  "verdict": "The build is in better shape than the round 4 notes describe. Nearly every claim I re-tested holds on the running build. I found one real break against the round 3 client (X5.1, major). Everything else is small: one decided behaviour that still misses its target (X5.2) and some polish. No blockers.\n\nZONES AND TIMES USED. Los Angeles (tz 480, spec America/Los_Angeles), Saturday 14:04 to 14:45, for members r5x-r3a, r5x-la, r5x-conc*, r5x-rout, r5x-jan, r5x-off, r5x-undo and r5x-hdr8. Member r5x-tz was made in LA at 14:20 and opened in Asia/Tokyo (tz -540) at 07:21 Sunday. Pacific/Kiritimati (tz -840): r5x-kiri at 12:19 Sunday. Etc/GMT+12 (tz 720): r5x-m12 at 10:19 Saturday. Kolkata via the X-Tz-Offset: -330 header: r5x-hdr530 at 03:55 Sunday. Everything is under C:/Users/User/AppData/Local/Temp/claude/e7ec494adb6af773/29b67bec-f6a0-4878-92d3-8ead24e217dd/scratchpad/live/r5/sweep/ (scripts, *.out files, shots/).\n\n(0a) ROUND 3 CLIENT AGAINST THIS SERVER. I replayed the calls of commit 2e67b58's api.ts by hand (r3replay.mjs, r3replay.out). Every call answered 200 in a shape that client reads; new fields are only additive:\n- energy check untouched (availableMinutes null, then replan): energy saved, time unchanged;\n- energy check with a moved slider (a number with no setAvailable, then POST /available 120): the window became 120 min and the check-in row became 120;\n- busy time add, list and remove;\n- plan read, generate, replan and Fill;\n- complete and uncomplete (the keys that client reads are present), Not today, Bring back.\nThe one failure is Settings: X5.1.\n\n(0b) FIRST READ AFTER A DEPLOY. The plan's zone is `planTz` on the in-memory UserScheduleState (server/src/lib/scheduler/planState.ts:42). It is set only by stamp() in routes/schedule.ts:107 and is lost on a restart. I could not reach that state without restarting the shared API or writing to its database, so this part is reasoned from the code:\n- hydrateIfCold (schedule.ts:664) reloads rows from the member's local midnight;\n- pins come back through `locked`, busy blocks through `reason`, routines through `note`, worked spans from the activity log;\n- the GET then runs replanNow once, the same path as POST /replan.\nI checked that path live on r5x-la: a pin, a busy time, 25 min of logged hours and a 5-min focus log. Nothing was lost:\n- the worked block kept its start, with a 14:21-14:26 stub showing workedMin 5;\n- the busy time and the routines stayed in place;\n- the only thing that moved was the unworked block on now, which moved whole to now, as decided.\nSo on the first read after the deploy, every member's unworked current block (and a block a round 3 tab is timing, since it sends no timing hint) jumps to now. That was accepted in round 4.\n\n(0c) ZONE CHANGE WORKS. The r5x-tz plan made in LA at 14:20 was re-planned on the first Tokyo read at 07:21 Sunday:\n- Call landlord at 9:00 AM; the pinned Sort photos kept its instant (9:30 Tokyo); the weekly Sunday class at 10:00; Essay draft at 11:00; Lunch 12:30 to 1:00;\n- the second read did not re-plan again (same block ids);\n- the Plan and Today pictures in shots/tz look right.\n\n(0d) LOOK. Fresh browsers show the Ring Line (Settings picture: Ring Line selected; primary #FF6FB1). On the pages I looked at (Today, Plan, Quests, Progress, More, Settings on phone, Today on laptop) I found no Night Line yellow or navy. The cream + and New quest buttons are --color-text on purpose. The only #F2B33D left is in confetti and the level 7 accent. No console PROBLEM on any of the 36 page shots (18 pages, phone and laptop). The owner's rule holds: no ears on Today's head mark or panel figure, ears on the Plan's head mark (shots/ears).\n\n(0e) ACCESSIBILITY:\n- The Lunch row has role=note, a full label, and contrast 4.64.\n- Do it today on the Plan has min-h-11.\n- X5.4 covers the low-contrast Worked row and the 22px ticks on the Plan.\n- Focus rings could not be judged: headless Chrome does not set :focus-visible on programmatic focus.\n\n(1) ROUND 1 TO 4 CLAIMS, HOLDING:\n- High before work that can wait, on generate too (seed-la.out, r3replay.out).\n- An unworked block moves whole to now, and a worked one keeps its start (plan.mjs runs at 14:18 and 14:26).\n- No work block under 5 min; steps planned as one quest (but see X5.5).\n- Two settings writes at once both kept: 6 concurrent writes, all kept (concur.mjs).\n- UTC+14 and UTC-12 served: quest, busy times, generate, Add time now (POST /available 60), Fill, energy check and completion all 200, every time in the member's own day (edge-kiri.out, edge-m12.out).\n- A weekly routine across Dec to Jan, only on its days (claims.out, jan.mjs: 01-01, 01-02, 01-03).\n- Busy times weekly and one-off in the right local time at UTC-8 and UTC+5:30 by header (claims.out).\n- A day off (dayOff true, nothing today).\n- Undo of an earlier completion after a later one: A back to ACTIVE, XP 35 to 30, B stays done (undo.mjs).\n- The energy check changing the slider and the plan.\n- Steps inheriting the deadline (\"Due in 2 days · Chem lab report\").\n- Logged hours adding up (loggedMin 32 = 25 + 2 + 5).\n- Not today and Bring back by API.\n\n(1) NOT RE-WALKED IN THE UI this round: the failed-load error and recovery, delete and Undo with a reload, the editor's refused save, the missed banner (no member here had a missed block after hours), the after-hours panel, the Progress level page in detail, and Not today in the UI.\n\n(3) iPHONE. native/resume.ts calls schedule.fetch() on resume. That GET now re-plans when the zone differs, which is right for a traveller. The routes accept the app's requests as before. No edge: class changed in the diff, and nothing under native/ changed. Not run on a device.\n\n(4) PRODUCTION BUILD. It builds, with the known chunk-size and dynamic-import warnings. The instructions given for it do not work as written (X5.6): I served it through my own same-origin proxy on port 5298, then stopped it by PID. Its pages had no console problems, but they only show the default dev member, so I could not compare them with the dev build.\n\n(5) TESTS:\n- server vitest: 77 files, 947 tests passed;\n- client vitest: 75 files, 1005 tests passed;\n- `git diff 2e67b58..HEAD -- server/prisma` is empty, and no package.json or lockfile changed.",
+  "findings": [
+   {
+    "id": "X5.1",
+    "kind": "bug",
+    "severity": "major",
+    "where": "PUT /settings (server/src/routes/settings.ts:176-181, PD1) with the round 3 client's Settings page (2e67b58 client/src/pages/settingsForm.ts diffFromDefault)",
+    "steps": "Fresh member r5x-r3a (LA, tz=480). Replay the round 3 client's saves: PUT /settings {\"workDays\":[1,2,3,4,5]} (Saturday and Sunday off), then turn the days back on as that client does: it sends only differences from the defaults, so with all seven days on the body is {}. Then GET /settings.",
+    "expected": "Turning the days back on is saved: workDays is gone, or [0..6]. The round 3 page shows 'Saved' and the plan uses all seven days.",
+    "actual": "The server keeps the old days off. PUT {} answers {\"overrides\":{\"workDays\":[1,2,3,4,5]},\"replanned\":true}, and GET /settings still returns {\"workDays\":[1,2,3,4,5]}. The round 3 tab shows every day on and saved, but the plan still treats Saturday and Sunday as days off, and on a reload the days off come back. Any later round 3 save (for example chronotype only) carries the old days along.",
+    "evidence": "C:/Users/User/AppData/Local/Temp/claude/e7ec494adb6af773/29b67bec-f6a0-4878-92d3-8ead24e217dd/scratchpad/live/r5/sweep/r3replay.out, sections 'settings put {} (all days back on, round 3 body)' and 'settings get'.",
+    "cause": "PD1 in settings.ts:176-181 (`sentDays` false keeps stored.workDays). The round 3 client's diffFromDefault (2e67b58 settingsForm.ts:83-85) leaves workDays out whenever all seven days are on. Only the round 4 client's settingsBody() always sends workDays, and members' open tabs will run the round 3 client after the deploy.",
+    "fix": "Drop the PD1 branch: a body with no workDays means all seven days, as PUT 'replaces the stored set' did in round 3. Every client live since 2026-12-05 sends workDays whenever a day is off; the pre-round-2 tabs PD1 protected against are two deploys old. If PD1 must stay, keep the stored days only when the body is completely empty AND the stored days were written by a client that sends workDays explicitly. Simpler: remove it and keep the settings.test case for {} meaning all days."
+   },
+   {
+    "id": "X5.2",
+    "kind": "bug",
+    "severity": "minor",
+    "where": "Today's Now card after 'Re-fit' (also any re-plan of an unworked block): server/src/lib/scheduler/replan.ts:166 and reflow.ts:133",
+    "steps": "Member r5x-la (LA). The Fix invoice error block began at 2:27 PM and had not been worked since. At 2:38 PM Today shows 'Fix invoice error started 11 min ago without you: re-fit?'. Tap RE-FIT.",
+    "expected": "Round 4 decision: the block 'moves whole to now, starting exactly at now and not one gap later, so Today reads NOW and not NEXT in 1m'.",
+    "actual": "After the tap (2:38:29 PM) the card reads 'NEXT · Fix invoice error · 2:39 PM · in 1m'. GET /schedule shows the block at 14:39-15:11. The same happens on every plain /replan: at 14:18:23 the block was placed at 14:19. For up to a minute Today says NEXT instead of NOW and Tock's 'on now' line goes. This was the round 4 'watch' item; it still happens.",
+    "evidence": "js output of shots/refit/today-after-refit.png ('NEXT … 2:39 PM · in 1m'), C:/Users/User/AppData/Local/Temp/claude/e7ec494adb6af773/29b67bec-f6a0-4878-92d3-8ead24e217dd/scratchpad/live/r5/sweep/shots/refit/today-after-refit.png; plan.mjs output at 2:38:58 PM (14:39-15:11).",
+    "cause": "replan.ts:166 and reflow.ts:133 round `now` up to the next whole minute (Math.ceil(clock / MS_PER_MIN) * MS_PER_MIN) before laying out. The client counts a block as on now only when start <= now.",
+    "fix": "Smallest and safest: on the client, count a work block that starts less than 60 s ahead as on now (in the Now/Next choice in UpNextCard/todayPlan and the Plan's status). Or on the server, floor `now` for the block that is moved whole to now only (Math.floor), leaving the other rounding alone."
+   },
+   {
+    "id": "X5.3",
+    "kind": "confusing",
+    "severity": "minor",
+    "where": "Quests page routine row (client/src/components/QuestListRows.tsx:66-68) against Today's Routines row and Tock's ring",
+    "steps": "Member r5x-la (LA) with a daily routine 'Stretch' (10m) created at 2:10 PM; its usual time (9:00) is more than 2 h gone, so it gets no block today. Open Quests, then Today.",
+    "expected": "One answer about today's routine everywhere.",
+    "actual": "Three different answers: Quests shows Stretch with a 'TODAY' chip; Today's Routines section says 'No time today · first one tomorrow 9:00 AM'; Tock's ring says 'No routines today'. A member sees a routine 'for today' that has no time and that Tock says does not exist.",
+    "evidence": "C:/Users/User/AppData/Local/Temp/claude/e7ec494adb6af773/29b67bec-f6a0-4878-92d3-8ead24e217dd/scratchpad/live/r5/sweep/shots/q2/quests-phone-long.png (Stretch · TODAY) and C:/Users/User/AppData/Local/Temp/claude/e7ec494adb6af773/29b67bec-f6a0-4878-92d3-8ead24e217dd/scratchpad/live/r5/sweep/shots/q2/today-phone-full.png ('No time today · first one tomorrow 9:00 AM' and Tock's 'No routines today').",
+    "cause": "RoutineRow sets the status from repeatsOn(quest.repeat, today) alone, ignoring whether the plan gave it a block (N4.14's rule on Today). Tock's ring counts only routines with a block, and its empty label says there are none.",
+    "fix": "In RoutineRow, when it repeats today but the plan has no block for it today (blockQuests / schedule from useScheduleStore), show 'No time today' instead of 'Today'. Change Tock's empty-ring label from 'No routines today' to 'No routine time today' when routines repeat today but have no block."
+   },
+   {
+    "id": "X5.4",
+    "kind": "polish",
+    "severity": "minor",
+    "where": "Plan page rows (client/src/pages/GuildFeed.tsx ~465-485 and the past 'Worked' row added in round 4)",
+    "steps": "Member r5x-la (LA) at 2:36 PM, after a worked stub 2:21 to 2:26 PM. Open the Plan on a phone and run the contrast and target audit (audit.js) in the page.",
+    "expected": "Small text at least 4.5:1; tap targets 44px (X4.7 made Complete 44px on Quests and Today); one duration figure per row.",
+    "actual": "The past worked row's 11px texts measure 3.18:1 ('6m') and 4.06:1 ('Worked 5m'). The row also says 6m long but 'Worked 5m'. Every Plan tick ('Complete Fix invoice error' and the others) is a 22x22 button, and the stub and the live block each carry their own 'Complete Fix invoice error' tick, so a screen reader hears the same name twice.",
+    "evidence": "js output of C:/Users/User/AppData/Local/Temp/claude/e7ec494adb6af773/29b67bec-f6a0-4878-92d3-8ead24e217dd/scratchpad/live/r5/sweep/shots/audit/la-plan.png (lowContrastSmall: {\"t\":\"6m\",\"c\":3.18},{\"t\":\"Worked 5m\",\"c\":4.06}; smallTargets: Complete Fix invoice error 22x22 twice), and the same picture.",
+    "cause": "The past row's muted colour plus its opacity (the 0.45/0.7 dimming), and the duration printed from rounded start/end while workedMin is rounded separately. The Plan's tick button has h-[22px] w-[22px] and does not use components/hitArea.ts HIT.",
+    "fix": "Dim the past row's background, not its text (or use --color-text-2 at full opacity for its 11px lines). Print the past worked row's length as its workedMin, or 'Worked 5m of 6m'. Wrap the Plan tick in HIT as QuestListRows does. On a past worked row, hide the tick or label it 'Complete Fix invoice error (worked earlier)'."
+   },
+   {
+    "id": "X5.5",
+    "kind": "confusing",
+    "severity": "minor",
+    "where": "First plan (POST /schedule/generate) of a quest with steps (server/src/lib/scheduler/steps.ts, S4.1)",
+    "steps": "Member r5x-la (LA) at 14:10: Chem lab report (90m, due Mon 9:00) with steps Write method 30m, Make graphs 25m, Conclusion 20m, plus other quests and a 3:30 PM call. POST /schedule/generate.",
+    "expected": "Steps are planned as one quest and cut in list order, without leaving a step in a 5-minute sitting on another day while today still has room.",
+    "actual": "Make graphs is cut into 17:05-17:25 today and a 5-minute 09:10-09:15 sitting on Sunday. Meanwhile Email Dana (normal, no date) takes 17:30-17:45 today and 17:45-18:00 is free. Sunday then opens with a 5-minute 'Make graphs' crumb. After later re-plans the split went away, so it depends on the path.",
+    "evidence": "C:/Users/User/AppData/Local/Temp/claude/e7ec494adb6af773/29b67bec-f6a0-4878-92d3-8ead24e217dd/scratchpad/live/r5/sweep/seed-la.out (lines '12-05 17:05-17:25 work Make graphs' and '12-06 09:10-09:15 work Make graphs').",
+    "cause": "The quest's day share (50 min today) is cut across its steps in list order, and the leftover of one step goes to the next day. It is exactly at the 5-minute floor in floor.ts, so the floor does not stop it.",
+    "fix": "When cutting a quest's share into steps, a step's piece left for another day that is under the step's minimum sitting (or under 10 min) goes back onto today's piece if today's free time allows. Otherwise stop today's share at the end of the previous step. Add a case to round4Planner.test.ts."
+   },
+   {
+    "id": "X5.6",
+    "kind": "missing",
+    "severity": "minor",
+    "where": "Testing the production build (the instructions given for check 4) and a stale process",
+    "steps": "Build per the instructions (npx vite build --outDir <folder>/dist) and run vite preview on 5199 against the shared API.",
+    "expected": "The production build runs on 5199 as any member against the API at 3096.",
+    "actual": "Four obstacles:\n- Port 5199 is still held by round 4's sweep preview (PID 32476, serving scratchpad/live/r4/sweep/dist), so preview on 5199 fails with 'Port 5199 is already in use'.\n- Without VITE_API_URL the bundle calls http://localhost:3000, not the shared API.\n- The API's CORS list allows only http://127.0.0.1:5196, so a build on 5199 is refused (the OPTIONS answer has no allow-origin).\n- ?member= is honoured only when import.meta.env.DEV (main.tsx:45), so the production build always runs as the shared default dev member: no tester can see their own seeded member there.",
+    "evidence": "C:/Users/User/AppData/Local/Temp/claude/e7ec494adb6af773/29b67bec-f6a0-4878-92d3-8ead24e217dd/scratchpad/live/r5/sweep/preview.log (first run: port in use); the OPTIONS answers (5199: no access-control-allow-origin; 5196: allowed); C:/Users/User/AppData/Local/Temp/claude/e7ec494adb6af773/29b67bec-f6a0-4878-92d3-8ead24e217dd/scratchpad/live/r5/sweep/shots/prod/plan-laptop.png (another member's empty plan, not r5x-la).",
+    "cause": "Test setup, not app code: a round 4 process was never stopped, and the build and preview instructions leave out VITE_API_URL, CORS and dev auth.",
+    "fix": "Stop PID 32476. In the round instructions: build with VITE_API_URL pointing at a same-origin proxy (I used vite preview --config with preview.proxy '/__api' -> 127.0.0.1:3096 on port 5298), or add the preview port to the throwaway API's CORS list. To view a member in the production build, add a test-only VITE_DEV_MEMBER=1 switch that honours ?member= when no Clerk key is set."
+   }
+  ]
+ }
+]

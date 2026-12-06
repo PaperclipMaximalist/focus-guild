@@ -16,7 +16,7 @@ import { useDialog } from '../lib/useDialog';
 import { errorText } from '../lib/api';
 import { WORDS } from '../lib/names';
 import { WEEK, checkBusyForm, hhmmOf, minutesOf, useBusyStore } from '../store/useBusyStore';
-import { busyDefaults, type WorkHours } from './busyDefaults';
+import { busyDefaults, busySaveLabel, type WorkHours } from './busyDefaults';
 
 /**
  * The sheet's fields. The shared field style drops the browser's outline on
@@ -251,7 +251,7 @@ export function BusySheet({ day, onClose, onSaved, workHours, availableFrom }: P
 
           <div className="mt-3 flex items-center gap-2">
             <button type="submit" disabled={saving} className="btn-primary max-lg:min-h-11">
-              {saving ? 'Saving…' : 'Save'}
+              {saving ? 'Saving…' : busySaveLabel(repeat, days)}
             </button>
             <button type="button" onClick={onClose} className="btn-quiet min-h-10 max-lg:min-h-11">
               Cancel

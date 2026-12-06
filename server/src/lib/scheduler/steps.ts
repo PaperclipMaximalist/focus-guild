@@ -18,8 +18,8 @@
  * minutes end (S4.1). It used to hand out the minutes each step had been
  * given, so a step the planner had starved stayed starved and the next one
  * began early ("Results and graphs" got 15 of its 75 minutes before
- * "Discussion" started). A piece under five minutes joins its neighbour in
- * the same block. The blocks stay where they were, so nothing new is asked
+ * "Discussion" started). Where a step ends is moved so no step keeps a
+ * piece under STEP_SITTING_MIN in a block (S5.6, X5.5). The blocks stay where they were, so nothing new is asked
  * of the day. A quest is left as it was when the new order would break a
  * step's own rule: its own earlier deadline, "Not today", or a step done in
  * one go that would be split.
@@ -27,11 +27,18 @@
  * Pure: deterministic given its inputs.
  */
 
+import { STEP_MIN_CHUNK_MIN } from './adapter.js';
 import type { Block, FeasibilityIssue, Task } from './types.js';
 
 const MS_PER_MIN = 60_000;
 /** A piece of a step shorter than this joins the piece beside it (W4.11). */
 export const STEP_PIECE_MIN = 5;
+/**
+ * A piece of a step inside a block shorter than this joins the step beside it
+ * in the same block, unless it is all of a step that short (S5.6, X5.5). The
+ * same as a step's shortest sitting (adapter.ts STEP_MIN_CHUNK_MIN).
+ */
+export const STEP_SITTING_MIN = STEP_MIN_CHUNK_MIN;
 
 /** List order of steps: as the quest's steps list shows them. */
 export function stepOrder(a: Task, b: Task): number {
@@ -71,38 +78,96 @@ export function orderSteps(
     // What each step still has to do, less what its pinned or under-way blocks hold.
     const want = new Map(steps.map((s) => [s.id, Math.max(0, Math.round(s.remainingMin)) * MS_PER_MIN]));
     for (const b of out) {
-      if (ofGroup(b) && fixed(b)) want.set(b.taskId!, want.get(b.taskId!)! - (b.end - Math.max(b.start, now)));
+      // (A held block counts whole: a block nobody timed kept on now may have been worked behind now, W5.1.)
+      if (ofGroup(b) && fixed(b)) want.set(b.taskId!, want.get(b.taskId!)! - (b.end - (held?.has(b.id) ? b.start : Math.max(b.start, now))));
     }
 
+    // The blocks laid end to end: where each step's minutes end is a cut on
+    // this line. A cut falls where the running total of the steps says, moved
+    // to the nearest place that leaves no step a piece under STEP_SITTING_MIN
+    // in a block (or under all it has, for a step that short; a block shorter
+    // than that counts whole): S5.6, X5.5. Cutting at the exact minute read
+    // "Write methods 5m", "Data analysis 10m", and left a step's last 5
+    // minutes opening the next day. A step may so get up to STEP_SITTING_MIN
+    // minutes more or less than it has left; the quest's total does not
+    // change, and the cuts follow the running total, so the drift never adds up.
+    //
+    // First, a block of the quest shorter than STEP_SITTING_MIN right next to
+    // another of its blocks (only the usual gap between them) borrows minutes
+    // from that one, the gap staying as it was: the planner leaves a quest's
+    // last 15 minutes before a long break ("Results 20:50 40m, Abstract 21:35
+    // 15m"), which no cut can make whole.
+    const sitting = STEP_SITTING_MIN * MS_PER_MIN;
+    const lay = mine.map((b) => ({ ...b }));
+    for (let j = 0; j + 1 < lay.length; j += 1) {
+      const x = lay[j]!;
+      const y = lay[j + 1]!;
+      const gap = y.start - x.end;
+      if (gap < 0 || gap > 15 * MS_PER_MIN) continue;
+      if (out.some((o) => o.start < y.start && o.end > x.end && o.id !== mine[j]!.id && o.id !== mine[j + 1]!.id)) continue;
+      const lx = x.end - x.start;
+      const ly = y.end - y.start;
+      if (ly < sitting && lx > sitting) {
+        const d = Math.min(sitting - ly, lx - sitting);
+        x.end -= d;
+        y.start -= d;
+      } else if (lx < sitting && ly > sitting) {
+        const d = Math.min(sitting - lx, ly - sitting);
+        x.end += d;
+        y.start += d;
+      }
+    }
+    const line: Array<{ slot: Block; a: number; b: number }> = [];
+    let total = 0;
+    for (const slot of lay) {
+      line.push({ slot, a: total, b: total + (slot.end - slot.start) });
+      total += slot.end - slot.start;
+    }
+    const open = steps.filter((s) => want.get(s.id)! >= MS_PER_MIN / 2);
+    const least = (s: Task | undefined) =>
+      s ? Math.max(STEP_PIECE_MIN * MS_PER_MIN, Math.min(STEP_SITTING_MIN * MS_PER_MIN, want.get(s.id)!)) : 0;
+    const cuts: number[] = [];
+    let cut = 0;
+    let sum = 0;
+    for (let i = 0; i < open.length && cut < total; i += 1) {
+      const step = open[i]!;
+      const next = open[i + 1];
+      sum += want.get(step.id)!;
+      const target = Math.min(sum, total);
+      let best = -1;
+      const consider = (p: number) => {
+        if (best < 0 || Math.abs(p - target) < Math.abs(best - target)) best = p;
+      };
+      for (const { a, b } of line) {
+        if (b <= cut) continue;
+        const from = Math.max(a, cut);
+        const before = Math.min(least(step), b - a);
+        // Past the last step, the rest of the block is surplus: no piece after it to keep whole.
+        const after = next ? Math.min(least(next), b - a) : 0;
+        const lo = from + before;
+        const hi = b - after;
+        if (lo <= hi) consider(Math.min(Math.max(target, lo), hi));
+        if (b - from >= before) consider(b);
+        if (best >= 0 && a > target + STEP_SITTING_MIN * MS_PER_MIN) break;
+      }
+      cut = best < 0 ? total : best;
+      cuts.push(cut);
+    }
     const pieces: Block[] = [];
-    let si = 0;
-    for (const slot of mine) {
-      const inSlot: Array<Omit<Block, 'id'>> = [];
-      let at = slot.start;
-      while (at < slot.end) {
-        while (si < steps.length && want.get(steps[si]!.id)! < MS_PER_MIN / 2) si += 1;
-        const step = steps[si];
-        // Every step has what it needs: the rest of this block is surplus.
-        if (!step) break;
-        const take = Math.min(slot.end - at, want.get(step.id)!);
-        inSlot.push({ ...slot, start: at, end: at + take, taskId: step.id });
-        want.set(step.id, want.get(step.id)! - take);
-        at += take;
-      }
-      // A piece under five minutes joins its neighbour in the same block.
-      for (let i = 0; inSlot.length > 1 && i < inSlot.length; ) {
-        const p = inSlot[i]!;
-        if (p.end - p.start >= STEP_PIECE_MIN * MS_PER_MIN) {
-          i += 1;
-          continue;
-        }
-        if (i > 0) inSlot[i - 1]!.end = p.end;
-        else inSlot[1]!.start = p.start;
-        inSlot.splice(i, 1);
-      }
-      inSlot.forEach((p, i) => {
+    for (const { slot, a, b } of line) {
+      let first = true;
+      let from = 0;
+      cuts.forEach((to, i) => {
+        const s = Math.max(a, from);
+        const e = Math.min(b, to);
+        from = to;
+        if (e <= s) return;
+        const step = open[i]!;
+        const p = { ...slot, start: slot.start + (s - a), end: slot.start + (e - a), taskId: step.id };
+        want.set(step.id, want.get(step.id)! - (e - s));
         // The block's own step, from where it began, keeps its id.
-        const own = i === 0 && p.taskId === slot.taskId && p.start === slot.start;
+        const own = first && p.taskId === slot.taskId && p.start === slot.start;
+        first = false;
         pieces.push(own ? { ...p, id: slot.id } : mint(p));
       });
     }

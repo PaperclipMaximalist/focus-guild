@@ -297,6 +297,13 @@ export interface ReplanOptions {
    * started moves whole to now. Absent = nothing counts as worked.
    */
   worked?: ReadonlyArray<{ taskId: string; start: number; end: number }>;
+  /**
+   * "Re-fit" (contract 1, round 5): a block that began before now with no
+   * work logged on it moves whole to now, even while its own time is still
+   * running. Without it such a block stays where it is until its planned end
+   * has passed (W5.1: someone working without the timer is not slid under).
+   */
+  refit?: boolean;
 }
 
 // ---------- Edits ----------

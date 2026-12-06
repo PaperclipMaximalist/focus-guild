@@ -39,3 +39,6 @@ Thumbs.db
 
 # Claude Code local state (per-machine settings + worktree refs)
 .claude/
+
+# Outreach: tester feedback and contacts (personal data, repo is public)
+outreach-and-feedback/private/

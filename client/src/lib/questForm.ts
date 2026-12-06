@@ -82,7 +82,8 @@ export function blankForm(today = new Date()): QuestForm {
     preferredHour: '',
     tediousness: 0.4,
     minChunk: '15',
-    maxChunk: '50',
+    // Empty: the planner decides, up to the member's Longest single block (N5.5).
+    maxChunk: '',
     setupCost: 0.3,
     urgencyMult: 1,
     tags: [],
@@ -110,7 +111,7 @@ export function formFromQuest(q: Quest, today = new Date()): QuestForm {
     preferredHour: q.preferredHour != null ? String(q.preferredHour) : '',
     tediousness: q.tediousness ?? 0.4,
     minChunk: String(q.minChunkMin ?? 15),
-    maxChunk: String(q.maxChunkMin ?? 50),
+    maxChunk: q.maxChunkMin == null ? '' : String(q.maxChunkMin),
     setupCost: q.setupCost ?? 0.3,
     urgencyMult: q.urgencyMult ?? 1,
     tags: q.tags ?? [],
@@ -141,6 +142,17 @@ export function hoursToMinutes(hours: string): number | null {
   return Number.isFinite(n) ? Math.round(n * 60) : null;
 }
 
+/**
+ * What the empty Longest session field says (N5.5): no limit of its own until the member types one.
+ * Short, so it is read whole in the editor's half-width field on a laptop; the rest is on the line
+ * under it (MAX_CHUNK_EMPTY_HINT): "Planner decides (up to your Longest single block)" was cut off there.
+ */
+export const MAX_CHUNK_PLACEHOLDER = 'Planner decides';
+/** The line under the Longest session field while it is empty. */
+export const MAX_CHUNK_EMPTY_HINT = 'Empty: up to your Longest single block. Longer work is split into pieces this long.';
+/** The line under it once the member has typed a length. */
+export const MAX_CHUNK_HINT = 'Longer work is split into pieces this long.';
+
 const wholeIn = (s: string, lo: number, hi: number) => {
   const n = Number(s.trim());
   return s.trim() !== '' && Number.isInteger(n) && n >= lo && n <= hi;
@@ -161,7 +173,8 @@ export interface QuestBody {
   preferredHour: number | null;
   tediousness: number;
   minChunkMin: number;
-  maxChunkMin: number;
+  /** Null: no limit of its own; the planner uses the member's Longest single block. */
+  maxChunkMin: number | null;
   setupCost: number;
   urgencyMult: number;
   tags: string[];
@@ -186,8 +199,9 @@ export function questBody(f: QuestForm, prev: RepeatRule | null = null, today = 
     tags: f.tags,
     // Shown for a to-do only, but in every kind's body, so a change of kind alone does not send them.
     // A half-typed value (hidden while "in one go" is ticked) is not sent.
+    // An empty Longest session sends null: the planner decides (N5.5).
     minChunkMin: wholeIn(f.minChunk, CHUNK_MIN, CHUNK_MAX) ? Number(f.minChunk) : 15,
-    maxChunkMin: wholeIn(f.maxChunk, CHUNK_MIN, CHUNK_MAX) ? Number(f.maxChunk) : 50,
+    maxChunkMin: wholeIn(f.maxChunk, CHUNK_MIN, CHUNK_MAX) ? Number(f.maxChunk) : null,
   };
   if (f.kind === 'log') {
     return { ...common, deadline: null, isRecurring: false, repeat: null, oneSitting: false, openEnded: true };
@@ -253,9 +267,10 @@ export function checkForm(f: QuestForm): FormProblems {
   if (f.kind === 'todo') {
     const range = `a whole number of minutes from ${CHUNK_MIN} to ${CHUNK_MAX}`;
     const minOk = wholeIn(f.minChunk, CHUNK_MIN, CHUNK_MAX);
+    const maxEmpty = f.maxChunk.trim() === '';
     const maxOk = wholeIn(f.maxChunk, CHUNK_MIN, CHUNK_MAX);
     if (!minOk) out.minChunk = `Shortest session: write ${range}.`;
-    if (!maxOk && !f.oneSitting) out.maxChunk = `Longest session: write ${range}.`;
+    if (!maxOk && !maxEmpty && !f.oneSitting) out.maxChunk = `Longest session: write ${range}.`;
     if (minOk && maxOk && Number(f.minChunk) > Number(f.maxChunk)) {
       out.minChunk = 'The shortest session is longer than the longest. Make it the same or shorter.';
     }

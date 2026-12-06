@@ -43,6 +43,7 @@ import type { LucideIcon } from 'lucide-react';
 
 import type { PriorityTier } from './api';
 import type { RepeatRule } from './repeat';
+import { CATEGORY_LABEL } from './names';
 import { CalendarDays, Clock, Flame, Hourglass, Leaf, Minus, Repeat, SlidersHorizontal, Tag, Timer } from 'lucide-react';
 
 /** What a chip stands for, where a screen needs to find one (the box makes the category chip a button). */
@@ -91,7 +92,11 @@ export interface QuickAddParse {
 }
 
 export interface QuickAddOptions {
-  /** Guess the category from the first word (default true). The importer turns it off. */
+  /**
+   * Guess the category from the first word (default true). The importer turns
+   * it off: an import makes what the line says, so it also keeps an hour log's
+   * title as written (no capital added, N5.10).
+   */
   guessCategory?: boolean;
   /**
    * Read a meeting, call, class or shift typed with a time as a busy time
@@ -192,11 +197,22 @@ export const CATEGORY_ORDER: Category[] = ['deep_work', 'comms', 'admin', 'creat
  * what it means (N4.11): an "admin" chip appeared unasked and meant nothing.
  */
 export const CATEGORY_CHIP: Record<Category, { label: string; tip: string }> = {
-  deep_work: { label: 'Deep work', tip: 'Deep work: needs focus, like writing or code' },
-  comms: { label: 'Calls and messages', tip: 'Calls and messages: email, chats, phone calls' },
-  admin: { label: 'Admin task', tip: 'Admin task: forms, errands, bills, bookings' },
-  creative: { label: 'Creative work', tip: 'Creative work: ideas, sketches, design' },
+  deep_work: { label: CATEGORY_LABEL.deep_work, tip: `${CATEGORY_LABEL.deep_work}: needs focus, like writing or code` },
+  comms: { label: CATEGORY_LABEL.comms, tip: `${CATEGORY_LABEL.comms}: email, chats, phone calls` },
+  admin: { label: CATEGORY_LABEL.admin, tip: `${CATEGORY_LABEL.admin}: forms, errands, bills, bookings` },
+  creative: { label: CATEGORY_LABEL.creative, tip: `${CATEGORY_LABEL.creative}: ideas, sketches, design` },
 };
+
+/**
+ * The title with its first letter a capital when it starts with a small one;
+ * otherwise as it is. A first word with a capital inside ("iPhone", "eBay") is a name: left alone.
+ */
+export function capitalFirst(title: string): string {
+  const first = title.charAt(0);
+  const word = title.split(' ')[0] ?? '';
+  if (first === first.toUpperCase() || word !== word.toLowerCase()) return title;
+  return first.toUpperCase() + title.slice(1);
+}
 
 /** First words that say what kind of work a line is. */
 const GUESS_COMMS = new Set(['call', 'phone', 'ring', 'email', 'e-mail', 'reply', 'respond', 'message', 'text', 'ping', 'dm']);
@@ -983,6 +999,10 @@ export function parseQuickAdd(input: string, now: Date = new Date(), options: Qu
   // Day words, written small (a capital "Sun" or "Friday" is too often a name), not the ones that are also words.
   for (const m of left.matchAll(/(?<=\s)(today|tonight|tomorrow|tmr|yesterday|monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|tues|thu|thur|thurs|fri)(?=[\s.,!?])/g)) seen(m[0]);
   for (const m of left.matchAll(/(?<=\s)every\s+(?:\d+\s*\S*|other\s+\S+|fortnight|month\S*|year\S*)/gi)) seen(m[0].trim());
+
+  // An hour log's title starts with a capital, like the rest of the list, once "log" is gone (N5.10):
+  // "log guitar practice" is "Guitar practice". A digit or a capital is left as typed; an import keeps its line as written.
+  if (out.openEnded && options.guessCategory !== false) out.title = capitalFirst(out.title);
 
   // ── chips: one per thing recognised, read off the result so they cannot disagree with it ──
   if (out.openEnded) chips.push({ icon: Hourglass, label: 'hour log', key: 'log' });

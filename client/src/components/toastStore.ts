@@ -19,9 +19,11 @@ export interface Toast {
 /**
  * Which mark a toast shows in place of its icon: Tock's head for the XP
  * notice after a completion (useCompleteQuest pushes it with the star), or
- * for any toast that asks; otherwise none, and the icon draws.
+ * for any toast that asks; otherwise none, and the icon draws. With the
+ * mascot off (`tockOn` false, Settings) never Tock: the plain icon (R5.3).
  */
-export function toastStamp(t: Pick<Toast, 'icon' | 'variant' | 'stamp'>): 'tock' | null {
+export function toastStamp(t: Pick<Toast, 'icon' | 'variant' | 'stamp'>, tockOn = true): 'tock' | null {
+  if (!tockOn) return null;
   if (t.stamp === 'tock') return 'tock';
   return t.icon === Star && t.variant === 'xp' ? 'tock' : null;
 }

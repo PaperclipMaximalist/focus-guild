@@ -159,14 +159,15 @@ settings.put('/', async (c) => {
   }
   // In the member's turn for settings writes (PD6), from the value stored
   // now: what the Route owns (the "time available" slider, the rests in its
-  // menu, the busy times) keeps its value through a Settings save. A body
-  // with no workDays key (a tab opened before days off existed) keeps the
-  // stored days off (PD1); the current page always sends them.
-  const sentDays = typeof body === 'object' && body !== null && 'workDays' in body;
+  // menu, the busy times) keeps its value through a Settings save. The
+  // days off are the Settings page's own: a body with no workDays key means
+  // every day, as in round 3 (X5.1). The round 3 page leaves workDays out
+  // exactly when all seven days are on, so keeping the stored days there
+  // (round 4's PD1) lost "every day back on". The round 4 page always sends
+  // workDays.
   const { result: saved } = await editSettings(user.id, user.schedulerSettings, (stored) => {
     const kept = routeOwned(stored);
-    const days = !sentDays && Array.isArray(stored.workDays) ? { workDays: stored.workDays as number[] } : {};
-    const next: SchedulerOverrides & { workDays?: number[] } = { ...overrides, ...days };
+    const next: SchedulerOverrides & { workDays?: number[] } = { ...overrides };
     return { save: { ...next, ...kept }, result: next };
   });
   // The plan follows the new settings on the server, as busy times do, so a

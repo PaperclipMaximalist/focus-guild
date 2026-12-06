@@ -31,7 +31,7 @@
  *     new-step field (S4.4).
  */
 
-import { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ApiRequestError, aiApi, aiFeatures, api, errorText, type Quest, type QuestNode, type QuestRollup, type XPEventDTO } from '../lib/api';
 import { isPutOff } from '../lib/questState';
@@ -45,11 +45,13 @@ import { sfxStart } from '../lib/sfx';
 import { useCompleteQuest } from '../lib/useCompleteQuest';
 import { useToastStore } from './toastStore';
 import { formatDeadline, formatDeadlineExact } from '../lib/formatters';
-import { finishedLine, minutesLine, plannedWhen, treeIds, treeLogged, workLeft } from './questTime';
+import { CATEGORY_LABEL } from '../lib/names';
+import { finishedLine, minutesLine, plannedWhen, treeIds, treeLogged, withStepMinutes, workLeft } from './questTime';
 import { reopenQuest } from './reopenQuest';
 import { SubQuestList } from './SubQuestList';
 import { findStep, stepAsQuest } from './stepTree';
 import { QuestModal } from './QuestModal';
+import { sheetHistory } from './sheetHistory';
 import { useDialog } from '../lib/useDialog';
 import { ArrowLeft, CalendarCheck, CalendarClock, Check, Pencil, Play, RotateCcw, Timer, Trash2, TriangleAlert, Undo2, WandSparkles, X } from 'lucide-react';
 
@@ -68,18 +70,24 @@ interface Props {
   step?: Quest | null;
 }
 
-const CATEGORY_LABEL: Record<string, string> = {
-  deep_work: 'Deep work',
-  comms: 'Comms',
-  admin: 'Admin',
-  creative: 'Creative',
-};
 
 export function QuestDetail({ open, quest: parentQuest, onClose, onEdit, onComplete, step: initialStep = null }: Props) {
   const { removeWithUndo, notToday, bringBack, load: loadQuests } = useQuestStore();
   const complete = useCompleteQuest();
   const titleId = useId();
   const boxRef = useDialog(open && !!parentQuest, onClose);
+  // Back closes the sheet, and the page behind stays put; closing it any other way
+  // takes its history entry back off (decision 6, as the editor does: sheetHistory.ts).
+  const sheetId = useId();
+  const closeOnBack = useRef(onClose);
+  useEffect(() => {
+    closeOnBack.current = onClose;
+  });
+  const shown = open && !!parentQuest;
+  useEffect(() => {
+    if (!shown) return;
+    return sheetHistory()?.open(sheetId, () => closeOnBack.current());
+  }, [shown, sheetId]);
   const pushToast = useToastStore((s) => s.push);
   const startTimer = useTimerStore((s) => s.start);
   const showTimer = useTimerStore((s) => s.show);
@@ -456,7 +464,8 @@ export function QuestDetail({ open, quest: parentQuest, onClose, onEdit, onCompl
                 {finished ? (
                   <p className="tnum text-xs mt-1 font-semibold" style={{ color: 'var(--color-green)' }}>
                     {isStep && 'Step · '}
-                    {finishedLine(quest, now)}
+                    {/* Its own minutes and its steps', as the steps list under it says (decision 4). */}
+                    {finishedLine(withStepMinutes(quest, steps?.loggedAll), now)}
                   </p>
                 ) : (
                   <p className="tnum text-xs mt-1" style={{ color: 'var(--color-muted)' }}>
@@ -464,7 +473,7 @@ export function QuestDetail({ open, quest: parentQuest, onClose, onEdit, onCompl
                     {isPutOff(quest) && `Back ${backDay(planDays)} · `}
                     {timeLine}
                     {` · ${deadlineLine}`}
-                    {quest.category && ` · ${CATEGORY_LABEL[quest.category] ?? quest.category}`}
+                    {quest.category && ` · ${(CATEGORY_LABEL as Record<string, string>)[quest.category] ?? quest.category}`}
                   </p>
                 )}
                 {plannedLine && (

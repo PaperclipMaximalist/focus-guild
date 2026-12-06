@@ -374,13 +374,16 @@ describe('the summary’s new numbers and the meal (contract 3)', () => {
     }
   });
 
-  it('a low energy check with free time and waiting work reads limit "energy"', async () => {
+  // Round 5B (director's decision): the energy check never limits today, so
+  // a low one with free time and waiting work reads "held", never "energy".
+  it('a low energy check with free time and waiting work reads limit "held", never "energy"', async () => {
     member();
     quest('Essay', { estimatedMinutes: 600 });
     day.energy = 2;
     const { body } = await send('POST', '/generate', {});
     const today = body.data.summary.today;
-    if (today.canFill) expect(today.limit).toBe('energy');
+    expect(today.limit).not.toBe('energy');
+    if (today.canFill) expect(today.limit).toBe('held');
     else expect(today.limit).toBeNull();
   });
 });

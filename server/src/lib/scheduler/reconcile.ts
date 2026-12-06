@@ -28,7 +28,7 @@
 
 import { canDonate, dueWithinPlan, MIN_SITTING_MIN, minSitting, type DayBudget } from './budget.js';
 import { buildDay, workBefore, type ConstructedDay } from './constructor.js';
-import type { PlacedRef } from './planner.js';
+import { tierRank, type PlacedRef } from './planner.js';
 import { composeWhy } from './explain.js';
 import { restPolicy } from './config.js';
 import type { Block, Task, UserConfig } from './types.js';
@@ -41,6 +41,13 @@ const SNAP_MS = 5 * MS_PER_MIN;
 const SHARD_MIN = 20;
 /** A quest this long or longer is "not small": its pieces must be real sittings. */
 const REAL_QUEST_MIN = 30;
+/**
+ * The least a quest that must be done on this day (no later working window
+ * opens before its deadline) is given of the time left before its deadline,
+ * when it cannot fit whole (W5.3, S5.8): "38m of 45m fits" beats nothing, and
+ * the rest is its shortfall.
+ */
+const LAST_CHANCE_MIN = 10;
 
 type Placed = Omit<Block, 'id'>;
 
@@ -144,9 +151,11 @@ export function reconcile(
         const donors = [...donorMin]
           .map(([id, m]) => ({ task: taskMap.get(id)!, m }))
           .filter((d) => d.task && canDonate(d.task, t, days, dropped))
+          // (High work gives way last: decision 1, W5.2.)
           .sort(
             (a, b) =>
               Number(dropped.has(b.task.id)) - Number(dropped.has(a.task.id)) ||
+              tierRank(a.task) - tierRank(b.task) ||
               b.task.deadline - a.task.deadline ||
               (a.task.id < b.task.id ? -1 : 1),
           );
@@ -233,6 +242,8 @@ export function reconcile(
   for (let i = 0; i < days.length; i += 1) {
     if (![...need.values()].some((v) => v > EPSILON_MIN)) break;
     const day = days[i]!;
+    /** Is this day the quest's last chance (no later working window opens before its deadline)? */
+    const lastDay = (t: Task) => t.deadline <= (days[i + 1]?.workStart ?? Infinity);
     const blocks: Placed[] = [...out[i]!.blocks].sort((a, b) => a.start - b.start);
     // The check-in cap still holds for today.
     let capLeft = i === 0 && config.todayCapMin !== undefined
@@ -259,6 +270,13 @@ export function reconcile(
           ({ t }) => (need.get(t.id) ?? 0) > EPSILON_MIN && t.deadline > gs && (t.notBefore ?? 0) <= gs,
         );
         const fits = (t: Task) => (room(t.deadline) - gs) / MS_PER_MIN;
+        // Work that can't move (a replan's kept blocks) and its rest, for the last-chance piece.
+        const fixedWork = day.immovableThisDay.filter((b) => b.type === 'work');
+        const restsBeside = (at: number) => !fixedWork.some((b) => b.end <= at && at - b.end < breakMin * MS_PER_MIN);
+        const lastFits = (t: Task) => {
+          const wall = fixedWork.reduce((m, b) => (b.start >= gs && b.start < m ? b.start : m), Infinity);
+          return (Math.min(room(t.deadline), wall - breakMin * MS_PER_MIN) - gs) / MS_PER_MIN;
+        };
         // A quest that can finish here, first; otherwise a real sitting on one that can't.
         const shard = (t: Task) => need.get(t.id)! < SHARD_MIN && t.totalMin >= REAL_QUEST_MIN;
         // A quest done in one go only ever goes in whole: all of it, with none of it placed elsewhere.
@@ -266,7 +284,13 @@ export function reconcile(
         const finish = open.find(({ t }) => need.get(t.id)! <= fits(t) + EPSILON_MIN && !shard(t) && whole(t));
         // (Not a shard here either: `partial` used to take one, since a gap of
         // 25 minutes "fits a sitting" of a 7-minute need, and placed the 7.)
-        const partial = finish ? null : open.find(({ t }) => !t.oneGo && !shard(t) && fits(t) >= Math.max(MIN_SITTING_MIN, minSitting(t, need.get(t.id)!)));
+        // On a quest's last day, what is left before its deadline goes to it
+        // even when that is less than a sitting (W5.3, S5.8).
+        // (Keeping a rest beside work that can't move, which gapsOf doesn't see.)
+        const partial = finish
+          ? null
+          : open.find(({ t }) => !t.oneGo && !shard(t) && fits(t) >= Math.max(MIN_SITTING_MIN, minSitting(t, need.get(t.id)!))) ??
+            open.find(({ t }) => !t.oneGo && !shard(t) && lastDay(t) && restsBeside(gs) && lastFits(t) >= LAST_CHANCE_MIN);
         const pick = finish ?? partial;
         if (!pick) break;
         const t = pick.t;
@@ -276,9 +300,12 @@ export function reconcile(
         let chunk = Math.floor(Math.min(need.get(t.id)!, fits(t), cap));
         if (!t.oneGo && need.get(t.id)! - chunk > EPSILON_MIN && chunk > t.maxChunkMin && t.maxChunkMin > 0) chunk = Math.floor(Math.min(chunk, t.maxChunkMin));
         // Don't leave a shard behind: take it all if it nearly fits, else leave a real piece.
+        // (Not on its last day: what is left after it then has no later time.)
+        if (pick === partial && lastDay(t) && fits(t) < Math.max(MIN_SITTING_MIN, minSitting(t, need.get(t.id)!))) chunk = Math.floor(Math.min(chunk, lastFits(t)));
+        const final = lastDay(t) && chunk >= Math.min(fits(t), lastFits(t)) - 1;
         const after = need.get(t.id)! - chunk;
-        if (after > EPSILON_MIN && after < SHARD_MIN && t.totalMin >= REAL_QUEST_MIN) chunk = Math.floor(chunk - (SHARD_MIN - after));
-        if (chunk < Math.min(SHARD_MIN, need.get(t.id)!, t.maxChunkMin > 0 ? t.maxChunkMin : Infinity)) break;
+        if (!final && after > EPSILON_MIN && after < SHARD_MIN && t.totalMin >= REAL_QUEST_MIN) chunk = Math.floor(chunk - (SHARD_MIN - after));
+        if (chunk < (final ? LAST_CHANCE_MIN : Math.min(SHARD_MIN, need.get(t.id)!, t.maxChunkMin > 0 ? t.maxChunkMin : Infinity))) break;
         const end = gs + chunk * MS_PER_MIN;
         const why = composeWhy({ task: t, start: gs, end, prev: workBefore(dayRefs(), gs), config });
         added.push({

@@ -81,7 +81,7 @@ export function generateSchedule(
   const settled = config.gapMin === undefined && !config.fillDays
     ? { result: fresh, tasks: late }
     : replanFolded(fresh.schedule, late, config, now, routines ? { routines } : {}, carry);
-  return unfold(settled.result, fold, new Map(), tasks, settled.tasks, config, now, carry.underWay);
+  return unfold(settled.result, fold, new Map(), tasks, settled.tasks, config, now, carry.underWay, carry.onNow);
 }
 
 /**
@@ -111,7 +111,7 @@ export function replan(
   };
   const carry: ReflowCarry = { underWay: new Set() };
   const settled = replanFolded(currentSchedule.map((b) => foldBlock(b, fold)), folded, config, now, mapped, carry);
-  return unfold(settled.result, fold, original, tasks, settled.tasks, config, now, carry.underWay);
+  return unfold(settled.result, fold, original, tasks, settled.tasks, config, now, carry.underWay, carry.onNow);
 }
 
 /** replan's work, on tasks whose steps may be folded. Also gives the tasks as planned (late ones with their stand-in deadlines). */
@@ -161,8 +161,11 @@ function unfold(
   config: UserConfig,
   clock: number,
   held: ReadonlySet<string>,
+  /** Blocks nobody timed kept whole on now (W5.1): cut and floored like `held`, but not "under way" in the reasons. */
+  onNow: ReadonlySet<string> = new Set(),
 ): SchedulerResult {
   if (!fold.groups.size) return result;
+  const kept = new Set([...held, ...onNow]);
   const now = Math.ceil(clock / MS_PER_MIN) * MS_PER_MIN;
   const taken = new Set(result.schedule.map((b) => b.id));
   let n = 0;
@@ -172,7 +175,7 @@ function unfold(
     taken.add(id);
     return { ...piece, id };
   };
-  const cut = unfoldSteps(result.schedule, fold, original, now, mint, held, result.feasibilityReport.issues);
+  const cut = unfoldSteps(result.schedule, fold, original, now, mint, kept, result.feasibilityReport.issues);
   // The steps as planned: a late quest's steps are late, with its stand-in deadline.
   const byId = new Map(planned.map((t) => [t.id, t]));
   const real = tasks.map((t) => {
@@ -182,7 +185,7 @@ function unfold(
   const ahead = cut.schedule.filter((b) => b.end > now);
   const behind = cut.schedule.filter((b) => b.end <= now);
   const days = buildDayInfo(config, now, ahead.filter((b) => b.type === 'fixed' || b.locked));
-  const floored = applyFloor(ahead, real, cut.issues, now, days, (b) => held.has(b.id));
+  const floored = applyFloor(ahead, real, cut.issues, now, days, (b) => kept.has(b.id));
   const explained = explainPlan(floored.blocks, real, days, floored.issues, config, now, held);
   const issues = floored.issues;
   return {

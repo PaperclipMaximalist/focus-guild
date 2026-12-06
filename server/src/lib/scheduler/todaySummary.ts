@@ -12,6 +12,7 @@
  */
 
 import { buildDayInfo, isToday, MIN_SITTING_MIN, minSitting } from './budget.js';
+import { userMidnightUtc, workDayEndUtc, workDayStartUtc } from './tz.js';
 import type { Block, Task, UserConfig } from './types.js';
 
 const MS_PER_MIN = 60_000;
@@ -29,7 +30,13 @@ export interface TodaySummary {
   openMin: number;
   /** Share of the available time the plan uses, 0 to 1. */
   usedShare: number;
-  /** Minutes of open quests planned after today, or not planned at all, that could go today. */
+  /**
+   * Minutes of open quests planned after today, or not planned at all, that
+   * could go today. Not the minutes of a quest due later today that the plan
+   * could not fit before its deadline: that is a shortfall, and a fill would
+   * not place it (round 5B). Once its deadline has passed it is late work and
+   * counts again.
+   */
   waitingMin: number;
   /** Open time and waiting work: "Fill the rest of today" would add something. */
   canFill: boolean;
@@ -43,13 +50,19 @@ export interface TodaySummary {
   busyMin: number;
   /** What today's done work is worth: quests finished today at their estimate (or their logged minutes, if more), plus minutes logged today on open quests. Passed time never counts. */
   doneMin: number;
-  /** `doneMin` plus the quest work planned ahead today: "N% done" is doneMin / goalMin. */
+  /**
+   * `doneMin` plus today's planned work on open quests, every work block of
+   * today at its whole planned length, whether it is past, on now or ahead
+   * (R5.2, W5.10): "N% done" is doneMin / goalMin. It does not shrink with
+   * the clock, and a missed block does not bring the ring nearer to closed.
+   */
   goalMin: number;
   /**
    * Why today holds fewer quest minutes than its free time, when it does and
-   * work is waiting: 'energy' (today's energy check is low, so the plan is
-   * kept light), 'held' (the plan keeps today as it was: later work waits
-   * for its own day). null otherwise.
+   * work is waiting: 'held' (the plan keeps today as it was: later work waits
+   * for its own day). null otherwise. 'energy' is no longer sent (round 5B):
+   * the planner sets no energy cap, so the energy check never limits today;
+   * it stays in the type for callers that still name it.
    */
   limit: 'energy' | 'held' | null;
 }
@@ -63,12 +76,36 @@ export interface TodaySummaryOptions {
   loggedMin?: number;
   /** What today's done work is worth (see `doneMinutes`). */
   doneMin?: number;
-  /** Today's energy check (1 to 5), when there is one: a low one is the reason today is light. */
+  /** Today's energy check (1 to 5). Accepted and ignored: it never limits today (round 5B). */
   energyLevel?: number | null;
 }
 
-/** An energy check at or below this keeps today light (the plan's energy curve is scaled down). */
-export const LOW_ENERGY_LEVEL = 3;
+/**
+ * Today's planned work still owed on open quests (R5.2, W5.10): for each
+ * open quest, the whole planned length of its work blocks that start in the
+ * member's working day (past, on now or ahead, as reflow counts "today"),
+ * never more than the quest has left (`remainingMin`, which already leaves
+ * out logged time, so nothing in `doneMin` counts twice; and a missed block
+ * that a re-plan placed again counts once). null without the quests (the
+ * plan read back after a restart): the caller then counts the work ahead.
+ */
+export function openWorkToday(schedule: readonly Block[], tasks: readonly Task[], config: UserConfig, now: number): number | null {
+  if (!tasks.length) return null;
+  const tz = config.tzOffsetMin ?? 0;
+  const dayStart = workDayStartUtc(now, tz, config.workingHours);
+  const dayEnd = workDayEndUtc(now, tz, config.workingHours);
+  const open = new Map<string, Task>();
+  for (const t of tasks) if (t.status !== 'done') open.set(t.id, t);
+  const planned = new Map<string, number>();
+  for (const b of schedule) {
+    if (b.type !== 'work' || !b.taskId || !open.has(b.taskId)) continue;
+    if (!Number.isFinite(b.start) || !Number.isFinite(b.end) || b.start < dayStart || b.start >= dayEnd) continue;
+    planned.set(b.taskId, (planned.get(b.taskId) ?? 0) + Math.max(0, b.end - b.start) / MS_PER_MIN);
+  }
+  let total = 0;
+  for (const [id, min] of planned) total += Math.min(min, Math.max(0, open.get(id)!.remainingMin));
+  return Math.round(total);
+}
 
 /** Minutes covered by `blocks` inside [from, to], overlaps counted once. */
 export function minutesInside(blocks: ReadonlyArray<{ start: number; end: number }>, from: number, to: number): number {
@@ -113,6 +150,10 @@ export function todaySummary(
     busyMin: 0, doneMin, goalMin: doneMin, limit: null,
   };
   if (dayOff) return none;
+  // Today's open work at its whole planned length (R5.2, W5.10); also after
+  // hours, so a day with missed blocks does not end with a full ring.
+  const owed = openWorkToday(schedule, tasks, config, now);
+  if (owed !== null) none.goalMin = doneMin + owed;
   const ahead = schedule.filter((b) => Number.isFinite(b.start) && b.end > now);
   const day = buildDayInfo(config, now, ahead)[0];
   const bare = buildDayInfo(config, now, [])[0];
@@ -130,19 +171,40 @@ export function todaySummary(
   const busyMin = minutesInside(ahead.filter((b) => b.type === 'fixed'), from, to);
 
   // Work that could come into today: quest minutes planned on a later day,
-  // or not planned at all, for quests that may be worked on today.
+  // or not planned at all, for quests that may be worked on today. A quest
+  // due later today (before midnight, or before the window's end if that is
+  // later) has nowhere else to go: what the plan did not fit before its
+  // deadline is a shortfall that a fill would not place, so it does not wait
+  // (round 5B). Once the deadline has passed the quest is late (`late`, or its
+  // own deadline behind now): the planner puts late work first, and a fill
+  // can add it, so it counts again.
+  const todayEnd = Math.max(to, userMidnightUtc(now, config.tzOffsetMin ?? 0) + 24 * 60 * MS_PER_MIN);
+  const shortToday = (t: Task) => !t.late && t.deadline > now && t.deadline <= todayEnd;
   const placed = new Map<string, number>();
   for (const b of ahead) if (work(b) && b.start < to) placed.set(b.taskId!, (placed.get(b.taskId!) ?? 0) + inToday(b));
+  // Two more kinds of work a fill cannot bring into today (round 5B, the
+  // director's check): minutes pinned to a later day (a block moved there by
+  // hand stays there), and a quest done in one go that is longer than the
+  // longest free stretch left today.
+  const pinnedLater = new Map<string, number>();
+  for (const b of ahead) {
+    if (work(b) && b.locked && b.start >= to) pinnedLater.set(b.taskId!, (pinnedLater.get(b.taskId!) ?? 0) + (b.end - b.start) / MS_PER_MIN);
+  }
+  const freeToday = day.key === bare.key
+    ? day.freeIntervals.map((iv) => Math.max(0, Math.min(iv.end, to) - Math.max(iv.start, from)) / MS_PER_MIN)
+    : [];
+  const longestFree = freeToday.reduce((m, len) => Math.max(m, len), 0);
   const waiting: Array<{ task: Task; left: number }> = [];
   for (const t of tasks) {
-    if (t.status === 'done' || (t.notBefore ?? 0) >= to) continue;
-    const left = t.remainingMin - (placed.get(t.id) ?? 0);
-    if (left >= 1) waiting.push({ task: t, left });
+    if (t.status === 'done' || (t.notBefore ?? 0) >= to || shortToday(t)) continue;
+    const left = t.remainingMin - (placed.get(t.id) ?? 0) - (pinnedLater.get(t.id) ?? 0);
+    if (left < 1 || (t.oneGo && left > longestFree)) continue;
+    waiting.push({ task: t, left });
   }
   let waitingMin = waiting.reduce((m, w) => m + w.left, 0);
   // Without the quests (the plan read back after a restart), what the plan
-  // holds for later days is the work that is waiting.
-  if (!tasks.length) waitingMin = ahead.filter((b) => work(b) && b.start >= to).reduce((m, b) => m + (b.end - b.start) / MS_PER_MIN, 0);
+  // holds for later days and has not pinned there is the work that is waiting.
+  if (!tasks.length) waitingMin = ahead.filter((b) => work(b) && !b.locked && b.start >= to).reduce((m, b) => m + (b.end - b.start) / MS_PER_MIN, 0);
   waitingMin = Math.round(waitingMin);
 
   // Open time counts only where the planner would really put a block: a
@@ -151,18 +213,11 @@ export function todaySummary(
   // used to be offered, and "Fill the rest of today" then added nothing.
   const chunk = smallestSitting(waiting);
   const rest = Math.max(0, config.gapMin ?? 0);
-  const openMin = Math.round(
-    day.key === bare.key
-      ? day.freeIntervals.reduce((m, iv) => {
-          const len = Math.max(0, Math.min(iv.end, to) - Math.max(iv.start, from)) / MS_PER_MIN;
-          return len >= chunk + 2 * rest ? m + len : m;
-        }, 0)
-      : 0,
-  );
+  const openMin = Math.round(freeToday.reduce((m, len) => (len >= chunk + 2 * rest ? m + len : m), 0));
   const canFill = openMin >= chunk && waitingMin >= FILL_OFFER_MIN;
-  // Free time the plan left open while work waits: say why (W4.5).
-  const low = typeof opts.energyLevel === 'number' && opts.energyLevel <= LOW_ENERGY_LEVEL;
-  const limit: TodaySummary['limit'] = canFill ? (low ? 'energy' : 'held') : null;
+  // Free time the plan left open while work waits: say why (W4.5). Never
+  // 'energy': the energy check does not take minutes out of today (round 5B).
+  const limit: TodaySummary['limit'] = canFill ? 'held' : null;
 
   return {
     dayOff,
@@ -175,7 +230,7 @@ export function todaySummary(
     loggedMin,
     busyMin,
     doneMin,
-    goalMin: doneMin + plannedMin,
+    goalMin: doneMin + (owed ?? plannedMin),
     limit,
   };
 }

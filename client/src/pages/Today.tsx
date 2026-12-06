@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AnimatePresence } from 'framer-motion';
+import { useShallow } from 'zustand/react/shallow';
 import { Link } from 'react-router-dom';
 import { useQuestStore } from '../store/useQuestStore';
 import { useUserStore } from '../store/useUserStore';
@@ -40,14 +41,17 @@ import {
   deadlineTomorrow,
   dueNoTimeTitle,
   dueTodayNoTime,
+  missedDueToday,
   missedQuests,
-  missedSentence,
   missedStops,
+  missedTitle,
+  routinesLeftToday,
   noTimeLeftToday,
   spellMinutes,
   todayCountLine,
   todayLists,
   topQuestId,
+  workUntilDeadline,
   workUntilFor,
   workUntilSuggested,
 } from './todayPlan';
@@ -171,6 +175,7 @@ function feedNoticeHidden(userId: string): boolean {
 }
 
 export default function Today() {
+  // Only the fields Today reads, so a store write elsewhere does not re-render the whole page (R5.1).
   const {
     quests,
     completed,
@@ -188,7 +193,26 @@ export default function Today() {
     removeWithUndo,
     notToday,
     update: updateQuest,
-  } = useQuestStore();
+  } = useQuestStore(
+    useShallow((s) => ({
+      quests: s.quests,
+      completed: s.completed,
+      recurring: s.recurring,
+      loaded: s.loaded,
+      loading: s.loading,
+      error: s.error,
+      completedLoaded: s.completedLoaded,
+      completedError: s.completedError,
+      recurringLoaded: s.recurringLoaded,
+      recurringError: s.recurringError,
+      load: s.load,
+      loadCompleted: s.loadCompleted,
+      loadRecurring: s.loadRecurring,
+      removeWithUndo: s.removeWithUndo,
+      notToday: s.notToday,
+      update: s.update,
+    })),
+  );
   const schedule = useScheduleStore((s) => s.schedule);
   const blockQuests = useScheduleStore((s) => s.blockQuests);
   const activeBlockId = useScheduleStore((s) => s.activeBlockId);
@@ -202,12 +226,25 @@ export default function Today() {
   // The plan's days and which are off (round3 contract 2): "put off until Monday".
   const planDays = useScheduleStore((s) => s.days);
   const complete = useCompleteQuest();
-  const { user } = useUserStore();
+  // Only what Today reads from the member, so an XP write does not redraw the page (R5.1).
+  const userId = useUserStore((s) => s.user?.id ?? null);
+  const hasUser = useUserStore((s) => s.user !== null);
+  const noXP = useUserStore((s) => (s.user?.totalXP ?? 0) === 0);
   const { today: checkIn, load: loadCheckIn } = useCheckInStore();
   const completionsToday = (() => {
     const t = new Date();
     return completed.filter((q) => {
       if (!q.completedAt) return false;
+      const c = new Date(q.completedAt);
+      return c.getFullYear() === t.getFullYear() && c.getMonth() === t.getMonth() && c.getDate() === t.getDate();
+    }).length;
+  })();
+  // Quests (not routines) sealed today: the done part of Tock's quest ring, which the heading counts (decision 10).
+  const questsDoneToday = (() => {
+    const t = new Date();
+    const routineIds = new Set(recurring.map((q) => q.id));
+    return completed.filter((q) => {
+      if (!q.completedAt || q.isRecurring || routineIds.has(q.id)) return false;
       const c = new Date(q.completedAt);
       return c.getFullYear() === t.getFullYear() && c.getMonth() === t.getMonth() && c.getDate() === t.getDate();
     }).length;
@@ -265,7 +302,6 @@ export default function Today() {
   }, [load, loadCompleted, loadRecurring, loadCheckIn]);
 
   // A calendar still asking with a plan link from before November: say so here, where the member looks (once).
-  const userId = user?.id ?? null;
   // Step 3 of the welcome guide: the Plan opened. Leaving Today for the Plan (by any link or tab) counts;
   // at unmount the address is already the new page's.
   useEffect(
@@ -301,6 +337,14 @@ export default function Today() {
   const current = late.length + today.length;
   // The heading's count is Tock's quest set (contract 7): planned today, late, or due before today ends.
   const forToday = useMemo(() => dayQuestIds(quests, schedule, now, blockQuests).size, [quests, schedule, now, blockQuests]);
+  // Routines still due today: with no quests left the heading says so, not "Nothing left" (N5.7).
+  const routinesLeft = useMemo(() => routinesLeftToday(recurring, schedule, now), [recurring, schedule, now]);
+  // Every quest Today knows by id: the plan's own (steps and their quests) and the open list (newer).
+  const questLookup = useMemo(() => {
+    const out: Record<string, Quest | undefined> = { ...blockQuests };
+    for (const q of quests) out[q.id] = { ...out[q.id], ...q };
+    return out;
+  }, [blockQuests, quests]);
 
   // The scene's signal (calm, or amber with late quests) follows the list here.
   useEffect(() => {
@@ -324,18 +368,21 @@ export default function Today() {
 
   // No time left today (the working day is over, or the time available ran out): "Fit them back in" cannot help.
   const noTime = noTimeLeftToday(summary?.today, available, now);
-  // Quests due later today that the plan has no time for (N4.6): the Plan's warning, as one row here.
+  // Quests due later today that do not fit whole (N4.6, S5.1, W5.11): the Plan's warning, as one row here,
+  // steps rolled up to their quest.
   const dueNoTime = useMemo(
-    () => (loaded ? dueTodayNoTime(feasibilityReport.issues, quests, schedule, now) : []),
-    [loaded, feasibilityReport, quests, schedule, now],
+    () => (loaded ? dueTodayNoTime(feasibilityReport.issues, quests, schedule, now, blockQuests) : []),
+    [loaded, feasibilityReport, quests, schedule, now, blockQuests],
   );
 
   // A missed quest that is also due tonight is named once, in the due row: its "Move to tomorrow" moves the
   // deadline too, where "Do it tomorrow" would leave it late.
   const missedAfterHours = useMemo(() => {
     const due = new Set(dueNoTime.map((d) => d.quest.id));
-    return missedList.filter((m) => !due.has(topQuestId(m.id, blockQuests)));
-  }, [missedList, dueNoTime, blockQuests]);
+    return missedList.filter((m) => !due.has(topQuestId(m.id, questLookup)));
+  }, [missedList, dueNoTime, questLookup]);
+  // Of those, the quests due later today (S5.2): the row offers their deadline, never "Do it tomorrow".
+  const missedDue = useMemo(() => missedDueToday(missedAfterHours, blockQuests, quests, now), [missedAfterHours, blockQuests, quests, now]);
 
   /** Run one of the no-time actions, with a toast if it fails. */
   const act = async (key: string, run: () => Promise<unknown>, failTitle: string) => {
@@ -378,7 +425,7 @@ export default function Today() {
   // The list here is the short one, in the plan's order. The whole backlog lives on the Quests page.
   const shown = showAll ? today : today.slice(0, TOP_N);
   // A member who has never finished anything: no zero-filled numbers.
-  const fresh = (user?.totalXP ?? 0) === 0 && completed.length === 0;
+  const fresh = noXP && completed.length === 0;
   // Known to have quests (open ones or routines); until the list has loaded, nobody is known to have none.
   const hasQuests = loaded && (quests.length > 0 || recurring.length > 0);
   // The box and the guide wait until the member and every list are known, then take one place and keep it:
@@ -389,7 +436,7 @@ export default function Today() {
   const listsKnown = (completedLoaded || !!completedError) && (recurringLoaded || !!recurringError);
   const boxReady =
     loaded &&
-    !!user &&
+    hasUser &&
     (quests.length > 0 || listsKnown) &&
     (!guideStarted || checkInRead || !!checkIn);
   const newcomer = boxReady && !hasQuests && fresh;
@@ -435,8 +482,9 @@ export default function Today() {
           : todayCountLine({
               forToday: forToday,
               late: late.length,
-              doneToday: completionsToday,
+              doneToday: questsDoneToday,
               open: late.length + today.length + putOff.length,
+              routinesLeft,
             })}
         {!loaded && completionsToday > 0 && ` · ${completionsToday} done today`}
       </p>
@@ -479,9 +527,43 @@ export default function Today() {
               <div className="panel rows mt-3">
                 <ActionRow
                   icon={CalendarClock}
-                  title={missedSentence(missedAfterHours.map((m) => m.title))}
+                  title={missedTitle(missedAfterHours, questLookup, now)}
                   busy={acting}
-                  actions={[
+                  actions={missedDue.length > 0 ? (() => {
+                    // Due later today (S5.2): work until its deadline, or move the deadline; "Do it tomorrow" would make it late.
+                    const lastDue = missedDue[missedDue.length - 1]!;
+                    const until = workUntilDeadline(lastDue.deadline, now);
+                    return [
+                      ...(until
+                        ? [
+                            {
+                              key: 'missed:due-until',
+                              label: until.label,
+                              icon: Hourglass,
+                              onClick: () =>
+                                void act(
+                                  'missed:due-until',
+                                  () => setAvailable(Math.ceil((until.until - Date.now()) / 60_000)),
+                                  'Time available not changed',
+                                ),
+                            },
+                          ]
+                        : []),
+                      {
+                        key: 'missed:due-tomorrow',
+                        label: 'Move to tomorrow',
+                        icon: CalendarClock,
+                        onClick: () =>
+                          void act(
+                            'missed:due-tomorrow',
+                            async () => {
+                              for (const q of missedDue) await updateQuest(q.id, { deadline: deadlineTomorrow(q, Date.now()) });
+                            },
+                            'Couldn’t move it to tomorrow',
+                          ),
+                      },
+                    ];
+                  })() : [
                     {
                       key: 'missed:tomorrow',
                       label: 'Do it tomorrow',
@@ -517,7 +599,7 @@ export default function Today() {
                   busy={refitting}
                   icon={CalendarClock}
                   tone="var(--color-gold)"
-                  title={`You missed ${missed.count} ${missed.count === 1 ? WORDS.block : `${WORDS.block}s`} (${spellMinutes(missed.minutes)})`}
+                  title={missedList.length > 0 ? missedTitle(missedList, questLookup, now) : `You missed ${missed.count} ${missed.count === 1 ? WORDS.block : `${WORDS.block}s`} (${spellMinutes(missed.minutes)})`}
                   sub={
                     refitting
                       ? 'Fitting them back in…'
@@ -538,8 +620,8 @@ export default function Today() {
                   return (
                     <ActionRow
                       icon={TriangleAlert}
-                      title={dueNoTimeTitle(first.quest)}
-                      sub={more > 0 ? `and ${more} more due today with no time` : undefined}
+                      title={dueNoTimeTitle(first.quest, first)}
+                      sub={more > 0 ? `and ${more} more due today that ${more === 1 ? 'doesn’t' : 'don’t'} fit` : undefined}
                       busy={acting}
                       actions={[
                         ...(until
@@ -620,7 +702,7 @@ export default function Today() {
                   to={PAGES.energy.path}
                   icon={BatteryMedium}
                   title={PAGES.energy.label}
-                  sub="Your energy and free time set how much today’s plan holds"
+                  sub="Your time and energy for today"
                 />
               </div>
             )}

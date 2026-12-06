@@ -10,6 +10,8 @@ import {
   formFromQuest,
   isBlankForm,
   kindOf,
+  MAX_CHUNK_EMPTY_HINT,
+  MAX_CHUNK_PLACEHOLDER,
   plannedStart,
   questBody,
   readDraft,
@@ -129,6 +131,34 @@ describe('a new quest sends what was set, and the kind', () => {
   it('sends a deadline with its time', () => {
     const day = withTime(new Date(2026, 8, 17), '09:00');
     expect(createFields({ ...blankForm(NOW), title: 'Exam', deadline: day }, NOW)).toEqual({ title: 'Exam', deadline: day.toISOString() });
+  });
+});
+
+describe('Longest session is empty unless set (N5.5)', () => {
+  it('opens empty on a quest with no limit of its own, and on a blank form', () => {
+    expect(formFromQuest(quest({ maxChunkMin: null }), NOW).maxChunk).toBe('');
+    expect(blankForm(NOW).maxChunk).toBe('');
+    // Round 5B: the placeholder is short enough to be read whole in the laptop editor's half-width
+    // field; "up to your Longest single block" moved to the line under it while the field is empty.
+    expect(MAX_CHUNK_PLACEHOLDER).toBe('Planner decides');
+    expect(MAX_CHUNK_EMPTY_HINT).toBe('Empty: up to your Longest single block. Longer work is split into pieces this long.');
+  });
+
+  it('an empty field sends null, never 50', () => {
+    expect(questBody(blankForm(NOW)).maxChunkMin).toBeNull();
+    expect(createFields({ ...blankForm(NOW), title: 'Essay' }, NOW)).toEqual({ title: 'Essay' });
+    // Saving an unrelated change leaves the limit unset.
+    expect(editDiff(quest(), (f) => ({ ...f, title: 'Lab report' }))).toEqual({ title: 'Lab report' });
+  });
+
+  it('keeps a value the member typed, and clears one they emptied', () => {
+    expect(formFromQuest(quest({ maxChunkMin: 50 }), NOW).maxChunk).toBe('50');
+    expect(editDiff(quest(), (f) => ({ ...f, maxChunk: '50' }))).toEqual({ maxChunkMin: 50 });
+    expect(editDiff(quest({ maxChunkMin: 40 }), (f) => ({ ...f, maxChunk: '' }))).toEqual({ maxChunkMin: null });
+  });
+
+  it('an empty field is not a problem, and the shortest is not compared with it', () => {
+    expect(checkForm({ ...blankForm(NOW), title: 'Essay', minChunk: '120' })).toEqual({});
   });
 });
 

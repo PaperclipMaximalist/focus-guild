@@ -13,7 +13,7 @@
  *      once in App.tsx) is asked with `quest-modal:open-host`.
  *
  * The host registers itself; only if none is mounted at all (a test, or a
- * build without it) does the old way remain: go to Today, which opens it.
+ * build without it) does the old way remain: go to Today.
  */
 
 export const QUEST_MODAL_OPEN = 'quest-modal:open';
@@ -21,7 +21,6 @@ export const QUEST_MODAL_OPEN = 'quest-modal:open';
 export const QUEST_MODAL_OPEN_HOST = 'quest-modal:open-host';
 
 let hosts = 0;
-let pending = false;
 
 /** The app-wide editor says it is mounted. Returns the function that says it is gone. */
 export function registerNewQuestHost(): () => void {
@@ -41,14 +40,5 @@ export function openNewQuest(navigate?: (to: string) => void) {
     window.dispatchEvent(new CustomEvent(QUEST_MODAL_OPEN_HOST));
     return;
   }
-  if (!navigate) return;
-  pending = true;
-  navigate('/');
-}
-
-/** True once if a new quest was asked for on the way to Today (only when no app-wide editor is mounted). */
-export function takePendingNewQuest(): boolean {
-  const was = pending;
-  pending = false;
-  return was;
+  navigate?.('/');
 }

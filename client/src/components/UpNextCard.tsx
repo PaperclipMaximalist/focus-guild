@@ -22,6 +22,7 @@ import type { Quest, ScheduleBlock } from '../lib/api';
 import { formatDayAndTime, formatDeadline } from '../lib/formatters';
 import { isCurrent } from '../lib/questState';
 import {
+  isOnNow,
   minutesLeftToday,
   nextToOffer,
   noTimeLeftToday,
@@ -54,7 +55,8 @@ function fmtClock(iso: string): string {
 
 function fmtCountdown(ms: number): string {
   const total = Math.max(0, Math.ceil(ms / 60_000));
-  if (total >= 60) return `${Math.floor(total / 60)}h ${total % 60}m`;
+  // A whole hour is "1h", never "1h 0m".
+  if (total >= 60) return total % 60 ? `${Math.floor(total / 60)}h ${total % 60}m` : `${Math.floor(total / 60)}h`;
   return `${total}m`;
 }
 
@@ -107,15 +109,19 @@ export function UpNextCard({ hideWhenEmpty, quietWhenNoTime }: Props) {
         new Date(b.start).getTime() >= startOfDay.getTime() &&
         new Date(b.start).getTime() <= endOfDay.getTime(),
     );
-    const active = work.find(
-      (b) => new Date(b.start).getTime() <= now && new Date(b.end).getTime() > now,
-    );
+    // On now (round 5 contract 2): the block this device's timer runs on, else one that has begun or starts
+    // within the minute (a re-plan starts its first block at the next whole minute).
+    const timingId = timerActive?.questId ?? null;
+    const today = (b: ScheduleBlock) => new Date(b.start).getTime() <= endOfDay.getTime();
+    const active =
+      (timingId ? work.find((b) => b.taskId === timingId && today(b) && isOnNow(b, now, timingId)) : undefined) ??
+      work.find((b) => today(b) && isOnNow(b, now));
     if (active) return { block: active, isActive: true, later, hadToday };
     const next = work.find(
       (b) => new Date(b.start).getTime() > now && new Date(b.start).getTime() <= endOfDay.getTime(),
     );
     return { block: next ?? null, isActive: false, later, hadToday };
-  }, [schedule, now, completed, blockQuests]);
+  }, [schedule, now, completed, blockQuests, timerActive?.questId]);
 
   // A step or a straggler is not in the quest list; the plan carries its own.
   const questFor = (b: ScheduleBlock | null) =>
@@ -155,7 +161,7 @@ export function UpNextCard({ hideWhenEmpty, quietWhenNoTime }: Props) {
         <div className="mt-3.5 flex items-center gap-2">
           {timerActive?.questId === offer.id ? (
             <button type="button" onClick={showTimer} className="btn-primary max-lg:min-h-11">
-              <Timer size={15} aria-hidden /> Resume
+              <Timer size={15} aria-hidden /> Open timer
             </button>
           ) : (
             <button
@@ -254,7 +260,8 @@ export function UpNextCard({ hideWhenEmpty, quietWhenNoTime }: Props) {
     setRefitting(true);
     let ok = false;
     try {
-      ok = await replan();
+      // Re-fit moves the block whole to now (contract 1); a plain re-plan leaves a block on now in place.
+      ok = await replan({ refit: true });
     } finally {
       setRefitting(false);
       // A failed re-plan keeps the line, so it can be tapped again.
@@ -293,8 +300,9 @@ export function UpNextCard({ hideWhenEmpty, quietWhenNoTime }: Props) {
         )}
         <div className="mt-3.5 flex items-center gap-2">
           {timerActive?.questId === quest.id ? (
+            // The timer is running on it: open it, not "Resume" as if it were paused (N5.1).
             <button type="button" onClick={showTimer} className="btn-primary max-lg:min-h-11">
-              <Timer size={15} aria-hidden /> Resume
+              <Timer size={15} aria-hidden /> Open timer
             </button>
           ) : (
             <button type="button" onClick={handleStart} className="btn-primary max-lg:min-h-11">

@@ -5,7 +5,7 @@
  * busy store's own rule). Pure, for busyDefaults.test.ts.
  */
 
-import { defaultStart } from '../store/useBusyStore';
+import { WEEK, defaultStart } from '../store/useBusyStore';
 
 export interface WorkHours {
   /** Hours from local midnight, e.g. 9 or 9.5. */
@@ -49,4 +49,20 @@ export function busyDefaults(
   }
   start = Math.max(0, Math.min(23 * 60, start));
   return { startMin: start, endMin: Math.min(start + 60, LAST) };
+}
+
+/**
+ * The Save button's words (S5.9): with "Every week" chosen it names the days,
+ * so a weekly time saved on the wrong days is seen before it is saved:
+ * "Save · every Saturday", "Save · every Mon, Wed and Fri", "Save · every day".
+ * Plain "Save" for one day, or with no day picked yet.
+ */
+export function busySaveLabel(repeat: boolean, days: readonly number[]): string {
+  if (!repeat) return 'Save';
+  const picked = WEEK.filter((w) => days.includes(w.day));
+  if (picked.length === 0) return 'Save';
+  if (picked.length === 7) return 'Save · every day';
+  if (picked.length === 1) return `Save · every ${picked[0]!.long}`;
+  const names = picked.map((w) => w.short);
+  return `Save · every ${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 }

@@ -28,6 +28,12 @@ export interface DailyFiller {
   enabled?: boolean;
   /** Which days it comes round (repeat.ts); none = every day. */
   repeat?: RepeatRule | null;
+  /**
+   * When the routine was made (ms-epoch), if known. On the day it is made,
+   * after its usual time, it is not "missed": it gets today's next free gap
+   * (N5.2). From the next day on it keeps its usual time.
+   */
+  createdAt?: number;
 }
 
 export interface FillerPlacementInput {
@@ -156,10 +162,16 @@ export function placeDailyFillers(input: FillerPlacementInput): Block[] {
       // The same for a routine with no hour of its own, now that it has a
       // usual time: opened late, it used to land on "now", in front of
       // whatever was due that evening.
-      if (now - preferredStart > ROUTINE_MISSED_AFTER_MIN * MS_PER_MIN) return;
+      // A routine made today after its usual time was never missed (N5.2):
+      // "Stretch every day" added at 12:25 with hours 9 to 18 used to get no
+      // time today ("No time today", first one tomorrow 9:00). It takes the
+      // next free gap from now inside today's window; tomorrow, its usual time.
+      const newToday = day === 0 && typeof f.createdAt === 'number' && Number.isFinite(f.createdAt) && f.createdAt > preferredStart;
+      if (!newToday && now - preferredStart > ROUTINE_MISSED_AFTER_MIN * MS_PER_MIN) return;
       // A routine with a time outside quest hours keeps its time.
-      const lo = Math.max(now, Math.min(wStart, preferredStart));
-      const hi = Math.min(dayEnd, Math.max(wEnd, preferredStart + durMs));
+      const lo = newToday ? wStart : Math.max(now, Math.min(wStart, preferredStart));
+      const hi = newToday ? wEnd : Math.min(dayEnd, Math.max(wEnd, preferredStart + durMs));
+      const target = newToday ? wStart : preferredStart;
 
       // Try with breathing room around what's already placed; if the day is
       // too full for that, fall back to packing.
@@ -168,8 +180,8 @@ export function placeDailyFillers(input: FillerPlacementInput): Block[] {
       const gapMs = roomy ? FILLER_GAP_MIN * MS_PER_MIN : 0;
       const padded = allFixed.map((b) => ({ ...b, start: b.start - gapMs, end: b.end + gapMs }));
       const slot =
-        findNearestSlot(preferredStart, durMs, lo, hi, padded) ??
-        findNearestSlot(preferredStart, durMs, lo, hi, allFixed);
+        findNearestSlot(target, durMs, lo, hi, padded) ??
+        findNearestSlot(target, durMs, lo, hi, allFixed);
       if (slot == null) return; // skip this day for this filler
 
       counter += 1;

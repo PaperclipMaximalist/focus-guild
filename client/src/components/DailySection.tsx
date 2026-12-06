@@ -32,7 +32,10 @@ interface Props {
 }
 
 export function DailySection({ onEdit }: Props) {
-  const { recurring, removeWithUndo, bringBack } = useQuestStore();
+  // Selectors, so a write elsewhere in the store (a seal) does not redraw this list (R5.1).
+  const recurring = useQuestStore((s) => s.recurring);
+  const removeWithUndo = useQuestStore((s) => s.removeWithUndo);
+  const bringBack = useQuestStore((s) => s.bringBack);
   const complete = useCompleteQuest();
   const pushToast = useToastStore((s) => s.push);
   const [bringing, setBringing] = useState<string | null>(null);
@@ -79,7 +82,6 @@ export function DailySection({ onEdit }: Props) {
           {[...undone, ...done].map((q) => (
             <motion.div
               key={q.id}
-              layout
               initial={{ opacity: 0 }}
               animate={{ opacity: q.doneToday ? 0.55 : 1 }}
               exit={{ opacity: 0 }}
@@ -115,7 +117,7 @@ export function DailySection({ onEdit }: Props) {
                 </p>
                 {(() => {
                   // Due today but the plan found it no time today: say when the first one is, not just "due".
-                  const noTime = q.doneToday ? null : routineNoTimeText(q.id, schedule, Date.now());
+                  const noTime = q.doneToday ? null : routineNoTimeText(q.id, schedule, Date.now(), q.title);
                   return noTime ? (
                     <p className="tnum text-xs" style={{ color: 'var(--color-muted)' }}>
                       {noTime}
@@ -155,7 +157,6 @@ export function DailySection({ onEdit }: Props) {
             return (
             <motion.div
               key={q.id}
-              layout
               initial={{ opacity: 0 }}
               animate={{ opacity: 0.6 }}
               exit={{ opacity: 0 }}
@@ -187,7 +188,6 @@ export function DailySection({ onEdit }: Props) {
           {putOff.map((q) => (
             <motion.div
               key={q.id}
-              layout
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}

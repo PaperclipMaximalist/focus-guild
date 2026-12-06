@@ -16,8 +16,8 @@
 
 import type { AvailableTime, FeasibilityIssue, Quest, ScheduleBlock } from '../lib/api';
 import { isLate, isPutOff } from '../lib/questState';
-import { shortfallLine } from '../lib/shortfall';
 import { WORDS } from '../lib/names';
+import { repeatsOn, todayKey } from '../lib/repeat';
 import { missedStops as planMissedStops } from '../store/routePlan';
 
 export interface TodayLists {
@@ -32,7 +32,7 @@ export interface TodayLists {
 const time = (iso: string | null | undefined) => (iso ? new Date(iso).getTime() : NaN);
 
 /** The top-level quest a block's task belongs to: steps are planned, their main quest is listed. */
-export function topQuestId(taskId: string, blockQuests: Record<string, Quest | undefined>): string {
+export function topQuestId(taskId: string, blockQuests: Record<string, Pick<Quest, 'parentQuestId'> | undefined>): string {
   let id = taskId;
   const seen = new Set<string>();
   for (;;) {
@@ -202,13 +202,64 @@ export function spellMinutes(minutes: number): string {
  * `open` is every open quest, put off or not: with some open and none for
  * today, the day is "Nothing left for today", not an empty list.
  */
-export function todayCountLine(counts: { forToday: number; late: number; doneToday: number; open: number }): string {
+export function todayCountLine(counts: {
+  forToday: number;
+  late: number;
+  doneToday: number;
+  open: number;
+  /** Routines due today, not done yet, with a time today (N5.7). */
+  routinesLeft?: number;
+}): string {
+  const routinesLeft = counts.routinesLeft ?? 0;
   const parts: string[] = [];
-  if (counts.forToday > 0) parts.push(`${counts.forToday} for today`);
-  else parts.push(counts.open > 0 || counts.doneToday > 0 ? 'Nothing left for today' : 'Nothing on the list yet');
-  if (counts.late > 0) parts.push(`${counts.late} late`);
+  if (counts.forToday > 0) {
+    // Tock's ring total (director's decision 10): what is open for today plus what was done today.
+    parts.push(`${counts.forToday + counts.doneToday} for today`);
+    if (counts.doneToday > 0) parts.push(`${counts.doneToday} done`);
+    if (counts.late > 0) parts.push(`${counts.late} late`);
+    return parts.join(' · ');
+  }
+  if (routinesLeft > 0) {
+    // No quests left, but a routine still is (N5.7): the day is not over.
+    const left = `${routinesLeft} ${routinesLeft === 1 ? 'routine' : 'routines'} left`;
+    return counts.doneToday > 0 ? `Quests done · ${left}` : `${left} today`;
+  }
+  parts.push(counts.open > 0 || counts.doneToday > 0 ? 'Nothing left for today' : 'Nothing on the list yet');
   if (counts.doneToday > 0) parts.push(`${counts.doneToday} done`);
   return parts.join(' · ');
+}
+
+/**
+ * Routines still to do today (N5.7): they come round today, are not done,
+ * and the plan gave them a time today (a routine with no time today asks
+ * nothing of today, as on Tock's ring).
+ */
+export function routinesLeftToday(recurring: Quest[], schedule: ScheduleBlock[], now: number): number {
+  const today = todayKey(new Date(now));
+  return recurring.filter((r) => !r.doneToday && repeatsOn(r.repeat, today) && routineNoTimeText(r.id, schedule, now, r.title) === null).length;
+}
+
+// ─── "On now" (round 5 contract 2) ──────────────────────────────────────────
+
+/**
+ * A re-plan starts its first block at the next whole minute, so a block made
+ * "for now" starts up to 59 s ahead: it counts as on now all the same.
+ */
+export const ON_NOW_LEAD_MS = 60_000;
+
+/**
+ * A work block is on now when it starts less than a minute from now and has
+ * not ended, or when this device's timer runs on its quest (and it has not ended).
+ */
+export function isOnNow(
+  block: Pick<ScheduleBlock, 'start' | 'end' | 'taskId'>,
+  now: number,
+  timingQuestId?: string | null,
+): boolean {
+  const end = time(block.end);
+  if (!(end > now)) return false;
+  if (timingQuestId && block.taskId === timingQuestId) return true;
+  return time(block.start) - now < ON_NOW_LEAD_MS;
 }
 
 // ─── The block that is on now (S4.2 / W4.4) ─────────────────────────────────
@@ -284,40 +335,116 @@ function endOfLocalDay(now: number): number {
 }
 
 export interface DueNoTime {
+  /** The top-level quest: a short step is told as the quest it belongs to. */
   quest: Quest;
+  /** Its issues rolled into one: the quest's id, the shortfall summed, every suggestion. */
   issue: FeasibilityIssue;
+  /** Minutes of it the plan placed before the deadline. */
+  fitsMin: number;
+  /** Minutes of it that do not fit before the deadline. */
+  shortMin: number;
 }
 
 /**
- * Open quests due later today that the plan gave no time before their
- * deadline (the planner's "won't finish" issues, read through the Plan's own
- * shortfall rule). Late quests are left out: Today lists them already.
+ * Open quests due later today that do not fit whole before their deadline
+ * (the planner's "won't finish" issues). A step's issue is rolled up to its
+ * top-level quest, found through the plan's own quests (which carry the
+ * quests behind issues and their ancestors, round 5 contract 4) and the
+ * open list: one row per quest, its steps' shortfalls summed (S5.1). A quest
+ * that partly fits is listed too (W5.11). Late quests are left out: Today
+ * lists them already.
  */
 export function dueTodayNoTime(
   issues: FeasibilityIssue[],
   quests: Quest[],
   schedule: ScheduleBlock[],
   now: number,
+  blockQuests: Record<string, Quest | undefined> = {},
 ): DueNoTime[] {
-  const byId = new Map(quests.map((q) => [q.id, q]));
+  const lookup: Record<string, Quest | undefined> = { ...blockQuests };
+  for (const q of quests) lookup[q.id] = { ...lookup[q.id], ...q };
+  // The open list holds every open top-level quest: one missing from it is done (or gone).
+  const open = new Map(quests.map((q) => [q.id, q]));
   const end = endOfLocalDay(now);
-  const out: DueNoTime[] = [];
+  const byRoot = new Map<string, FeasibilityIssue[]>();
   for (const issue of issues) {
-    const quest = byId.get(issue.taskId);
+    if (!(issue.shortfallMin > 0) || lookup[issue.taskId]?.status === 'COMPLETE') continue;
+    const root = topQuestId(issue.taskId, lookup);
+    const had = byRoot.get(root);
+    if (had) had.push(issue);
+    else byRoot.set(root, [issue]);
+  }
+  const out: DueNoTime[] = [];
+  for (const [root, members] of byRoot) {
+    const quest = open.get(root);
     if (!quest || quest.status === 'COMPLETE' || isPutOff(quest)) continue;
     const due = time(quest.deadline);
     if (Number.isNaN(due) || due <= now || due > end) continue;
-    if (shortfallLine(issue, quest, schedule, now).fitsMin > 0) continue;
-    out.push({ quest, issue });
+    const shortMin = members.reduce((m, i) => m + i.shortfallMin, 0);
+    const fitsMin = schedule
+      .filter(
+        (b) =>
+          b.type === 'work' &&
+          !!b.taskId &&
+          lookup[b.taskId]?.status !== 'COMPLETE' &&
+          time(b.end) > now &&
+          time(b.end) <= due &&
+          topQuestId(b.taskId, lookup) === root,
+      )
+      .reduce((m, b) => m + b.durationMin, 0);
+    out.push({
+      quest,
+      issue: { taskId: root, shortfallMin: shortMin, suggestions: members.flatMap((i) => i.suggestions) },
+      fitsMin,
+      shortMin,
+    });
   }
   return out.sort((a, b) => time(a.quest.deadline) - time(b.quest.deadline));
 }
 
-/** "Reply to emails is due tonight and has no time" (or "is due at 3:00 PM" before the evening). */
-export function dueNoTimeTitle(quest: Pick<Quest, 'title' | 'deadline'>): string {
+/**
+ * "Reply to emails is due tonight and has no time" (or "is due at 3:00 PM"
+ * before the evening). When part of it fits (W5.11): "Chem lab report is due
+ * tonight: 3h 45m of it doesn’t fit".
+ */
+export function dueNoTimeTitle(quest: Pick<Quest, 'title' | 'deadline'>, short?: { fitsMin: number; shortMin: number }): string {
   const due = new Date(time(quest.deadline));
   const when = due.getHours() >= 17 ? 'tonight' : `at ${clock(due.getTime())}`;
+  if (short && short.fitsMin > 0 && short.shortMin > 0) return `${quest.title} is due ${when}: ${spellMinutes(short.shortMin)} of it doesn’t fit`;
   return `${quest.title} is due ${when} and has no time`;
+}
+
+/** "Work until 11:59 PM" for a deadline still ahead today; null when it is less than a minute away. */
+export function workUntilDeadline(deadline: string | null | undefined, now: number): WorkUntil | null {
+  const until = time(deadline);
+  if (Number.isNaN(until) || until <= now + 60_000) return null;
+  return { until, minutes: Math.ceil((until - now) / 60_000), label: `Work until ${clock(until)}` };
+}
+
+/**
+ * The quests behind missed blocks that are due later today (S5.2): their
+ * top-level quests, open, each once, the latest deadline last. "Do it
+ * tomorrow" would make them late, so the missed row offers their deadline.
+ */
+export function missedDueToday(
+  missed: Array<{ id: string }>,
+  blockQuests: Record<string, Quest | undefined>,
+  quests: Quest[],
+  now: number,
+): Quest[] {
+  const lookup: Record<string, Quest | undefined> = { ...blockQuests };
+  for (const q of quests) lookup[q.id] = { ...lookup[q.id], ...q };
+  const open = new Map(quests.map((q) => [q.id, q]));
+  const end = endOfLocalDay(now);
+  const out = new Map<string, Quest>();
+  for (const m of missed) {
+    const quest = open.get(topQuestId(m.id, lookup));
+    if (!quest || quest.status === 'COMPLETE' || isPutOff(quest)) continue;
+    const due = time(quest.deadline);
+    if (Number.isNaN(due) || due <= now || due > end) continue;
+    out.set(quest.id, quest);
+  }
+  return [...out.values()].sort((a, b) => time(a.deadline) - time(b.deadline));
 }
 
 /** "Move to tomorrow" for a quest due tonight: the same deadline, a day later (the Plan's "Due … instead"). */
@@ -326,12 +453,37 @@ export function deadlineTomorrow(quest: Pick<Quest, 'deadline'>, now: number): s
   return new Date((Number.isNaN(due) ? now : Math.max(due, now)) + 24 * 60 * 60_000).toISOString();
 }
 
-/** "You missed Pack gym bag.","You missed A and B.", "You missed A and 2 more." */
+/** "You missed Pack gym bag", "You missed A and B", "You missed A, B and 2 more" (W5.6). */
 export function missedSentence(titles: string[]): string {
   if (titles.length === 0) return '';
-  if (titles.length === 1) return `You missed ${titles[0]}.`;
-  if (titles.length === 2) return `You missed ${titles[0]} and ${titles[1]}.`;
-  return `You missed ${titles[0]} and ${titles.length - 1} more.`;
+  if (titles.length === 1) return `You missed ${titles[0]}`;
+  if (titles.length === 2) return `You missed ${titles[0]} and ${titles[1]}`;
+  return `You missed ${titles[0]}, ${titles[1]} and ${titles.length - 2} more`;
+}
+
+/** "4:00 PM" today, else "Fri 4:00 PM". */
+function dueWords(at: number, now: number): string {
+  const d = new Date(at);
+  return d.toDateString() === new Date(now).toDateString()
+    ? clock(at)
+    : `${d.toLocaleDateString([], { weekday: 'short' })} ${clock(at)}`;
+}
+
+/**
+ * The missed card's title (W5.6): the quests by name, and for a single one
+ * whose deadline has passed, "(due 4:00 PM, now late)". A step's deadline is
+ * its own, else its quest's.
+ */
+export function missedTitle(
+  missed: Array<{ id: string; title: string }>,
+  lookup: Record<string, Pick<Quest, 'deadline' | 'parentQuestId'> | undefined>,
+  now: number,
+): string {
+  const text = missedSentence(missed.map((m) => m.title));
+  if (missed.length !== 1) return text;
+  const id = missed[0]!.id;
+  const due = time(lookup[id]?.deadline ?? lookup[topQuestId(id, lookup)]?.deadline);
+  return !Number.isNaN(due) && due <= now ? `${text} (due ${dueWords(due, now)}, now late)` : text;
 }
 
 /** The planner's `work_until:<ISO>` suggestion for a quest, as "Work until 11:59 PM", when it is still ahead. */
@@ -407,10 +559,21 @@ export function takenOutText(items: TakenOut[]): string | null {
 
 // ─── Routines with no time today (N4.14) ────────────────────────────────────
 
-/** A routine's block: the planner sends it as a fixed block whose id carries `recurring:<routine id>`. */
-export function isRoutineBlock(b: Pick<ScheduleBlock, 'id' | 'taskId' | 'type'>, routineId: string): boolean {
+/**
+ * A routine's block: the planner sends it as a fixed block whose id carries
+ * `recurring:<routine id>`. Once today's plan is saved and read back the block
+ * has a new id and no taskId; only its note "Daily: <title>" is left (server
+ * routinePlan.ts), so with the routine's title that note matches too (5B).
+ */
+export function isRoutineBlock(
+  b: Pick<ScheduleBlock, 'id' | 'taskId' | 'type'> & { note?: string | null },
+  routineId: string,
+  routineTitle?: string,
+): boolean {
   if (b.taskId === routineId) return true;
-  return b.type === 'fixed' && b.id.includes(`recurring:${routineId}`);
+  if (b.type !== 'fixed') return false;
+  if (b.id.includes(`recurring:${routineId}`)) return true;
+  return !!routineTitle?.trim() && b.note?.trim() === `Daily: ${routineTitle.trim()}`;
 }
 
 /**
@@ -418,13 +581,13 @@ export function isRoutineBlock(b: Pick<ScheduleBlock, 'id' | 'taskId' | 'type'>,
  * first one tomorrow 9:00 AM" (or just "No time today" when the plan has none
  * ahead). Null when it has a block today, or there is no plan to read.
  */
-export function routineNoTimeText(routineId: string, schedule: ScheduleBlock[], now: number): string | null {
+export function routineNoTimeText(routineId: string, schedule: ScheduleBlock[], now: number, routineTitle?: string): string | null {
   if (schedule.length === 0) return null;
   const startOfDay = new Date(now);
   startOfDay.setHours(0, 0, 0, 0);
   const end = endOfLocalDay(now);
   const mine = schedule
-    .filter((b) => isRoutineBlock(b, routineId))
+    .filter((b) => isRoutineBlock(b, routineId, routineTitle))
     .map((b) => time(b.start))
     .filter((t) => !Number.isNaN(t));
   if (mine.some((t) => t >= startOfDay.getTime() && t <= end)) return null;

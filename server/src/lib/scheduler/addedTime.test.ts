@@ -152,7 +152,9 @@ describe('time added or taken away while today still has some left', () => {
     // Five minutes in, the member gives themselves until 19:05.
     const press = made + 5 * MIN;
     const lived = tasks.map((t) => (t.id === 'email' ? { ...t, remainingMin: t.remainingMin - 5 } : t));
-    const { schedule, feasibilityReport } = replan(first, lived, cfg({ todayEndsAt: at(19 + 5 / 60) }), press);
+    // (Those five minutes were worked: since round 5 a block nobody timed counts whole, W5.1.)
+    const worked = [{ taskId: 'email', start: made, end: press }];
+    const { schedule, feasibilityReport } = replan(first, lived, cfg({ todayEndsAt: at(19 + 5 / 60) }), press, { worked });
     const label = `before: ${show(first, made)}\nafter: ${show(schedule, press)}\nshort: ${JSON.stringify(feasibilityReport.issues.map((i) => [i.taskId, i.shortfallMin]))}`;
     const ahead = workOf(schedule).filter((b) => b.taskId === 'email' && b.end > press && b.end <= at(21));
     expect(ahead.reduce((m, b) => m + (b.end - Math.max(b.start, press)) / MIN, 0), label).toBe(85);

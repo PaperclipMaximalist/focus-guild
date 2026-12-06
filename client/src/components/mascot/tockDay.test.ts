@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Quest, ScheduleBlock } from '../../lib/api';
 import {
   dayQuestIds,
+  dueTonightShort,
   nextPending,
   shortTitle,
   faceForMood,
@@ -397,11 +398,13 @@ describe('the second ring uses the server’s doneMin of goalMin (R4.2, R4.8)', 
   const b = quest('b');
   const base = { quests: [a, b], schedule: [block('1', 'a', 15, 30), block('2', 'b', 16, 50)], blockQuests: { a, b } };
 
-  it('reads the pair, and says "work" for it', () => {
+  it('reads the pair, and says "planned work done" for it (S5.5)', () => {
     const day = tockDay(input({ ...base, plan: { doneMin: 30, goalMin: 110 } }));
     expect(day.focusFrom).toBe('plan');
     expect(day.focus).toMatchObject({ done: 30, total: 110 });
-    expect(ringWords(day)[1]).toBe('30m of 1h 50m work');
+    expect(ringWords(day)[1]).toBe('30m of 1h 50m planned work done');
+    expect(ringWords(day, { compact: true })[1]).toBe('30m done of 1h 50m planned');
+    for (const w of [ringWords(day)[1], ringWords(day, { compact: true })[1]]) expect(w).not.toMatch(/ work$/);
     // without the pair: the older count, in focus minutes
     const old = tockDay(input({ ...base, loggedMin: 10 }));
     expect(old.focusFrom).toBe('logged');
@@ -479,5 +482,76 @@ describe('shortTitle', () => {
   it('keeps a title short enough for a line', () => {
     expect(shortTitle('Draft lab notes')).toBe('Draft lab notes');
     expect(shortTitle('  Send   the CFO the quarterly numbers and the deck ')).toBe('Send the CFO the quarterly…');
+  });
+});
+
+describe('an Undo takes the seal back from the work ring at once (R5.7)', () => {
+  const a = quest('a');
+  const b = quest('b', { estimatedMinutes: 20 });
+  // After the completion's re-read: b's block is gone, and the plan's doneMin counts it (30 + 20).
+  const afterRead = { quests: [a, b], schedule: [block('1', 'a', 15, 70)], blockQuests: { a }, plan: { doneMin: 50, goalMin: 120 } };
+
+  it('gives "30m of 2h" as soon as the quest is taken back', () => {
+    expect(ringWords(tockDay(input(afterRead)))[1]).toBe('50m of 2h planned work done');
+    const undone = tockDay(input({ ...afterRead, unsealedSinceRead: ['b'], plannedEarlier: { b: 20 } }));
+    expect(undone.focus).toMatchObject({ done: 30, total: 120 });
+    expect(ringWords(undone)[1]).toBe('30m of 2h planned work done');
+    // nothing remembered: its estimate
+    expect(tockDay(input({ ...afterRead, unsealedSinceRead: ['b'] })).focus).toMatchObject({ done: 30, total: 120 });
+    // never below nothing
+    expect(tockDay(input({ ...afterRead, plan: { doneMin: 10, goalMin: 120 }, unsealedSinceRead: ['b'] })).focus.done).toBe(0);
+    // sealed again before the next read: counted again
+    expect(tockDay(input({ ...afterRead, unsealedSinceRead: ['b'], pendingSealed: ['b'] })).focus.done).toBe(50);
+  });
+});
+
+describe('a block that starts within the minute is on now (contract 2)', () => {
+  const x = quest('x', { title: 'Prep slides' });
+  const y = quest('y', { title: 'Email Sam' });
+  const sched = [block('1', 'x', 14, 30), block('2', 'y', 16, 30)];
+
+  it('counts a block starting less than 60 s ahead as on now, not next', () => {
+    const soon = tockDay(input({ quests: [x, y], schedule: sched, blockQuests: { x, y }, now: NOW - 30_000 }));
+    expect(soon.nowTitle).toBe('Prep slides');
+    expect(soon.nextTitle).toBe('Email Sam');
+    expect(panelState(soon, { now: NOW - 30_000 })).toBe('blockOn');
+    const early = tockDay(input({ quests: [x, y], schedule: sched, blockQuests: { x, y }, now: NOW - 90_000 }));
+    expect(early.nowTitle).toBeNull();
+    expect(early.nextTitle).toBe('Prep slides');
+  });
+
+  it('counts the quest this device’s timer runs on as on now', () => {
+    const day = tockDay(input({ quests: [x, y], schedule: sched, blockQuests: { x, y }, now: NOW - 30 * 60_000, timerQuestId: 'y' }));
+    expect(day.nowTitle).toBe('Email Sam');
+    expect(day.nextTitle).toBe('Prep slides');
+  });
+});
+
+describe('the empty routine ring says why (X5.3, S5.10)', () => {
+  it('says "No routine time today" when routines repeat today but none has a time today', () => {
+    const stretch = quest('stretch', { title: 'Stretch', isRecurring: true });
+    const tomorrow = block('1', null, 9 + 24, 10, { type: 'fixed', note: 'Daily: Stretch' });
+    const day = tockDay(input({ recurring: [stretch], schedule: [tomorrow] }));
+    expect(day.routines.total).toBe(0);
+    expect(day.routinesUntimed).toBe(true);
+    expect(ringWords(day)[2]).toBe('No routine time today');
+    // no routines at all: as before
+    expect(ringWords(tockDay(input()))[2]).toBe('No routines today');
+  });
+});
+
+describe('a quest due tonight that is short of time (S5.11)', () => {
+  const lab = quest('lab', { deadline: at(23, 59) });
+  const step = quest('step', { parentQuestId: 'lab' } as Partial<Quest>);
+  it('is seen through the plan’s shortfalls, steps rolled up to their quest', () => {
+    expect(dueTonightShort([lab], { step }, [{ taskId: 'step', shortfallMin: 60, suggestions: [] }], NOW, true)).toBe(true);
+    expect(dueTonightShort([lab], {}, [{ taskId: 'lab', shortfallMin: 0, suggestions: [] }], NOW, true)).toBe(false);
+    expect(dueTonightShort([lab], {}, [], NOW, true)).toBe(false);
+    const tomorrow = quest('t', { deadline: at(12, 0, 1) });
+    expect(dueTonightShort([tomorrow], {}, [{ taskId: 't', shortfallMin: 60, suggestions: [] }], NOW, true)).toBe(false);
+  });
+  it('counts any open quest due tonight before the plan has loaded', () => {
+    expect(dueTonightShort([lab], {}, [], NOW, false)).toBe(true);
+    expect(dueTonightShort([quest('free')], {}, [], NOW, false)).toBe(false);
   });
 });

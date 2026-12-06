@@ -39,7 +39,7 @@ vi.stubGlobal('sessionStorage', {
 import { api, ApiRequestError, ConnectionError, type Quest } from '../lib/api';
 import { planInputsChanged } from '../lib/planEvents';
 import { useToastStore } from '../components/toastStore';
-import { flushPendingDeletes, resetPendingForTests, useQuestStore } from './useQuestStore';
+import { flushPendingDeletes, resetPendingForTests, SEAL_SETTLE_MS, useQuestStore } from './useQuestStore';
 
 const quest = (id: string) => ({ id, title: `Quest ${id}` }) as Quest;
 const ids = () => useQuestStore.getState().quests.map((q) => q.id);
@@ -341,11 +341,12 @@ describe('quest changes and the plan', () => {
 
     vi.mocked(api.quests.complete).mockResolvedValue({} as never);
     await useQuestStore.getState().complete('a');
+    vi.advanceTimersByTime(SEAL_SETTLE_MS);
     expect(planned).toHaveBeenLastCalledWith('quest-finished');
 
     vi.mocked(api.quests.uncomplete).mockResolvedValue({} as never);
     await useQuestStore.getState().uncomplete('a');
-    expect(planned).toHaveBeenLastCalledWith('quest-reopened');
+    expect(planned).toHaveBeenLastCalledWith('quest-reopened', 'a');
   });
 });
 
@@ -362,6 +363,7 @@ describe('complete and the seal event', () => {
     expect(seen).toEqual(['departed:a']);
     answer({ quest: quest('a') } as never);
     await done;
+    vi.advanceTimersByTime(SEAL_SETTLE_MS);
     expect(ids()).toEqual(['b', 'c']);
   });
 
@@ -382,6 +384,7 @@ describe('complete and the seal event', () => {
     vi.mocked(api.quests.complete).mockResolvedValue({ quest: { ...quest('s1'), parentQuestId: 'a' } } as never);
     list.mockResolvedValue([{ ...quest('a'), subQuestTotal: 4, subQuestDone: 1 }, quest('b'), quest('c')]);
     await useQuestStore.getState().complete('s1');
+    vi.advanceTimersByTime(SEAL_SETTLE_MS);
     expect(list).toHaveBeenCalledTimes(1);
     await vi.waitFor(() => expect(useQuestStore.getState().quests[0]?.subQuestDone).toBe(1));
   });
@@ -390,7 +393,74 @@ describe('complete and the seal event', () => {
     vi.stubGlobal('window', new EventTarget());
     vi.mocked(api.quests.complete).mockResolvedValue({ quest: quest('a') } as never);
     await useQuestStore.getState().complete('a');
+    vi.advanceTimersByTime(SEAL_SETTLE_MS);
     expect(list).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * R5.1: the lists move SEAL_SETTLE_MS after the answer, so Tock's pop plays
+ * on a free main thread. complete() itself resolves at the answer, so the
+ * caller's XP and notice are not held back.
+ */
+describe('complete holds the list move until after the pop', () => {
+  beforeEach(() => {
+    vi.stubGlobal('window', new EventTarget());
+    vi.mocked(api.quests.complete).mockResolvedValue({ quest: quest('a') } as never);
+  });
+
+  it('resolves at the answer and moves the quest to the finished list a moment later', async () => {
+    const result = await useQuestStore.getState().complete('a');
+    expect(result).toEqual({ quest: quest('a') });
+    expect(ids()).toEqual(['a', 'b', 'c']);
+    expect(planned).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(SEAL_SETTLE_MS - 1);
+    expect(ids()).toEqual(['a', 'b', 'c']);
+    vi.advanceTimersByTime(1);
+    expect(ids()).toEqual(['b', 'c']);
+    expect(useQuestStore.getState().completed.map((q) => q.id)).toEqual(['a']);
+    expect(useQuestStore.getState().completed[0].status).toBe('COMPLETE');
+    expect(planned).toHaveBeenCalledWith('quest-finished');
+  });
+
+  it('a list load in the meantime does not put the quest on the finished list twice', async () => {
+    await useQuestStore.getState().complete('a');
+    useQuestStore.setState({ quests: [quest('b'), quest('c')], completed: [quest('a')] });
+    vi.advanceTimersByTime(SEAL_SETTLE_MS);
+    expect(ids()).toEqual(['b', 'c']);
+    expect(useQuestStore.getState().completed.map((q) => q.id)).toEqual(['a']);
+  });
+
+  it('Undo inside the wait cancels the move and asks the plan to put the quest back', async () => {
+    vi.mocked(api.quests.uncomplete).mockResolvedValue({} as never);
+    list.mockResolvedValue([quest('a'), quest('b'), quest('c')]);
+    vi.mocked(api.quests.completed).mockResolvedValue([]);
+    await useQuestStore.getState().complete('a');
+    await useQuestStore.getState().uncomplete('a');
+    vi.advanceTimersByTime(SEAL_SETTLE_MS * 2);
+    expect(ids()).toEqual(['a', 'b', 'c']);
+    expect(useQuestStore.getState().completed).toEqual([]);
+    expect(planned).not.toHaveBeenCalledWith('quest-finished');
+    expect(planned).toHaveBeenLastCalledWith('quest-reopened', 'a');
+  });
+
+  it('an Undo the server refuses inside the wait still finishes the move', async () => {
+    vi.mocked(api.quests.uncomplete).mockRejectedValue(new Error('TOO_LATE'));
+    await useQuestStore.getState().complete('a');
+    await expect(useQuestStore.getState().uncomplete('a')).rejects.toThrow('TOO_LATE');
+    expect(ids()).toEqual(['b', 'c']);
+    expect(useQuestStore.getState().completed.map((q) => q.id)).toEqual(['a']);
+    expect(planned).toHaveBeenCalledWith('quest-finished');
+    vi.advanceTimersByTime(SEAL_SETTLE_MS * 2);
+    expect(useQuestStore.getState().completed.map((q) => q.id)).toEqual(['a']);
+  });
+
+  it('a refused completion moves nothing, now or later', async () => {
+    vi.mocked(api.quests.complete).mockRejectedValue(new ApiRequestError('SERVER', 'No'));
+    await expect(useQuestStore.getState().complete('a')).rejects.toBeInstanceOf(ApiRequestError);
+    vi.advanceTimersByTime(SEAL_SETTLE_MS * 2);
+    expect(ids()).toEqual(['a', 'b', 'c']);
+    expect(planned).not.toHaveBeenCalled();
   });
 });
 

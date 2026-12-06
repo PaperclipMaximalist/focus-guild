@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { QUEST_MODAL_OPEN, QUEST_MODAL_OPEN_HOST, openNewQuest, registerNewQuestHost, takePendingNewQuest } from './questEditor';
+import { QUEST_MODAL_OPEN, QUEST_MODAL_OPEN_HOST, openNewQuest, registerNewQuestHost } from './questEditor';
 
 // The tests run without a browser: a bare EventTarget stands in for window.
 const g = globalThis as unknown as { window?: EventTarget };
@@ -11,7 +11,6 @@ beforeEach(() => {
 });
 afterEach(() => {
   g.window = had;
-  takePendingNewQuest();
 });
 
 describe('opening the new-quest editor (N3.1)', () => {
@@ -23,7 +22,6 @@ describe('opening the new-quest editor (N3.1)', () => {
     openNewQuest(navigate);
     expect(host).toHaveBeenCalledTimes(1);
     expect(navigate).not.toHaveBeenCalled();
-    expect(takePendingNewQuest()).toBe(false);
     stop();
   });
 
@@ -53,7 +51,6 @@ describe('opening the new-quest editor (N3.1)', () => {
     const navigate = vi.fn();
     openNewQuest(navigate);
     expect(navigate).toHaveBeenCalledWith('/');
-    expect(takePendingNewQuest()).toBe(true);
   });
 
   it('a host that unmounts twice counts once', () => {

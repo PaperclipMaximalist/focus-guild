@@ -5,7 +5,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { busySpan, clockLabel, parseBusy, parseQuickAdd, questFields } from './quickAdd';
+import { busySpan, capitalFirst, clockLabel, parseBusy, parseQuickAdd, questFields } from './quickAdd';
 
 // A Wednesday, local noon.
 const NOW = new Date(2026, 8, 16, 12, 0, 0);
@@ -439,14 +439,28 @@ describe('hour logs and one sitting', () => {
   it.each([
     ['Guitar practice track:hours', 'Guitar practice'],
     ['Piano track:hours #music', 'Piano'],
-    ['log piano', 'piano'],
-    ['Log guitar practice', 'guitar practice'],
+    ['log piano', 'Piano'],
+    ['Log guitar practice', 'Guitar practice'],
+    ['log guitar practice', 'Guitar practice'],
     ['Reading log hours', 'Reading'],
   ])('%s is an hour log', (line, title) => {
     const r = parse(line);
     expect(r.openEnded).toBe(true);
     expect(r.title).toBe(title);
     expect(questFields(r)).toMatchObject({ openEnded: true });
+  });
+
+  it('capitalises an hour log title only when it starts with a small letter (N5.10)', () => {
+    expect(parse('log guitar practice tomorrow 30m').title).toBe('Guitar practice');
+    expect(parse('log 5k runs').title).toBe('5k runs');
+    expect(parse('log iPhone repairs').title).toBe('iPhone repairs');
+    expect(parse('log German').title).toBe('German');
+    expect(parse('log éclair baking').title).toBe('Éclair baking');
+    // Other quests keep the title as typed.
+    expect(parse('call the plumber').title).toBe('call the plumber');
+    expect(capitalFirst('')).toBe('');
+    // An import makes what the line says.
+    expect(parseQuickAdd('log guitar practice', new Date(), { guessCategory: false }).title).toBe('guitar practice');
   });
 
   it('leaves "log in" and a log in the middle alone', () => {

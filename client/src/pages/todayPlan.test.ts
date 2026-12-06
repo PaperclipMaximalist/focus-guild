@@ -5,8 +5,14 @@ import {
   dueNoTimeTitle,
   dueTodayNoTime,
   finishedToday,
+  isOnNow,
+  isRoutineBlock,
+  missedDueToday,
   missedQuests,
   missedSentence,
+  missedTitle,
+  routinesLeftToday,
+  workUntilDeadline,
   noTimeLeftToday,
   routineNoTimeText,
   startedWithoutYou,
@@ -159,9 +165,17 @@ describe('missedStops (the Plan page rule, W3.7)', () => {
   });
 });
 
-describe('todayCountLine (the director\'s round 3 note: the heading counts Tock\'s quests)', () => {
-  it('reads "<N> for today · <L> late · <D> done", N being Tock\'s set (late ones included)', () => {
-    expect(todayCountLine({ forToday: 6, late: 1, doneToday: 2, open: 8 })).toBe('6 for today · 1 late · 2 done');
+describe('todayCountLine (the heading counts Tock\'s quest ring)', () => {
+  it('reads "<N> for today · <D> done · <L> late", N being the ring\'s total: open for today plus done today (decision 10)', () => {
+    expect(todayCountLine({ forToday: 4, late: 1, doneToday: 1, open: 6 })).toBe('5 for today · 1 done · 1 late');
+    expect(todayCountLine({ forToday: 6, late: 1, doneToday: 2, open: 8 })).toBe('8 for today · 2 done · 1 late');
+  });
+  it('with no quests left but a routine still due, says so, not "Nothing left" (N5.7)', () => {
+    expect(todayCountLine({ forToday: 0, late: 0, doneToday: 1, open: 0, routinesLeft: 1 })).toBe('Quests done · 1 routine left');
+    expect(todayCountLine({ forToday: 0, late: 0, doneToday: 2, open: 0, routinesLeft: 2 })).toBe('Quests done · 2 routines left');
+    expect(todayCountLine({ forToday: 0, late: 0, doneToday: 0, open: 1, routinesLeft: 1 })).toBe('1 routine left today');
+    // Quests still open: routines do not change the count.
+    expect(todayCountLine({ forToday: 2, late: 0, doneToday: 0, open: 2, routinesLeft: 1 })).toBe('2 for today');
   });
   it('leaves out the parts that are zero', () => {
     expect(todayCountLine({ forToday: 2, late: 0, doneToday: 0, open: 6 })).toBe('2 for today');
@@ -283,13 +297,53 @@ describe('dueTodayNoTime (N4.6)', () => {
       /^Call bank is due at 3:00\s?PM and has no time$/,
     );
   });
-  it('leaves out quests due tomorrow, late ones, put-off ones, and ones with some time before the deadline', () => {
+  it('leaves out quests due tomorrow, late ones, put-off ones, and ones with no shortfall', () => {
     const tomorrow = q('t', { deadline: at(17, 0, 1) });
     const late = q('l', { deadline: at(9) });
     const off = q('o', { status: 'NOT_TODAY', deadline: at(23) });
-    const some = q('s', { deadline: at(23) });
-    const issues = ['t', 'l', 'o', 's'].map((id) => ({ taskId: id, shortfallMin: 10, suggestions: [] }));
-    expect(dueTodayNoTime(issues, [tomorrow, late, off, some], [block('s', at(20), at(20, 20))], NOW)).toEqual([]);
+    const none = q('n', { deadline: at(23) });
+    const issues = [
+      ...['t', 'l', 'o'].map((id) => ({ taskId: id, shortfallMin: 10, suggestions: [] })),
+      { taskId: 'n', shortfallMin: 0, suggestions: [] },
+    ];
+    expect(dueTodayNoTime(issues, [tomorrow, late, off, none], [], NOW)).toEqual([]);
+  });
+  it('lists a quest that partly fits, saying how much does not (W5.11)', () => {
+    const some = q('s', { title: 'Write proposal', deadline: at(23), estimatedMinutes: 27 });
+    const r = dueTodayNoTime([{ taskId: 's', shortfallMin: 7, suggestions: [] }], [some], [block('s', at(20), at(20, 20))], NOW);
+    expect(r.map((x) => [x.quest.id, x.fitsMin, x.shortMin])).toEqual([['s', 20, 7]]);
+    expect(dueNoTimeTitle(r[0]!.quest, r[0]!)).toBe('Write proposal is due tonight: 7m of it doesn’t fit');
+  });
+  it('rolls a stepped quest\'s step issues up to one row for the quest (S5.1)', () => {
+    // Chem lab report, due 11:59 PM, four steps; 15m of the first fits before 6 PM; the open list has only the quest.
+    const t = new Date(2026, 11, 3, 17, 46).getTime();
+    const lab = q('lab', { title: 'Chem lab report', deadline: new Date(2026, 11, 3, 23, 59).toISOString(), estimatedMinutes: 240 });
+    const step = (id: string, min: number) => q(id, { title: `Step ${id}`, parentQuestId: 'lab', estimatedMinutes: min });
+    const blockQuests = { lab, s1: step('s1', 60), s2: step('s2', 60), s3: step('s3', 90), s4: step('s4', 30) };
+    const until = `work_until:${new Date(2026, 11, 3, 23, 59).toISOString()}`;
+    const issues = [
+      { taskId: 's1', shortfallMin: 45, suggestions: [until] },
+      { taskId: 's2', shortfallMin: 60, suggestions: [until] },
+      { taskId: 's3', shortfallMin: 90, suggestions: [until] },
+      { taskId: 's4', shortfallMin: 30, suggestions: [until] },
+    ];
+    const schedule = [block('s1', at(17, 45), at(18))];
+    const r = dueTodayNoTime(issues, [lab], schedule, t, blockQuests);
+    expect(r).toHaveLength(1);
+    expect(r[0]!.quest.id).toBe('lab');
+    expect(r[0]!.fitsMin).toBe(15);
+    expect(r[0]!.shortMin).toBe(225);
+    expect(r[0]!.issue.taskId).toBe('lab');
+    expect(dueNoTimeTitle(r[0]!.quest, r[0]!)).toBe('Chem lab report is due tonight: 3h 45m of it doesn’t fit');
+    expect(workUntilSuggested(r[0]!.issue.suggestions, t)?.label).toMatch(/^Work until 11:59\s?PM$/);
+    // Nothing fits: it keeps "has no time".
+    const none = dueTodayNoTime(issues, [lab], [], t, blockQuests);
+    expect(dueNoTimeTitle(none[0]!.quest, none[0]!)).toBe('Chem lab report is due tonight and has no time');
+  });
+  it('leaves out a stepped quest that is done (no longer on the open list)', () => {
+    const lab = q('lab', { deadline: at(23) });
+    const blockQuests = { lab, s1: q('s1', { parentQuestId: 'lab' }) };
+    expect(dueTodayNoTime([{ taskId: 's1', shortfallMin: 30, suggestions: [] }], [], [], NOW, blockQuests)).toEqual([]);
   });
   it('the planner\'s "work until" suggestion becomes the button', () => {
     expect(workUntilSuggested(issue.suggestions, evening)?.label).toMatch(/^Work until 11:00\s?PM$/);
@@ -301,10 +355,34 @@ describe('dueTodayNoTime (N4.6)', () => {
 });
 
 describe('the missed banner after hours (N4.7)', () => {
-  it('names the quest: "You missed Pack gym bag."', () => {
-    expect(missedSentence(['Pack gym bag'])).toBe('You missed Pack gym bag.');
-    expect(missedSentence(['A', 'B'])).toBe('You missed A and B.');
-    expect(missedSentence(['A', 'B', 'C'])).toBe('You missed A and 2 more.');
+  it('names the quests: "You missed Pack gym bag" (W5.6)', () => {
+    expect(missedSentence(['Pack gym bag'])).toBe('You missed Pack gym bag');
+    expect(missedSentence(['A', 'B'])).toBe('You missed A and B');
+    expect(missedSentence(['A', 'B', 'C'])).toBe('You missed A, B and 1 more');
+    expect(missedSentence(['A', 'B', 'C', 'D'])).toBe('You missed A, B and 2 more');
+  });
+  it('says a single missed quest is late once its deadline has passed (W5.6)', () => {
+    const t = new Date(2026, 11, 3, 16, 1).getTime();
+    const lookup = {
+      lee: q('lee', { title: 'Send Lee the form', deadline: new Date(2026, 11, 3, 16, 0).toISOString() }),
+      later: q('later', { title: 'Deck', deadline: new Date(2026, 11, 3, 23, 0).toISOString() }),
+      step: q('step', { title: 'Outline', parentQuestId: 'lee', deadline: null }),
+    };
+    expect(missedTitle([{ id: 'lee', title: 'Send Lee the form' }], lookup, t)).toMatch(/^You missed Send Lee the form \(due 4:00\s?PM, now late\)$/);
+    expect(missedTitle([{ id: 'later', title: 'Deck' }], lookup, t)).toBe('You missed Deck');
+    // A step reads its quest's deadline.
+    expect(missedTitle([{ id: 'step', title: 'Outline' }], lookup, t)).toMatch(/^You missed Outline \(due 4:00\s?PM, now late\)$/);
+    expect(missedTitle([{ id: 'lee', title: 'A' }, { id: 'later', title: 'B' }], lookup, t)).toBe('You missed A and B');
+  });
+  it('after hours, finds the missed quests due later today, so the row offers their deadline (S5.2)', () => {
+    const t = new Date(2026, 11, 3, 18, 1).getTime();
+    const lab = q('lab', { deadline: new Date(2026, 11, 3, 23, 59).toISOString() });
+    const chore = q('chore');
+    const blockQuests = { lab, s1: q('s1', { parentQuestId: 'lab' }) };
+    expect(missedDueToday([{ id: 's1' }, { id: 'chore' }], blockQuests, [lab, chore], t).map((x) => x.id)).toEqual(['lab']);
+    expect(missedDueToday([{ id: 'chore' }], blockQuests, [lab, chore], t)).toEqual([]);
+    expect(workUntilDeadline(lab.deadline, t)?.label).toMatch(/^Work until 11:59\s?PM$/);
+    expect(workUntilDeadline(new Date(2026, 11, 3, 18, 1, 30).toISOString(), t)).toBeNull();
   });
   it('lists the missed quests once each, in the plan\'s order', () => {
     const blockQuests = { gym: q('gym', { title: 'Pack gym bag' }), deck: q('deck', { title: 'Deck' }) };
@@ -360,5 +438,49 @@ describe('routineNoTimeText (N4.14)', () => {
   });
   it('just "No time today" when the plan has none ahead', () => {
     expect(routineNoTimeText('stretch', [block('other', at(9, 0, 1), at(10, 0, 1))], t)).toBe('No time today');
+  });
+  it('reads a saved routine block (new id, no taskId) by its "Daily: <title>" note (5B)', () => {
+    const saved = block('x', at(9, 50), at(10), { type: 'fixed', taskId: null, id: 'cmabc123', note: 'Daily: Stretch' });
+    expect(routineNoTimeText('stretch', [saved], t, 'Stretch')).toBeNull();
+    expect(routineNoTimeText('stretch', [saved], t, 'Water the plants')).toBe('No time today');
+    expect(isRoutineBlock({ ...saved, type: 'work' }, 'stretch', 'Stretch')).toBe(false);
+  });
+});
+
+describe('isOnNow (round 5 contract 2: "NEXT · in 1m" for a block that is on now)', () => {
+  const t = new Date(2026, 11, 3, 15, 35, 20).getTime();
+  it('a block starting 40 s ahead is on now', () => {
+    const b = block('dana', new Date(2026, 11, 3, 15, 36).toISOString(), at(16, 6));
+    expect(isOnNow(b, t)).toBe(true);
+  });
+  it('a block a minute or more ahead is not, nor one that has ended', () => {
+    expect(isOnNow(block('x', new Date(2026, 11, 3, 15, 36, 20).toISOString(), at(16)), t)).toBe(false);
+    expect(isOnNow(block('x', at(15), at(15, 30)), t)).toBe(false);
+  });
+  it('a block whose quest this device\'s timer runs on is on now, even ahead of its start', () => {
+    const next = block('chem', at(15, 50), at(16, 20));
+    expect(isOnNow(next, t)).toBe(false);
+    expect(isOnNow(next, t, 'chem')).toBe(true);
+    expect(isOnNow(next, t, 'other')).toBe(false);
+    expect(isOnNow(block('chem', at(15), at(15, 30)), t, 'chem')).toBe(false);
+  });
+});
+
+describe('routinesLeftToday (N5.7)', () => {
+  it('counts routines due today, not done, with a time today', () => {
+    const walk = q('walk', { isRecurring: true, title: 'Walk the dog' });
+    const done = q('done', { isRecurring: true, doneToday: true });
+    const noTime = q('nt', { isRecurring: true });
+    const schedule = [
+      block('walk', at(10, 20), at(10, 40), { type: 'fixed', id: 'recurring:walk:x' }),
+      block('done', at(9), at(9, 10), { type: 'fixed', id: 'recurring:done:x' }),
+      block('nt', at(9, 0, 1), at(9, 10, 1), { type: 'fixed', id: 'recurring:nt:x' }),
+    ];
+    expect(routinesLeftToday([walk, done, noTime], schedule, NOW)).toBe(1);
+  });
+  it('counts a routine whose saved block today carries only its "Daily: <title>" note (5B)', () => {
+    const stretch = q('stretch', { isRecurring: true, title: 'Stretch' });
+    const saved = block('x', at(10, 20), at(10, 30), { type: 'fixed', taskId: null, id: 'cmabc123', note: 'Daily: Stretch' });
+    expect(routinesLeftToday([stretch], [saved], NOW)).toBe(1);
   });
 });

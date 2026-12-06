@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { useToastStore, toastStamp, type Toast, type ToastVariant } from './toastStore';
 import { setToastStack } from './fabOwner';
 import { tockMark } from './mascot/tockMark';
+import { useMascotStore } from '../store/useMascotStore';
 
 /** The icon carries the kind of news; the toast itself stays neutral. */
 const TINT: Record<ToastVariant, string> = {
@@ -22,15 +23,18 @@ const STAMP_CSS =
   '.fg-toast-stamp{animation:fg-toast-stamp 360ms cubic-bezier(0.22,1,0.36,1) both}' +
   '@media (prefers-reduced-motion: reduce){.fg-toast-stamp{animation:none}}';
 
-/** Tock's head, without the neon ears (it shows on Today too), as the XP notice's mark. */
+/**
+ * Tock's head, without the neon ears (it shows on Today too), as the XP
+ * notice's mark, with the proud face of the reward moment (R5.6).
+ */
 function TockStamp({ id }: { id: number }) {
   // Pure markup from fixed options: nothing a member typed reaches it.
-  const svg = useMemo(() => tockMark({ pid: `toast-${id}`, ears: false }), [id]);
+  const svg = useMemo(() => tockMark({ pid: `toast-${id}`, ears: false, face: 'proud' }), [id]);
   return <span className="fg-toast-stamp block h-[26px] w-[30px] shrink-0 [&>svg]:h-full [&>svg]:w-full" aria-hidden dangerouslySetInnerHTML={{ __html: svg }} />;
 }
 
-function ToastIcon({ t }: { t: Toast }) {
-  if (toastStamp(t) === 'tock') return <TockStamp id={t.id} />;
+function ToastIcon({ t, tockOn }: { t: Toast; tockOn: boolean }) {
+  if (toastStamp(t, tockOn) === 'tock') return <TockStamp id={t.id} />;
   return <t.icon className="shrink-0" size={18} strokeWidth={2} aria-hidden style={{ color: TINT[t.variant] }} />;
 }
 
@@ -45,6 +49,8 @@ function ToastIcon({ t }: { t: Toast }) {
 export function ToastContainer() {
   const toasts = useToastStore((s) => s.toasts);
   const dismiss = useToastStore((s) => s.dismiss);
+  // Mascot off (Settings): no Tock stamp, the plain icon (R5.3).
+  const tockOn = useMascotStore((s) => s.enabled);
   const box = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
@@ -67,7 +73,7 @@ export function ToastContainer() {
       aria-live="polite"
       className="pointer-events-none fixed inset-x-3 bottom-[4.5rem] z-[500] mx-auto flex max-w-md flex-col items-stretch gap-1.5 lg:inset-x-auto lg:bottom-6 lg:right-6 lg:mx-0 lg:max-w-none lg:items-end lg:gap-2 edge:max-lg:bottom-[calc(4.5rem+var(--safe-bottom))]"
     >
-      {toasts.some((t) => toastStamp(t) === 'tock') && <style>{STAMP_CSS}</style>}
+      {toasts.some((t) => toastStamp(t, tockOn) === 'tock') && <style>{STAMP_CSS}</style>}
       <AnimatePresence initial={false}>
         {toasts.map((t) => (
           <motion.div
@@ -81,7 +87,7 @@ export function ToastContainer() {
             className="pointer-events-auto flex items-center gap-2.5 rounded-xl border border-(--color-border-strong) py-1.5 pl-3 pr-1.5 text-sm font-medium shadow-lg shadow-black/40 lg:min-w-[240px] lg:max-w-[360px] lg:gap-3 lg:py-2.5 lg:pl-3.5 lg:pr-2.5"
             style={{ background: 'var(--color-surface2)' }}
           >
-            <ToastIcon t={t} />
+            <ToastIcon t={t} tockOn={tockOn} />
             <div className="min-w-0 flex-1 leading-tight">
               {/* Two lines at most on a phone: a notice that says where a quest went is not cut mid-sentence. */}
               <strong className="block max-lg:line-clamp-2">{t.title}</strong>

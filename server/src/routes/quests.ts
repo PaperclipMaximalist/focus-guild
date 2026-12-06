@@ -66,6 +66,7 @@ import {
 import { forgetQuestInPlan } from '../lib/scheduler/planState.js';
 import { IdempotencyKeySchema, firstWithKey, keyData, withKeyLock } from '../lib/idempotency.js';
 import type { AchievementContext } from '../lib/achievements.js';
+import { rolledUpActualMinutes } from './rolledUpActual.js';
 
 export const quests = new Hono();
 
@@ -194,6 +195,15 @@ function questTreeRows(userId: string): Promise<QuestNodeRow[]> {
   return db.quest.findMany({
     where: { userId },
     select: { id: true, parentQuestId: true, status: true, estimatedMinutes: true },
+    orderBy: { createdAt: 'asc' },
+  });
+}
+
+/** questTreeRows with each quest's logged minutes, for GET /quests' rolled-up minutes (contract 6). Still one query. */
+function questTreeRowsWithActual(userId: string): Promise<Array<QuestNodeRow & { actualMinutes: number | null }>> {
+  return db.quest.findMany({
+    where: { userId },
+    select: { id: true, parentQuestId: true, status: true, estimatedMinutes: true, actualMinutes: true },
     orderBy: { createdAt: 'asc' },
   });
 }
@@ -383,10 +393,13 @@ quests.get('/', async (c) => {
   // broken into steps that have sub-steps of their own counts every one of
   // them. Its minutes are the larger of its own length and its steps' total
   // (lib/questTree.ts), and both numbers come along so the row can say which.
+  const treeRows = await questTreeRowsWithActual(user.id);
   const rollups = rollupsByRoot(
-    await questTreeRows(user.id),
+    treeRows,
     activeQuests.map((q) => q.id),
   );
+  // Round 5 (contract 6): the quest's logged minutes plus all its steps', at any depth.
+  const actual = rolledUpActualMinutes(treeRows, activeQuests.map((q) => q.id));
 
   const enriched = await Promise.all(
     activeQuests.map(async (q) => {
@@ -401,6 +414,8 @@ quests.get('/', async (c) => {
         rolledUpMinutes: rollup?.estimatedMinutes ?? q.estimatedMinutes,
         /** Its steps' total (0 with no steps), beside `estimatedMinutes`, its own length. */
         stepMinutes: rollup?.stepMinutes ?? 0,
+        /** Its own actualMinutes plus all its steps', at any depth (contract 6). */
+        rolledUpActualMinutes: actual.get(q.id) ?? Math.max(0, q.actualMinutes ?? 0),
       };
     }),
   );
@@ -772,7 +787,13 @@ quests.get('/completed', async (c) => {
     orderBy: { completedAt: 'desc' },
     take: 200,
   });
-  return c.json({ success: true, data: completed });
+  // Round 5B (decision 4): a finished row shows its steps' minutes too, as
+  // GET /quests does. Additive: older clients ignore the field.
+  const actual = rolledUpActualMinutes(await questTreeRowsWithActual(user.id), completed.map((q) => q.id));
+  return c.json({
+    success: true,
+    data: completed.map((q) => ({ ...q, rolledUpActualMinutes: actual.get(q.id) ?? Math.max(0, q.actualMinutes ?? 0) })),
+  });
 });
 
 // POST /quests — quick-add (title only required)

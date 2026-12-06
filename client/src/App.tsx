@@ -264,9 +264,9 @@ function SignInLanding({ redirectUrl }: { redirectUrl?: string }) {
 
 function AuthenticatedApp() {
   const init = useUserStore((s) => s.init);
-  const user = useUserStore((s) => s.user);
   const error = useUserStore((s) => s.error);
-  const signedIn = Boolean(user);
+  // A boolean, so an XP write does not redraw the whole app (R5.1).
+  const signedIn = useUserStore((s) => s.user !== null);
   // The first load's automatic tries so far (CannotReach); kept here because
   // each try takes that screen away until it fails again.
   const [bootTries, setBootTries] = useState(0);
@@ -298,7 +298,7 @@ function AuthenticatedApp() {
     );
   }
 
-  if (!user) return <FirstLoad />;
+  if (!signedIn) return <FirstLoad />;
 
   return (
     // reducedMotion="user": with the system's reduce-motion setting on, framer-motion skips movement and keeps fades.

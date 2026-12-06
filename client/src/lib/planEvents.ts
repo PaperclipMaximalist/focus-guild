@@ -25,16 +25,30 @@ export type PlanInputReason =
   | 'time-logged'
   | 'calendar';
 
-/** Say that an input of the plan changed. Safe to call often: the listener debounces. */
-export function planInputsChanged(reason: PlanInputReason): void {
+/**
+ * Say that an input of the plan changed. Safe to call often: the listener
+ * debounces. `questId` names the quest the change is about; a reopened quest
+ * (Undo) carries it, so the plan can put that quest back first (contract 3).
+ */
+export function planInputsChanged(reason: PlanInputReason, questId?: string): void {
   if (typeof window === 'undefined') return;
-  window.dispatchEvent(new CustomEvent<{ reason: PlanInputReason }>(EVENT, { detail: { reason } }));
+  window.dispatchEvent(
+    new CustomEvent<PlanInputDetail>(EVENT, { detail: questId ? { reason, questId } : { reason } }),
+  );
+}
+
+interface PlanInputDetail {
+  reason: PlanInputReason;
+  questId?: string;
 }
 
 /** Listen for plan-input changes. Returns the function that stops listening. */
-export function onPlanInputsChanged(listener: (reason: PlanInputReason) => void): () => void {
+export function onPlanInputsChanged(listener: (reason: PlanInputReason, questId?: string) => void): () => void {
   if (typeof window === 'undefined') return () => undefined;
-  const handle = (e: Event) => listener((e as CustomEvent<{ reason: PlanInputReason }>).detail.reason);
+  const handle = (e: Event) => {
+    const detail = (e as CustomEvent<PlanInputDetail>).detail;
+    listener(detail.reason, detail.questId);
+  };
   window.addEventListener(EVENT, handle);
   return () => window.removeEventListener(EVENT, handle);
 }

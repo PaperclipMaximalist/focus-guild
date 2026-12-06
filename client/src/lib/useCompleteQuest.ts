@@ -24,14 +24,20 @@ import { sfxAchievement, sfxComplete, sfxLevelUp } from './sfx';
  * Steps +25 XP").
  */
 export function useCompleteQuest() {
-  const user = useUserStore((s) => s.user);
+  // Actions only, by selector: the caller does not redraw when a list or the
+  // member's XP changes (R5.1, the seal's frozen frame). The member is read
+  // at the tap instead.
   const applyXPGain = useUserStore((s) => s.applyXPGain);
-  const { complete, completeDaily, uncomplete, uncompleteDaily } = useQuestStore();
+  const complete = useQuestStore((s) => s.complete);
+  const completeDaily = useQuestStore((s) => s.completeDaily);
+  const uncomplete = useQuestStore((s) => s.uncomplete);
+  const uncompleteDaily = useQuestStore((s) => s.uncompleteDaily);
   const pushToast = useToastStore((s) => s.push);
   const addUnlockedToStore = useAchievementsStore((s) => s.addUnlocked);
   const removeUnlockedFromStore = useAchievementsStore((s) => s.removeUnlocked);
 
   return async (id: string, opts?: { daily?: boolean; sub?: string }): Promise<CompleteQuestResult> => {
+    const user = useUserStore.getState().user;
     if (!user) throw new Error('No member');
     const prevLevel = levelFromXP(user.totalXP).level;
     let result: CompleteQuestResult;

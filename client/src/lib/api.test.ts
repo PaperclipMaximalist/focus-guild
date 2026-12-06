@@ -215,6 +215,26 @@ describe('the timing hint (contract 4)', () => {
   });
 });
 
+describe('re-fit (round 5, contract 1)', () => {
+  const plan = { schedule: [], feasibilityReport: { ok: true, issues: [] }, generatedAt: null };
+  const bodyOf = (call: number) => JSON.parse(String(fetchMock.mock.calls[call]![1]!.body)) as Record<string, unknown>;
+
+  it('sends refit only when asked, beside fillToday and the timing hint', async () => {
+    fetchMock.mockImplementation(async () => ok(plan));
+    setTimingSource(() => 'q1');
+    await api.schedule.replan({}, 'm1');
+    await api.schedule.replan({ refit: true }, 'm1');
+    await api.schedule.replan({ refit: true, fillToday: true }, 'm1');
+    await api.schedule.replan({ refit: false }, 'm1');
+    setTimingSource(null);
+    expect(bodyOf(0)).not.toHaveProperty('refit');
+    expect(bodyOf(1)).toMatchObject({ refit: true, timingQuestId: 'q1' });
+    expect(bodyOf(1)).not.toHaveProperty('fillToday');
+    expect(bodyOf(2)).toMatchObject({ refit: true, fillToday: true });
+    expect(bodyOf(3)).not.toHaveProperty('refit');
+  });
+});
+
 describe('the energy check (PD3)', () => {
   it('marks only a value the member chose', async () => {
     fetchMock.mockImplementation(async () => ok({ id: 'c', energyLevel: 3, availableMinutes: 0, date: '' }));

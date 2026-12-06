@@ -4,7 +4,7 @@
  * timezone-stable (only the weekday/time wording is local).
  */
 import { describe, expect, it } from 'vitest';
-import { cantFitText, groupShortfalls, indexSteps, rootQuestId, shortfallLine } from './shortfall';
+import { cantFitText, dueTodayShortMin, groupShortfalls, rootQuestId, shortfallLine } from './shortfall';
 import type { Quest, ScheduleBlock } from './api';
 
 const MIN = 60_000;
@@ -112,14 +112,46 @@ describe('after Fit them back in (W4.11)', () => {
   });
 });
 
-describe('steps the plan has no block for (S4.9)', () => {
-  it('are found in their quest’s step tree, each knowing its parent', () => {
-    const lab = { id: 'lab', title: 'Chem lab report' };
-    const s2 = { ...quest({ id: 's2', title: 'Discussion', parentQuestId: null }), subQuests: [quest({ id: 's2a', title: 'References' })] };
-    const idx = indexSteps([{ parent: lab, subQuests: [s2] }]);
-    expect(idx.s2).toMatchObject({ parentQuestId: 'lab', parentTitle: 'Chem lab report' });
-    expect(idx.s2a).toMatchObject({ parentQuestId: 's2', parentTitle: 'Discussion' });
-    expect('subQuests' in idx.s2!).toBe(false);
-    expect(rootQuestId('s2a', { ...idx, lab: quest({ id: 'lab' }) })).toBe('lab');
+describe('steps the plan has no block for (S4.9, contract 4)', () => {
+  // From round 5 the schedule's `quests` carry every issue quest and its
+  // ancestors, each with its parentQuestId: no step-tree fetch is needed.
+  it('a step two levels down with no block folds into its top quest through the plan’s quests', () => {
+    const lab = quest({ id: 'lab', title: 'Chem lab report', deadline: new Date(NOW + 10 * HOUR).toISOString() });
+    const s2 = quest({ id: 's2', title: 'Discussion', parentQuestId: 'lab', parentTitle: 'Chem lab report', deadline: null });
+    const s2a = quest({ id: 's2a', title: 'References', parentQuestId: 's2', parentTitle: 'Discussion', deadline: null });
+    const byId = { lab, s2, s2a };
+    expect(rootQuestId('s2a', byId)).toBe('lab');
+    const groups = groupShortfalls(
+      [{ taskId: 's2a', shortfallMin: 20, suggestions: [] }, { taskId: 's2', shortfallMin: 40, suggestions: [] }],
+      byId,
+      [],
+      NOW,
+    );
+    expect(groups.map((g) => g.taskId)).toEqual(['lab']);
+    expect(groups[0]!.title).toBe('Chem lab report');
+    expect(groups[0]!.shortfallMin).toBe(60);
+  });
+});
+
+describe('short on quests due today (S5.4)', () => {
+  // Local noon, so "today" is the same date in every zone the tests run in.
+  const noon = new Date(2026, 11, 5, 12, 0).getTime();
+  const at = (h: number) => new Date(2026, 11, 5, h, 0).toISOString();
+  it('adds up the shortfalls of quests due today, a step going by its quest’s deadline', () => {
+    const report = quest({ id: 'r', title: 'Lab report', deadline: at(23) });
+    const step = quest({ id: 'st', title: 'Graphs', parentQuestId: 'r', deadline: null });
+    const tomorrow = quest({ id: 't', title: 'Essay', deadline: new Date(2026, 11, 6, 17, 0).toISOString() });
+    const none = quest({ id: 'n', title: 'Someday', deadline: null });
+    const issues = [
+      { taskId: 'r', shortfallMin: 180, suggestions: [] },
+      { taskId: 'st', shortfallMin: 60, suggestions: [] },
+      { taskId: 't', shortfallMin: 90, suggestions: [] },
+      { taskId: 'n', shortfallMin: 30, suggestions: [] },
+    ];
+    expect(dueTodayShortMin(issues, { r: report, st: step, t: tomorrow, n: none }, noon)).toBe(240);
+  });
+  it('is zero when nothing due today is short', () => {
+    expect(dueTodayShortMin([], {}, noon)).toBe(0);
+    expect(dueTodayShortMin([{ taskId: 'x', shortfallMin: 60, suggestions: [] }], {}, noon)).toBe(0);
   });
 });

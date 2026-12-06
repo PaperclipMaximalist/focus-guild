@@ -27,7 +27,7 @@
  * in tockDay.test.ts.
  */
 
-import type { Quest, ScheduleBlock } from '../../lib/api';
+import type { FeasibilityIssue, Quest, ScheduleBlock } from '../../lib/api';
 import { repeatsOn, todayKey } from '../../lib/repeat';
 import { isCurrent, isLate } from '../../lib/questState';
 import { WORDS } from '../../lib/names';
@@ -50,6 +50,8 @@ export interface TockDay {
   /** Where the focus ring's numbers come from: the server's doneMin/goalMin ('plan'), or minutes logged ('logged'). */
   focusFrom: 'plan' | 'logged';
   routines: DayRing;
+  /** Routines repeat today, but the plan gave none of them a time today (X5.3, S5.10). */
+  routinesUntimed: boolean;
   /** Every ring that asks something is closed, and at least one asks something (R4.8). */
   allClosed: boolean;
   /** The member has anything at all: open quests, routines, or something sealed today. */
@@ -60,7 +62,11 @@ export interface TockDay {
   late: number;
   /** Minutes of work each quest has planned today in this plan (routines left out). */
   plannedById: Record<string, number>;
-  /** The open quest whose work block is on now, if any. */
+  /**
+   * The open quest whose work block is on now, if any (contract 2): a block
+   * that starts less than a minute from now and has not ended, or the quest
+   * this device's timer runs on.
+   */
   nowTitle: string | null;
   /** The open quest whose work block comes next today, if any. */
   nextTitle: string | null;
@@ -93,7 +99,17 @@ export interface TockDayInput {
   freshMin?: number;
   /** Quests sealed since the plan was read: their planned minutes move from ahead to done at once. */
   sealedSinceRead?: Iterable<string>;
+  /**
+   * Quests taken back (Undo) since the plan was read, which the plan's
+   * doneMin still counts: their planned minutes leave "done" at once (R5.7).
+   */
+  unsealedSinceRead?: Iterable<string>;
+  /** The quest this device's focus timer runs on (not paused), if any: its block is on now (contract 2). */
+  timerQuestId?: string | null;
 }
+
+/** A block that starts less than this far ahead counts as on now (contract 2): the plan rounds starts up to the minute. */
+export const ON_NOW_LEAD_MS = 60_000;
 
 function ring(done: number, total: number): DayRing {
   const d = Math.max(0, done);
@@ -164,6 +180,8 @@ export function tockDay({
   plan = null,
   freshMin = 0,
   sealedSinceRead = [],
+  unsealedSinceRead = [],
+  timerQuestId = null,
 }: TockDayInput): TockDay {
   const [dayStart, dayEnd] = dayBounds(now);
   const isToday = (iso: string | null | undefined) => {
@@ -218,9 +236,11 @@ export function tockDay({
     openMin += min;
     const s = Date.parse(b.start);
     const e = Date.parse(b.end);
-    if (s <= now && now < e) {
+    if ((s - now < ON_NOW_LEAD_MS && now < e) || id === timerQuestId) {
       nowOpen = true;
-      nowTitle ??= titleOf(id);
+      // The timer's quest is the one on now, whatever the clock says.
+      if (id === timerQuestId) nowTitle = titleOf(id) ?? nowTitle;
+      else nowTitle ??= titleOf(id);
     } else if (s > now && (!next || s < next.at)) {
       const title = titleOf(id);
       if (title) next = { at: s, title };
@@ -245,6 +265,7 @@ export function tockDay({
       .map((q) => q.id),
   );
   for (const id of routineDone) due.add(id);
+  const routinesUntimed = due.size === 0 && recurring.some((q) => repeatsOn(q.repeat, today));
 
   // The quests for today, less the ones sealed at the tap.
   const forToday = dayQuestIds(quests, schedule, now, blockQuests);
@@ -261,7 +282,16 @@ export function tockDay({
     // done (the server will say the same at the next read); the goal holds.
     let moved = 0;
     for (const id of new Set(sealedSinceRead)) moved += plannedById[id] ?? 0;
-    const counted = Math.max(0, doneMin) + Math.max(0, freshMin);
+    // A quest taken back since the read leaves done at once (R5.7): the
+    // minutes it had planned today (this plan or an earlier read), else its estimate.
+    let back = 0;
+    for (const id of new Set(unsealedSinceRead)) {
+      if (sealed.has(id)) continue;
+      const planned = Math.max(plannedById[id] ?? 0, plannedEarlier[id] ?? 0);
+      const estimate = (quests.find((q) => q.id === id) ?? blockQuests[id] ?? completed.find((q) => q.id === id))?.estimatedMinutes ?? 0;
+      back += planned > 0 ? planned : Math.max(0, estimate);
+    }
+    const counted = Math.max(0, Math.max(0, doneMin) + Math.max(0, freshMin) - back);
     const goal = Math.max(goalMin, counted);
     focusRing = ring(Math.round(Math.min(goal, counted + moved)), Math.round(goal));
     focusFrom = 'plan';
@@ -285,6 +315,7 @@ export function tockDay({
     focus: focusRing,
     focusFrom,
     routines: routinesRing,
+    routinesUntimed,
     allClosed: asking.length > 0 && asking.every((r) => r.closed),
     hasAnything: quests.length > 0 || recurring.length > 0 || sealed.size > 0,
     urgent,
@@ -358,18 +389,66 @@ export function spellFocus(min: number): string {
   return rest ? `${h}h ${rest}m` : `${h}h`;
 }
 
-/** The three rings in plain words, in ring order. */
-export function ringWords(day: TockDay): [string, string, string] {
+/**
+ * The three rings in plain words, in ring order. `compact`: the phone's
+ * slim row, where the work words are shorter.
+ */
+export function ringWords(day: TockDay, { compact = false }: { compact?: boolean } = {}): [string, string, string] {
   const { quests: q, focus: f, routines: r } = day;
   const routine = WORDS.routine.toLowerCase();
   const routines = WORDS.routines.toLowerCase();
-  // The server's pair counts finished quests too, so it is "work", not "focus".
-  const unit = day.focusFrom === 'plan' ? 'work' : 'focus';
+  // The server's pair counts finished quests at their planned minutes, so it
+  // says "planned work done", never plain "work" or "focus" (S5.5).
+  const plan = day.focusFrom === 'plan';
+  const unit = plan ? 'planned work done' : 'focus';
+  // The phone's slim row has no room for "planned work done": it says
+  // "30m done of 4h 35m planned", the same length as the old "planned done"
+  // and a sentence.
+  const work = plan && compact
+    ? `${spellFocus(f.done)} done of ${spellFocus(f.total)} planned`
+    : `${spellFocus(f.done)} of ${spellFocus(f.total)} ${unit}`;
   return [
     q.total > 0 ? `${q.done} of ${q.total} ${q.total === 1 ? 'quest' : 'quests'} today` : 'No quests today',
-    f.total > 0 ? `${spellFocus(f.done)} of ${spellFocus(f.total)} ${unit}` : `No ${unit} time planned`,
-    r.total > 0 ? `${r.done} of ${r.total} ${r.total === 1 ? routine : routines}` : `No ${routines} today`,
+    f.total > 0 ? work : `No ${plan ? 'work' : 'focus'} time planned`,
+    r.total > 0
+      ? `${r.done} of ${r.total} ${r.total === 1 ? routine : routines}`
+      : day.routinesUntimed
+        ? `No ${routine} time today`
+        : `No ${routines} today`,
   ];
+}
+
+/**
+ * Whether a quest due tonight is short of time (S5.11): one of the plan's
+ * shortfalls is for a quest (or a step of one) due later today. Before the
+ * plan has loaded, any open quest due later today counts, so Tock never says
+ * "keep it light" on a guess.
+ */
+export function dueTonightShort(
+  quests: Quest[],
+  blockQuests: Record<string, Quest | undefined>,
+  issues: readonly FeasibilityIssue[],
+  now: number,
+  planLoaded: boolean,
+): boolean {
+  const [, dayEnd] = dayBounds(now);
+  const find = (id: string) => quests.find((q) => q.id === id) ?? blockQuests[id];
+  const dueTonight = (q: Quest | undefined) => {
+    if (!q || q.status === 'COMPLETE' || !q.deadline) return false;
+    const due = Date.parse(q.deadline);
+    return due >= now && due < dayEnd;
+  };
+  if (!planLoaded) return quests.some((q) => isCurrent(q) && !q.isRecurring && dueTonight(q));
+  return issues.some((i) => {
+    if (!(i.shortfallMin > 0)) return false;
+    let id: string | null | undefined = i.taskId;
+    for (let depth = 0; id && depth < 5; depth++) {
+      const q = find(id);
+      if (dueTonight(q)) return true;
+      id = q?.parentQuestId;
+    }
+    return false;
+  });
 }
 
 /** The mascot store's mood as a face on Tock's screen. */

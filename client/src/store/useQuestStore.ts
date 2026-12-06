@@ -25,6 +25,15 @@ export const UNDO_WINDOW_MS = 8500;
  */
 export const LOAD_RETRY_DELAYS_MS = [1000, 3000];
 
+/**
+ * How long after the server's answer a completed quest leaves the open list.
+ * Long enough for Tock's 420 ms pop and the stamp to play on a free main thread.
+ */
+export const SEAL_SETTLE_MS = 450;
+
+/** Completions whose list move is still held back (SEAL_SETTLE_MS), by quest id. */
+const pendingSeals = new Map<string, { timer: ReturnType<typeof setTimeout>; settle: () => void }>();
+
 /** Pending deletes, kept for the tab so a reload inside the Undo window still sends them. */
 const PENDING_KEY = 'fg:pending-deletes';
 
@@ -334,15 +343,26 @@ export const useQuestStore = create<QuestState>((set, get) => {
       }
       duckReact('questDone');
       const movedQuest = get().quests.find((q) => q.id === id);
-      set({
-        quests: get().quests.filter((q) => q.id !== id),
-        completed: movedQuest
-          ? [{ ...movedQuest, status: 'COMPLETE', completedAt: new Date().toISOString() }, ...get().completed]
-          : get().completed,
-      });
-      // A step: its main quest's "Steps n/m" comes from the server's count.
-      if (result?.quest?.parentQuestId) void get().load();
-      planInputsChanged('quest-finished');
+      // The lists move a moment later, after Tock's pop and the stamp: this
+      // write redraws Today, and done at once it froze the seal for half a
+      // second (R5.1). The row is ticked already, and XP and the notice come
+      // at once from the caller. Undo cancels the move (uncomplete).
+      const settle = () => {
+        pendingSeals.delete(id);
+        const completed = get().completed;
+        set({
+          quests: get().quests.filter((q) => q.id !== id),
+          completed:
+            movedQuest && !completed.some((q) => q.id === id)
+              ? [{ ...movedQuest, status: 'COMPLETE', completedAt: new Date().toISOString() }, ...completed]
+              : completed,
+        });
+        // A step: its main quest's "Steps n/m" comes from the server's count.
+        if (result?.quest?.parentQuestId) void get().load();
+        planInputsChanged('quest-finished');
+      };
+      clearTimeout(pendingSeals.get(id)?.timer);
+      pendingSeals.set(id, { timer: setTimeout(settle, SEAL_SETTLE_MS), settle });
       return result;
     },
 
@@ -359,12 +379,26 @@ export const useQuestStore = create<QuestState>((set, get) => {
     },
 
     uncomplete: async (id) => {
-      const result = await api.quests.uncomplete(id);
+      // A seal whose lists have not moved yet: they need not move at all.
+      const pending = pendingSeals.get(id);
+      if (pending) {
+        clearTimeout(pending.timer);
+        pendingSeals.delete(id);
+      }
+      let result: UncompleteQuestResult;
+      try {
+        result = await api.quests.uncomplete(id);
+      } catch (err) {
+        // Still done on the server: finish the move that was held back.
+        pending?.settle();
+        throw err;
+      }
       // Off the completed list at once; the reload brings it (and any steps it
       // had closed) back onto the active list where the server now has them.
       set({ completed: get().completed.filter((q) => q.id !== id) });
       await Promise.all([get().load(), get().loadCompleted()]);
-      planInputsChanged('quest-reopened');
+      // With the id, so the plan puts this quest back in (contract 3).
+      planInputsChanged('quest-reopened', id);
       return result;
     },
 
@@ -468,6 +502,8 @@ export function flushPendingDeletes(): void {
 export function resetPendingForTests(): void {
   for (const b of batches) clearTimeout(b.timer);
   batches.clear();
+  for (const p of pendingSeals.values()) clearTimeout(p.timer);
+  pendingSeals.clear();
   deletedIds.clear();
   storedPendingResumed = false;
   seq.quests = seq.recurring = seq.completed = 0;

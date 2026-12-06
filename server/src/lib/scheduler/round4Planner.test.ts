@@ -82,11 +82,12 @@ describe('W4.1 a High quest makes room today, whatever else is due today', () =>
 });
 
 describe('the block that began before now (W4.2, N4.1, N4.9, X4.3)', () => {
-  it('an unstarted 15-minute block re-planned 5 minutes in stays 15 minutes and starts at now', () => {
+  it('an unstarted 15-minute block re-fitted 5 minutes in stays 15 minutes and starts at now', () => {
     const now = la(11, 13);
     const tasks = [dated('email Dana', la(17), { remainingMin: 15, totalMin: 15 }), task('vendor', { remainingMin: 60, totalMin: 60 })];
     const blocks = [work('b1', 'email Dana', la(11, 8), 15), work('b2', 'vendor', la(11, 28), 50)];
-    const { schedule } = replan(blocks, tasks, app(), now);
+    // (Round 5, W5.1: only a re-fit moves it while its own time runs.)
+    const { schedule } = replan(blocks, tasks, app(), now, { refit: true });
     const email = workOf(schedule).filter((b) => b.taskId === 'email Dana');
     expect(email).toHaveLength(1);
     expect(email[0]!.start).toBe(now);
@@ -98,24 +99,31 @@ describe('the block that began before now (W4.2, N4.1, N4.9, X4.3)', () => {
   it('starts at now exactly, not a minute later, when the clock has seconds', () => {
     const clock = la(11, 13) + 20_000;
     const tasks = [dated('email Dana', la(17), { remainingMin: 15, totalMin: 15 })];
-    const { schedule } = replan([work('b1', 'email Dana', la(11, 8), 15)], tasks, app(), clock);
+    const { schedule } = replan([work('b1', 'email Dana', la(11, 8), 15)], tasks, app(), clock, { refit: true });
     expect(workOf(schedule)[0]!.start).toBe(la(11, 14));
   });
 
   it('keeps the length capped at what its quest has left', () => {
     const now = la(11, 13);
     const tasks = [dated('email Dana', la(17), { remainingMin: 10, totalMin: 15 })];
-    const { schedule } = replan([work('b1', 'email Dana', la(11, 8), 15)], tasks, app(), now);
+    const { schedule } = replan([work('b1', 'email Dana', la(11, 8), 15)], tasks, app(), now, { refit: true });
     expect(workOf(schedule).map(mins)).toEqual([10]);
   });
 
   it('three re-plans of an unworked block leave no past stubs', () => {
     const tasks = [dated('expense report', la(17), { remainingMin: 30, totalMin: 30 })];
     let schedule = [work('b1', 'expense report', la(11, 10), 30)];
+    // While its time runs it stays where it is (W5.1) ...
     for (const t of [la(11, 17), la(11, 23), la(11, 28)]) schedule = replan(schedule, tasks, app(), t).schedule;
-    const blocks = workOf(schedule).filter((b) => b.taskId === 'expense report');
+    let blocks = workOf(schedule).filter((b) => b.taskId === 'expense report');
     expect(blocks).toHaveLength(1);
-    expect(blocks[0]!.start).toBe(la(11, 28));
+    expect(blocks[0]!.start).toBe(la(11, 10));
+    expect(mins(blocks[0]!)).toBe(30);
+    // ... and a re-fit moves it whole to now, leaving nothing behind.
+    schedule = replan(schedule, tasks, app(), la(11, 31), { refit: true }).schedule;
+    blocks = workOf(schedule).filter((b) => b.taskId === 'expense report');
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0]!.start).toBe(la(11, 31));
     expect(mins(blocks[0]!)).toBe(30);
   });
 
@@ -300,11 +308,13 @@ describe('S4.1 steps', () => {
     const blocks = workOf(schedule).filter((b) => steps.some((s) => s[0] === b.taskId));
     const order = blocks.map((b) => steps.findIndex((s) => s[0] === b.taskId));
     expect(order).toEqual([...order].sort((a, b) => a - b));
-    // Every step before the last one placed is planned in full.
+    // Every step before the last one placed is planned in full: give or take
+    // under 25 minutes since round 5 (S5.6, X5.5), where a step ends inside a
+    // block moves so no step keeps a piece under 25 minutes there.
     const last = Math.max(...order);
     for (let i = 0; i < last; i += 1) {
       const got = blocks.filter((b) => b.taskId === steps[i]![0]).reduce((m, b) => m + mins(b), 0);
-      expect(got).toBe(steps[i]![2]);
+      expect(Math.abs(got - steps[i]![2])).toBeLessThan(25);
     }
     // Nothing under five minutes, and no step cut into 15-minute pieces:
     // a step is a few sittings (a piece may share a sitting with the step before it).
@@ -320,9 +330,12 @@ describe('S4.1 steps', () => {
     let n = 0;
     const out = orderSteps(blocks, tasks, la(12), (p) => ({ ...p, id: `m${(n += 1)}` }));
     const by = (id: string) => out.filter((b) => b.taskId === id).reduce((m, b) => m + mins(b), 0);
-    expect(by('a')).toBe(60);
-    expect(by('b')).toBe(45);
-    expect(by('c')).toBe(40);
+    // Round 5 (S5.6): "a" ends with the whole 15-minute block (65, not 60,
+    // which would leave "b" 5 minutes there), and "b" ends with the 14:20 block
+    // (115 minutes along, not 105, which would leave "c" 10 minutes in it).
+    expect(by('a')).toBe(65);
+    expect(by('b')).toBe(50);
+    expect(by('c')).toBe(30);
     expect(out.every((b) => mins(b) >= 5)).toBe(true);
     // In list order through the day.
     const seq = out.map((b) => b.taskId);

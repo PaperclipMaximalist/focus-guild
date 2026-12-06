@@ -17,9 +17,18 @@
  *  - a quest the plan reports as not fitting before its deadline says so,
  *    with a link to the Plan, instead of "Not planned yet";
  *  - "High priority, but it did not fit today" only when today really has
- *    fewer free minutes left than the quest needs (summary.today.openMin);
- *    otherwise the title says where it went, and when the energy check is
- *    what holds today short, the notice says that.
+ *    fewer free minutes left than the quest needs; otherwise the title says
+ *    where it went.
+ *
+ * Round 5 (W5.2): today's room is summary.today.availableMin (the time today
+ * has from now), not openMin, which is 0 whenever the plan has filled the
+ * day. A High quest that landed on a later day while today had room says
+ * "today’s time is taken by work due sooner".
+ *
+ * Round 5B (director): the energy check never shortens today's plan (it only
+ * moves heavy work), so the notice no longer blames it ("today is held to your
+ * energy check" is gone). A quest that did not land today gets the reason that
+ * is true (HIGH_MISSED or TAKEN_BY_SOONER) or none.
  *
  * placedNotice is pure and tested in addedWhere.test.ts.
  */
@@ -54,8 +63,8 @@ export function dayAndTime(d: Date, now: Date): string {
 
 /** The text that warns about a High quest, said only when it is true. */
 export const HIGH_MISSED = 'High priority, but it did not fit today';
-/** Said when the energy check is what keeps today short. */
-export const ENERGY_HELD = 'today is held to your energy check';
+/** Said when a High quest landed on a later day although today had the time (W5.2). */
+export const TAKEN_BY_SOONER = 'today’s time is taken by work due sooner';
 
 export interface PlacedNotice {
   title: string;
@@ -75,7 +84,7 @@ export interface PlacedInput {
   /** The plan reports the quest as not fitting before its deadline (feasibilityReport.issues). */
   doesNotFit?: boolean;
   /** Today after the re-plan, from the server's summary. Absent: say nothing about today's room. */
-  today?: Pick<TodaySummary, 'openMin' | 'limit'> | null;
+  today?: Pick<TodaySummary, 'availableMin'> | null;
   now?: Date;
 }
 
@@ -85,9 +94,9 @@ export function placedNotice(o: PlacedInput): PlacedNotice {
   const high = o.priorityTier === 'HIGH';
   const minutes = o.minutes ?? 30;
   const landedToday = !!o.planned && daysFrom(o.planned, now) <= 0;
-  // Only true when today, after the re-plan, has less room than the quest needs.
-  const noRoomToday = !!o.today && o.today.openMin < minutes;
-  const energyHeld = o.today?.limit === 'energy';
+  // Only true when today, after the re-plan, has less time from now than the quest needs (W5.2:
+  // openMin is 0 whenever the plan has filled the day, so it cannot say this).
+  const noRoomToday = !landedToday && !!o.today && o.today.availableMin < minutes;
   const sub = (lead?: string) => (lead ? `${lead}: ${o.title}` : o.title);
 
   if (o.doesNotFit) {
@@ -98,7 +107,12 @@ export function placedNotice(o: PlacedInput): PlacedNotice {
   }
 
   // Why it is not today, when that is known and true.
-  const whyNotToday = high && noRoomToday ? HIGH_MISSED : energyHeld && !landedToday ? cap(ENERGY_HELD) : undefined;
+  const whyNotToday =
+    high && noRoomToday
+      ? HIGH_MISSED
+      : high && !!o.today && !!o.planned && !landedToday
+        ? cap(TAKEN_BY_SOONER)
+        : undefined;
 
   if (!o.planned) return { title: 'Added. Not planned yet', sub: sub(whyNotToday) };
   const time = clockOf(o.planned);

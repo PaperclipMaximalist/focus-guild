@@ -19,7 +19,7 @@ import type { BusyEntry, Quest, ScheduleBlock } from '../lib/api';
 import type { Status } from '../lib/departure';
 import { blockStatus as boardStatus } from '../lib/departure';
 import { isCurrent } from '../lib/questState';
-import { WORDS, energyWord } from '../lib/names';
+import { CATEGORY_LABEL, WORDS } from '../lib/names';
 import { formatMinutes } from '../lib/formatters';
 import { entriesOn, isoDay } from '../store/useBusyStore';
 
@@ -100,10 +100,16 @@ export function busyRowsForDay(schedule: ScheduleBlock[], entries: BusyEntry[], 
 export type RowOutcome = 'done' | 'worked' | 'missed' | 'refit' | 'later';
 
 /** The first quest block of the day that has not started: the one called Next. */
-export function nextBlockId(dayBlocks: ScheduleBlock[], now: number, doneTaskIds: ReadonlySet<string> = new Set()): string | null {
-  // Something on now: Next is the one after it; else the first ahead.
+export function nextBlockId(
+  dayBlocks: ScheduleBlock[],
+  now: number,
+  doneTaskIds: ReadonlySet<string> = new Set(),
+  onNow: ReadonlySet<string> = new Set(),
+): string | null {
+  // Something on now: Next is the one after it; else the first ahead. A block
+  // that counts as on now (contract 2, `onNowIds`) is never Next.
   const ahead = dayBlocks
-    .filter((b) => b.type === 'work' && startMs(b) > now && !(b.taskId && doneTaskIds.has(b.taskId)))
+    .filter((b) => b.type === 'work' && startMs(b) > now && !onNow.has(b.id) && !(b.taskId && doneTaskIds.has(b.taskId)))
     .sort((a, b) => startMs(a) - startMs(b));
   return ahead[0]?.id ?? null;
 }
@@ -126,6 +132,8 @@ export function rowStatus(
   now: number,
   outcome: RowOutcome | null,
   nextId: string | null,
+  /** The block counts as on now (contract 2): it starts within the minute, or this device's timer runs on it. */
+  onNow = false,
 ): Status {
   if (isFixedTime(block)) return { label: WORDS.busy, tone: 'dim' };
   if (outcome === 'done') return { label: WORDS.done, tone: 'ok' };
@@ -136,13 +144,63 @@ export function rowStatus(
   const start = startMs(block);
   const end = endMs(block);
   if (end <= now) return { label: block.type === 'fixed' ? WORDS.routine : WORDS.done, tone: 'dim' };
-  if (start <= now) return { label: WORDS.now, tone: 'now' };
+  if (start <= now || onNow) return { label: WORDS.now, tone: 'now' };
   if (block.type === 'fixed') return { label: WORDS.routine, tone: 'dim' };
   const board = boardStatus(block, deadline, now);
   // Late beats Next: a quest past its deadline says so even when it is next.
   if (board.tone === 'late') return board;
   if (block.id === nextId) return { label: WORDS.next, tone: 'now' };
   return board;
+}
+
+// ─── The block that is on now (contract 2) ───────────────────────────────────
+
+/** A block that starts less than this far ahead is on now: the planner rounds its starts up to the minute. */
+export const ON_NOW_LEAD_MS = 60_000;
+
+/**
+ * The work blocks that count as on now (W5.7, N5.6, contract 2): a block that
+ * has not ended and starts less than a minute from now, and, while this
+ * device's timer runs on a quest, that quest's first block not yet ended
+ * (one row, never every block of the quest).
+ */
+export function onNowIds(
+  blocks: Array<Pick<ScheduleBlock, 'id' | 'type' | 'start' | 'end' | 'taskId'>>,
+  now: number,
+  timingQuestId: string | null | undefined,
+): Set<string> {
+  const out = new Set<string>();
+  let timed: (typeof blocks)[number] | null = null;
+  for (const b of blocks) {
+    if (b.type !== 'work' || endMs(b) <= now) continue;
+    if (startMs(b) - now < ON_NOW_LEAD_MS) out.add(b.id);
+    if (timingQuestId && b.taskId === timingQuestId && (!timed || startMs(b) < startMs(timed))) timed = b;
+  }
+  if (timed) out.add(timed.id);
+  return out;
+}
+
+/** "25m left in this block", Today's words for the block on now (UpNextCard); its whole length before it begins. */
+export function blockLeftText(block: Pick<ScheduleBlock, 'start' | 'end' | 'durationMin'>, now: number): string {
+  const start = startMs(block);
+  const minutes = start <= now ? Math.max(1, Math.round((endMs(block) - now) / MIN)) : block.durationMin;
+  return `${spell(minutes)} left in this block`;
+}
+
+/**
+ * The name of a row's tick. A past row says which one it is, so its tick is
+ * not a second "Complete <title>" beside the same quest's later block:
+ * "(worked earlier)" for a row worked in (X5.4), "(missed earlier)" for a
+ * past Missed row.
+ */
+export function tickLabel(
+  title: string,
+  o: { done: boolean; workedMin: number | null; past: boolean; status: string },
+): string {
+  if (o.done) return `${title} is done`;
+  if (o.workedMin !== null) return `Complete ${title} (worked earlier)`;
+  if (o.past && o.status === WORDS.missed) return `Complete ${title} (missed earlier)`;
+  return `Complete ${title}`;
 }
 
 // ─── A quest with open steps ─────────────────────────────────────────────────
@@ -440,30 +498,21 @@ export function deadlineMarks(quests: Array<Pick<Quest, 'title' | 'status' | 'de
 export function dayProgress(
   summary: Pick<TodaySummary, 'doneMin' | 'goalMin'> | null | undefined,
   plannedWorkMin: number,
+  /**
+   * Minutes short on quests due today (S5.4, `dueTodayShortMin`). While any
+   * is short there is no "% done" and no near-full bar: the line says
+   * "8.4h of work today · short 4h" instead.
+   */
+  shortTodayMin = 0,
 ): { hoursText: string | null; pct: number | null } {
   const goal = summary?.goalMin;
   const done = summary?.doneMin;
   const hoursMin = typeof goal === 'number' && goal > 0 ? goal : plannedWorkMin;
   const hoursText = hoursMin > 0 ? `${Math.round((hoursMin / 60) * 10) / 10}h of work today` : null;
+  const short = Math.round(shortTodayMin);
+  if (short > 0) return { hoursText: `${hoursText ?? 'No work planned today'} · short ${formatMinutes(short)}`, pct: null };
   if (typeof goal !== 'number' || typeof done !== 'number' || goal <= 0) return { hoursText, pct: null };
   return { hoursText, pct: Math.max(0, Math.min(100, Math.round((done / goal) * 100))) };
-}
-
-/**
- * Why today holds less than its free time, said under the header (W4.5):
- * "Energy Meh: planned 4h of 6h 30m". Only when the server says the energy
- * cap is the reason (`limit === 'energy'`). The free time is the window less
- * its busy times.
- */
-export function energyLimitText(
-  summary: Pick<TodaySummary, 'limit' | 'plannedMin' | 'availableMin' | 'busyMin'> | null | undefined,
-  energyLevel: number | null | undefined,
-): string | null {
-  if (!summary || summary.limit !== 'energy') return null;
-  const free = Math.max(0, summary.availableMin - (summary.busyMin ?? 0));
-  if (free <= 0) return null;
-  const word = energyWord(energyLevel);
-  return `${word ? `Energy ${word}` : 'Your energy check'}: planned ${spell(summary.plannedMin)} of ${spell(free)}`;
 }
 
 // ─── The meal the planner keeps free ─────────────────────────────────────────
@@ -502,8 +551,8 @@ export function mealRowsForDay(days: PlanDay[] | null | undefined, day: number, 
 
 // ─── A row's quiet line ──────────────────────────────────────────────────────
 
-/** The lines' names, as printed in each row. */
-export const CATEGORY_NAME: Record<string, string> = { deep_work: 'Deep work', comms: 'Comms', admin: 'Admin', creative: 'Creative' };
+/** The lines' names, as printed in each row: the app's one set of category words (N5.4, contract 5). */
+export const CATEGORY_NAME: Record<string, string> = CATEGORY_LABEL;
 
 /** The kind of work a quest is, in words; null when the quest has none (never a made-up "Deep work"). */
 export function categoryLabel(category: string | null | undefined): string | null {
@@ -602,4 +651,47 @@ export function firstOnText(
   if (ahead === first || (ahead.taskId && ahead.taskId === first.taskId)) return `First on ${when}`;
   const other = ahead.taskId ? titleOf(ahead.taskId) : undefined;
   return other ? `${when}, after ${other}` : `${when}: something else stays first`;
+}
+
+// ─── Today's day chip ────────────────────────────────────────────────────────
+
+/**
+ * The figure under a day chip (decision 9): today says what is still ahead,
+ * with the word ("2.6h left"), so it never reads as a second total beside the
+ * header's; other days keep the plain planned figure ("1.3h"). Null when
+ * there is none.
+ */
+export function dayChipHours(workMin: number, leftMin: number | null): string | null {
+  const hours = (m: number) => `${Math.round((m / 60) * 10) / 10}h`;
+  if (leftMin !== null) return leftMin >= 1 ? `${hours(leftMin)} left` : null;
+  return workMin > 0 ? hours(workMin) : null;
+}
+
+// ─── The missed card ─────────────────────────────────────────────────────────
+
+/**
+ * What the missed card says (W5.6, Plan half), naming the quests in the
+ * plan's order: "You missed Send Lee the form (due 4:00 PM, now late).",
+ * "You missed A and B.", "You missed A, B and 3 more.". The deadline is said
+ * only for a single quest whose deadline has passed. Empty for none.
+ */
+export function missedCardText(
+  quests: Array<{ title: string; deadline?: string | null }>,
+  now: number,
+): string {
+  if (quests.length === 0) return '';
+  const names = quests.map((q) => q.title);
+  if (names.length === 1) {
+    const due = quests[0]!.deadline ? Date.parse(quests[0]!.deadline) : NaN;
+    let late = '';
+    if (Number.isFinite(due) && due <= now) {
+      const d = new Date(due);
+      const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+      const when = startOfLocalDay(due) === startOfLocalDay(now) ? time : `${d.toLocaleDateString([], { weekday: 'short' })} ${time}`;
+      late = ` (due ${when}, now late)`;
+    }
+    return `You missed ${names[0]}${late}.`;
+  }
+  if (names.length === 2) return `You missed ${names[0]} and ${names[1]}.`;
+  return `You missed ${names[0]}, ${names[1]} and ${names.length - 2} more.`;
 }

@@ -23,35 +23,54 @@ describe('the notice after adding a to-do says where it went (W3.3)', () => {
 describe('a High quest is warned about only when today really had no room (W4.1)', () => {
   const tomorrow = new Date(2026, 11, 5, 9, 0);
 
-  it('says it did not fit today when today has fewer free minutes than the quest', () => {
-    expect(placedNotice({ planned: tomorrow, title: 'fix Acme invoice', priorityTier: 'HIGH', minutes: 20, today: { openMin: 10, limit: null }, now: NOW })).toEqual({
+  it('says it did not fit today only when today has less time left than the quest (W5.2: availableMin, not openMin)', () => {
+    // The walk at 15:37: 144 minutes left today, the plan full (openMin 0), a 15-minute High call put on tomorrow.
+    const walk = placedNotice({ planned: tomorrow, title: 'call client back re invoice', priorityTier: 'HIGH', minutes: 15, today: { availableMin: 144 }, now: NOW });
+    expect(walk.sub).not.toContain('did not fit');
+    expect(walk.sub).toBe('Today’s time is taken by work due sooner: call client back re invoice');
+    expect(placedNotice({ planned: tomorrow, title: 'fix Acme invoice', priorityTier: 'HIGH', minutes: 20, today: { availableMin: 10 }, now: NOW })).toEqual({
       title: 'Planned tomorrow 9:00 AM',
       sub: 'High priority, but it did not fit today: fix Acme invoice',
     });
-    expect(placedNotice({ planned: null, title: 'fix Acme invoice', priorityTier: 'HIGH', minutes: 20, today: { openMin: 0, limit: null }, now: NOW }).sub).toBe(
+    expect(placedNotice({ planned: null, title: 'fix Acme invoice', priorityTier: 'HIGH', minutes: 20, today: { availableMin: 0 }, now: NOW }).sub).toBe(
       'High priority, but it did not fit today: fix Acme invoice',
     );
   });
 
-  it('does not claim that when today still has room: it says where it went', () => {
+  it('does not claim that when today still has time: it says today’s time is taken by work due sooner (W5.2)', () => {
     // The walk: 2.5 hours of today unused while "did not fit today" showed.
-    expect(placedNotice({ planned: tomorrow, title: 'fix Acme invoice', priorityTier: 'HIGH', minutes: 20, today: { openMin: 150, limit: null }, now: NOW })).toEqual({
+    expect(placedNotice({ planned: tomorrow, title: 'fix Acme invoice', priorityTier: 'HIGH', minutes: 20, today: { availableMin: 150 }, now: NOW })).toEqual({
       title: 'Planned tomorrow 9:00 AM',
-      sub: 'fix Acme invoice',
+      sub: 'Today’s time is taken by work due sooner: fix Acme invoice',
     });
+    // Exactly enough time left today is not "did not fit".
+    expect(placedNotice({ planned: tomorrow, title: 'call client back', priorityTier: 'HIGH', minutes: 15, today: { availableMin: 15 }, now: NOW }).sub).toBe(
+      'Today’s time is taken by work due sooner: call client back',
+    );
+    // A quest that is not High says only where it went.
+    expect(placedNotice({ planned: tomorrow, title: 'reply to Mark', minutes: 20, today: { availableMin: 150 }, now: NOW }).sub).toBe('reply to Mark');
+    // Landed today: nothing to explain, whatever today's figures say.
+    expect(placedNotice({ planned: new Date(2026, 11, 4, 16, 0), title: 'fix Acme invoice', priorityTier: 'HIGH', minutes: 20, today: { availableMin: 0 }, now: NOW }).sub).toBe('fix Acme invoice');
     // Nothing known about today: no claim either.
     expect(placedNotice({ planned: tomorrow, title: 'fix Acme invoice', priorityTier: 'HIGH', now: NOW }).sub).toBe('fix Acme invoice');
   });
 
-  it('says when the energy check holds today short', () => {
-    expect(placedNotice({ planned: tomorrow, title: 'book flights', minutes: 30, today: { openMin: 90, limit: 'energy' }, now: NOW }).sub).toBe(
-      'Today is held to your energy check: book flights',
+  it('never blames the energy check: it does not shorten today (round 5B, director)', () => {
+    // A summary that still says limit 'energy' (an older server) changes nothing in the notice.
+    const energy = { availableMin: 90, limit: 'energy' } as { availableMin: number };
+    const plain = placedNotice({ planned: tomorrow, title: 'book flights', minutes: 30, today: energy, now: NOW });
+    expect(plain.sub).toBe('book flights');
+    expect(plain.sub).not.toMatch(/energy/i);
+    // A High quest gets the reason that is true: today had 90 minutes, so the time went to work due sooner.
+    expect(placedNotice({ planned: tomorrow, title: 'fix invoice', priorityTier: 'HIGH', minutes: 30, today: energy, now: NOW }).sub).toBe(
+      'Today’s time is taken by work due sooner: fix invoice',
     );
-    expect(placedNotice({ planned: tomorrow, title: 'fix invoice', priorityTier: 'HIGH', minutes: 30, today: { openMin: 90, limit: 'energy' }, now: NOW }).sub).toBe(
-      'Today is held to your energy check: fix invoice',
+    // Or that it did not fit, when today really had less time than it needs.
+    expect(placedNotice({ planned: tomorrow, title: 'fix invoice', priorityTier: 'HIGH', minutes: 120, today: energy, now: NOW }).sub).toBe(
+      'High priority, but it did not fit today: fix invoice',
     );
     // Landed today: nothing to explain.
-    expect(placedNotice({ planned: new Date(2026, 11, 4, 14, 0), title: 'fix invoice', priorityTier: 'HIGH', today: { openMin: 0, limit: 'energy' }, now: NOW }).sub).toBe('fix invoice');
+    expect(placedNotice({ planned: new Date(2026, 11, 4, 14, 0), title: 'fix invoice', priorityTier: 'HIGH', today: { availableMin: 0 }, now: NOW }).sub).toBe('fix invoice');
   });
 });
 

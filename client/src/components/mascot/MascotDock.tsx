@@ -15,11 +15,15 @@
  * inside the 240 px sidebar, wrapping to two or three lines. And a phone
  * shows one notice at a time: while a toast is up, Tock's face still
  * changes but it keeps its line to itself, unless the member tapped it,
- * because then they asked.
+ * because then they asked. On Today, Tock's panel speaks for a seal, an
+ * undo and the hello, so the head nods and changes its face there but keeps
+ * the bubble closed; and it never opens with the panel's own words (R5.5,
+ * N5.8, dockSpeaks in the mascot store).
  *
  * The first hello of a visit fits the day where the stores know it (X4.5,
- * N4.12): no "nothing late yet" with a late quest, evening words only after
- * the working day ends, "past midnight" only after midnight. It waits a
+ * N4.12, S5.11): no "nothing late yet" with a late quest, evening words only
+ * after the working day ends (available.until, else 18:00) and never while
+ * a quest due tonight is short of time, "past midnight" only after midnight. It waits a
  * moment for the lists and the plan to load.
  *
  * A seal on any page ("fg:departed", sent at the tap): the head gives a
@@ -39,9 +43,9 @@ import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useLocation } from 'react-router-dom';
 import { Tock } from './Tock';
-import { dayQuestIds, faceForMood } from './tockDay';
+import { dayQuestIds, dueTonightShort, faceForMood } from './tockDay';
 import type { TockFace } from './tockShapes';
-import { useMascotStore } from '../../store/useMascotStore';
+import { dockSpeaks, useMascotStore } from '../../store/useMascotStore';
 import { useToastStore } from '../toastStore';
 import { useUserStore } from '../../store/useUserStore';
 import { useQuestStore } from '../../store/useQuestStore';
@@ -106,12 +110,15 @@ function greeting(now = Date.now()): MascotEvent {
     workEnd: Number.isFinite(until) ? until : null,
     late: q.loaded ? q.quests.filter((x) => isLate(x, now)).length : undefined,
     smallLeft: q.quests.some((x) => forToday.has(x.id) && x.estimatedMinutes > 0 && x.estimatedMinutes <= TINY_MIN),
+    dueTonightShort: q.loaded && dueTonightShort(q.quests, plan.blockQuests, plan.feasibilityReport?.issues ?? [], now, plan.loaded),
   });
 }
 
 export function MascotDock() {
   const { enabled, mood, message, beat, react, dismiss } = useMascotStore();
   const restingFace = useMascotStore((s) => s.restingFace);
+  const event = useMascotStore((s) => s.event);
+  const panelSays = useMascotStore((s) => s.panelSays);
   const { pathname } = useLocation();
   // The reaction (by its beat) whose line is kept quiet because a toast is up.
   const [mutedBeat, setMutedBeat] = useState<number | null>(null);
@@ -216,11 +223,11 @@ export function MascotDock() {
     };
   }, [enabled]);
 
-  const line = message && beat !== mutedBeat ? message : null;
-
-  if (!enabled || HIDDEN_ROUTES.has(pathname)) return null;
   // On the main page Tock goes without his neon ears, as the figure in the panel there does.
   const onMainPage = pathname === PAGES.today.path;
+  const line = beat !== mutedBeat && dockSpeaks({ message, event, onMainPage, panelSays }) ? message : null;
+
+  if (!enabled || HIDDEN_ROUTES.has(pathname)) return null;
 
   return (
     <div

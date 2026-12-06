@@ -264,22 +264,28 @@ export interface GreetingContext {
   late?: number;
   /** Something open for today is small enough to fit in the evening. */
   smallLeft?: boolean;
+  /** A quest due tonight is short of time: never "keep it light" then (S5.11). */
+  dueTonightShort?: boolean;
 }
+
+/** When the working day ends if nothing says (S5.11): 18:00, not 17:00. */
+export const WORK_END_FALLBACK_HOUR = 18;
 
 /**
  * Greeting for the hour of day, local time, and what the day holds (X4.5,
- * N4.12): "nothing late yet" only when nothing is known to be late; evening
- * lines only after the working day ends (by the clock from 17:00 when the end
- * is not known), "one tiny thing" only when something that small is left;
- * "past midnight" only from midnight to 05:00.
+ * N4.12, S5.11): "nothing late yet" only when nothing is known to be late;
+ * evening lines only after the working day ends (available.until; 18:00 when
+ * it is not known), and never while a quest due tonight is short of time;
+ * "one tiny thing" only when something that small is left; "past midnight"
+ * only from midnight to 05:00.
  */
 export function greetingFor(hour: number, ctx: GreetingContext = {}): MascotEvent {
   if (hour < 5) return 'greetNight';
   if (hour >= 22) return 'greetLateEvening';
   if (hour < 12) return ctx.late === 0 ? 'greetMorningClear' : 'greetMorning';
   if (hour < 17) return 'greetAfternoon';
-  const afterWork = ctx.workEnd != null && ctx.now != null ? ctx.now >= ctx.workEnd : true;
-  if (!afterWork) return 'greetWorkEvening';
+  const afterWork = ctx.workEnd != null && ctx.now != null ? ctx.now >= ctx.workEnd : hour >= WORK_END_FALLBACK_HOUR;
+  if (!afterWork || ctx.dueTonightShort) return 'greetWorkEvening';
   return ctx.smallLeft ? 'greetEveningTiny' : 'greetEvening';
 }
 

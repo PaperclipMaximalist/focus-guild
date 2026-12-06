@@ -75,6 +75,18 @@ export const WORDS = {
 } as const;
 
 /**
+ * The kinds of work, one name each (N5.4): the one-line box's chip, the
+ * editor, the quest sheet, the Plan's rows and Progress all read these.
+ * Short enough for a Plan row.
+ */
+export const CATEGORY_LABEL: Record<'deep_work' | 'comms' | 'admin' | 'creative', string> = {
+  deep_work: 'Deep work',
+  comms: 'Messages',
+  admin: 'Admin',
+  creative: 'Creative',
+};
+
+/**
  * The energy check's words, level 1 to 5 (the same as its buttons). One copy:
  * the energy check, the Plan and Today all read these.
  */

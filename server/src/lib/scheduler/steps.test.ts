@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { generateSchedule, replan } from './replan.js';
 import { defaultConfig } from './config.js';
-import { orderSteps } from './steps.js';
+import { orderSteps, STEP_SITTING_MIN } from './steps.js';
 import { questToTask } from './adapter.js';
 import type { Block, Task, UserConfig } from './types.js';
 
@@ -40,10 +40,13 @@ describe('S3.4 steps of one quest are planned in list order', () => {
   it('a fresh plan puts the steps in list order and keeps each one’s minutes', () => {
     const { schedule } = generateSchedule(lab(), [], cfg(), NOW);
     expectInOrder(schedule);
-    expect(minutesOf(schedule, 'analyse')).toBe(60);
-    expect(minutesOf(schedule, 'methods')).toBe(45);
-    expect(minutesOf(schedule, 'results')).toBe(90);
-    expect(minutesOf(schedule, 'proofread')).toBe(45);
+    // Round 5 (S5.6, X5.5): where one step ends inside a block moves so no step
+    // keeps a piece under 25 minutes there; a step may get up to 25 minutes more
+    // or less than it has left, and the quest keeps all of its minutes.
+    const want: Record<string, number> = { analyse: 60, methods: 45, results: 90, proofread: 45 };
+    for (const [id, m] of Object.entries(want)) expect(Math.abs(minutesOf(schedule, id) - m), id).toBeLessThan(STEP_SITTING_MIN);
+    expect(rank.reduce((m, id) => m + minutesOf(schedule, id), 0)).toBe(240);
+    for (const b of work(schedule)) expect((b.end - b.start) / MIN).toBeGreaterThanOrEqual(STEP_SITTING_MIN);
   });
 
   it('"this finishes it" only on the last block of the last step', () => {
@@ -60,7 +63,10 @@ describe('S3.4 steps of one quest are planned in list order', () => {
     const tasks = lab().map((t) => (t.id === 'analyse' ? { ...t, status: 'done' as const, remainingMin: 0 } : t));
     const { schedule } = replan(first, tasks, cfg(), later);
     expectInOrder(schedule.filter((b) => b.start >= later));
-    expect(minutesOf(schedule.filter((b) => b.start >= later), 'results')).toBe(90);
+    // (Round 5, W5.1: the block on now that nobody timed stays where it is, so
+    // it began before `later`: counted with the rest of what is still ahead.)
+    // (Round 5, S5.6: within 25 minutes of its 90, see above.)
+    expect(Math.abs(minutesOf(schedule.filter((b) => b.end > later), 'results') - 90)).toBeLessThan(STEP_SITTING_MIN);
   });
 
   it('orderSteps hands the slots out in order, splitting a slot where a step ends', () => {

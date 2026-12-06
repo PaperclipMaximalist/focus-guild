@@ -10,7 +10,7 @@ import { formatHour } from '../lib/formatters';
 import { rangeFill } from '../lib/rangeFill';
 import { InfoTip } from './InfoTip';
 import { WEEK } from '../lib/repeat';
-import { PAGES, WORDS } from '../lib/names';
+import { CATEGORY_LABEL, PAGES, WORDS } from '../lib/names';
 import { isLate } from '../lib/questState';
 import { landing, placedNotice } from '../lib/addedWhere';
 import { sheetHistory } from './sheetHistory';
@@ -26,6 +26,9 @@ import {
   draftText,
   formFromQuest,
   isBlankForm,
+  MAX_CHUNK_EMPTY_HINT,
+  MAX_CHUNK_HINT,
+  MAX_CHUNK_PLACEHOLDER,
   kindOf,
   questBody,
   readDraft,
@@ -76,10 +79,10 @@ const HOUR_CHIPS = [
 ];
 
 const CATEGORIES = [
-  { value: 'deep_work', label: 'Deep work', desc: 'High focus, code/writing/design' },
-  { value: 'comms', label: 'Comms', desc: 'Email, chats, meetings' },
-  { value: 'admin', label: 'Admin', desc: 'Forms, errands, planning' },
-  { value: 'creative', label: 'Creative', desc: 'Brainstorm, sketch, ideate' },
+  { value: 'deep_work', label: CATEGORY_LABEL.deep_work, desc: 'High focus, code/writing/design' },
+  { value: 'comms', label: CATEGORY_LABEL.comms, desc: 'Email, chats, meetings' },
+  { value: 'admin', label: CATEGORY_LABEL.admin, desc: 'Forms, errands, planning' },
+  { value: 'creative', label: CATEGORY_LABEL.creative, desc: 'Brainstorm, sketch, ideate' },
 ];
 
 interface Template {
@@ -241,7 +244,7 @@ export function QuestModal({ open, onClose, editing }: Props) {
   const [preferredHour, setPreferredHour] = useState<string>(''); // '' = no preference
   const [tediousness, setTediousness] = useState(0.4);
   const [minChunk, setMinChunk] = useState<string>('15');
-  const [maxChunk, setMaxChunk] = useState<string>('50');
+  const [maxChunk, setMaxChunk] = useState<string>('');
   const [setupCost, setSetupCost] = useState(0.3);
   const [urgencyMult, setUrgencyMult] = useState(1.0);
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -841,6 +844,7 @@ export function QuestModal({ open, onClose, editing }: Props) {
                       max={480}
                       step={5}
                       className="form-input"
+                      placeholder={MAX_CHUNK_PLACEHOLDER}
                       value={maxChunk}
                       aria-invalid={problems.maxChunk ? true : undefined}
                       aria-describedby={errOf('maxChunk')}
@@ -848,7 +852,7 @@ export function QuestModal({ open, onClose, editing }: Props) {
                     />
                     {errorLine('maxChunk') ?? (
                       <p className="mt-1 text-xs" style={{ color: 'var(--color-muted)' }}>
-                        Longer work is split into pieces this long.
+                        {maxChunk.trim() === '' ? MAX_CHUNK_EMPTY_HINT : MAX_CHUNK_HINT}
                       </p>
                     )}
                   </div>

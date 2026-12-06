@@ -74,11 +74,17 @@ describe('the same inputs give the same plan (WD7)', () => {
     const list = quests(t0).map((q) => (q.id === 'prep slides' ? { ...q, deadline: new Date(at(24 + 14)) } : q));
     const tasks = questsToTasks(list, {}, t0, tz, null, cfg.workingHours);
     const first = generateSchedule(tasks, [], cfg, t0).schedule;
-    const third = replan(replan(first, tasks, cfg, at(9, 12)).schedule, tasks, cfg, at(9, 44)).schedule;
+    // (Round 5, W5.1: while its own time runs a plain re-plan keeps it where it
+    // is; "Re-fit" is what moves it whole to now.)
+    const second = replan(first, tasks, cfg, at(9, 12)).schedule;
+    const third = replan(second, tasks, cfg, at(9, 44), { refit: true }).schedule;
     // Round 4 (W4.2): nothing was logged, so the first sitting was never begun.
     // It is not kept as "12 minutes left": it starts at now with its whole
     // length, and the stops after it keep their order.
     const firstStop = first.filter((b) => b.type === 'work' && b.start >= t0).sort((a, b) => a.start - b.start)[0]!;
+    // At 9:12 it is still on: it stays where it is, whole (W5.1).
+    const kept = second.filter((b) => b.type === 'work' && b.end > at(9, 12)).sort((a, b) => a.start - b.start)[0]!;
+    expect([kept.taskId, kept.start, kept.end]).toEqual([firstStop.taskId, firstStop.start, firstStop.end]);
     const opening = third.filter((b) => b.type === 'work' && b.end > at(9, 44)).sort((a, b) => a.start - b.start)[0]!;
     expect(opening.taskId).toBe(firstStop.taskId);
     expect(opening.start).toBe(at(9, 44));

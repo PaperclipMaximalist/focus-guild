@@ -54,10 +54,24 @@ export function treeIds(nodes: ReadonlyArray<Pick<StepMinutes, 'id' | 'subQuests
   return nodes.flatMap((n) => [n.id, ...treeIds(n.subQuests ?? [])]);
 }
 
-/** One quest row's time: its own estimate and its own logged minutes (steps' minutes are on its sheet). */
-export function rowMinutesLine(q: Pick<Quest, 'estimatedMinutes' | 'rolledUpMinutes' | 'actualMinutes'>): string {
+/** The minutes focused on a quest and all its steps (contract 6), or its own when the server did not say. */
+export function focusedMinutes(q: Pick<Quest, 'actualMinutes' | 'rolledUpActualMinutes'>): number {
+  return q.rolledUpActualMinutes ?? q.actualMinutes ?? 0;
+}
+
+/**
+ * A quest with its focused minutes rolled up from the steps its sheet has read (decision 4): its own
+ * minutes plus every step's. Without that read, the quest as the server sent it.
+ */
+export function withStepMinutes<Q extends Pick<Quest, 'actualMinutes' | 'rolledUpActualMinutes'>>(q: Q, stepsLoggedAll: number | null | undefined): Q {
+  if (stepsLoggedAll == null) return q;
+  return { ...q, rolledUpActualMinutes: (q.actualMinutes ?? 0) + stepsLoggedAll };
+}
+
+/** One quest row's time: its whole length and the minutes focused on it and its steps (decision 4). */
+export function rowMinutesLine(q: Pick<Quest, 'estimatedMinutes' | 'rolledUpMinutes' | 'actualMinutes' | 'rolledUpActualMinutes'>): string {
   const planned = q.rolledUpMinutes ?? q.estimatedMinutes;
-  const focused = q.actualMinutes ?? 0;
+  const focused = focusedMinutes(q);
   return minutesLine({ planned, focused, left: workLeft({ planned, loggedOpen: focused }) });
 }
 
@@ -132,7 +146,7 @@ export function noTimePlanned(
 
 /** A finished quest's line: "Finished today 12:06 PM · 2h 30m focused" (or "· 45m estimated"). */
 export function finishedLine(
-  q: Pick<Quest, 'completedAt' | 'actualMinutes' | 'estimatedMinutes' | 'rolledUpMinutes'>,
+  q: Pick<Quest, 'completedAt' | 'actualMinutes' | 'rolledUpActualMinutes' | 'estimatedMinutes' | 'rolledUpMinutes'>,
   now: Date = new Date(),
 ): string {
   const parts: string[] = [];
@@ -142,7 +156,8 @@ export function finishedLine(
   } else {
     parts.push('Finished');
   }
-  if (q.actualMinutes != null && q.actualMinutes > 0) parts.push(`${formatMinutes(q.actualMinutes)} focused`);
+  const focused = focusedMinutes(q);
+  if (focused > 0) parts.push(`${formatMinutes(focused)} focused`);
   else {
     const est = q.rolledUpMinutes ?? q.estimatedMinutes;
     if (est > 0) parts.push(`${formatMinutes(est)} estimated`);

@@ -170,7 +170,7 @@ export function buildDayInfo(
       }
     }
     const meal = config.mealGap && !crossesMidnight(config.workingHours)
-      ? keepMealFree(free, todayImmov, midnight, wStart, wEnd, config.mealGap, (config.gapMin ?? 0) * MS_PER_MIN)
+      ? keepMealFree(free, todayImmov, midnight, wStart, wEnd, config.mealGap, (config.gapMin ?? 0) * MS_PER_MIN, d === 0 ? { now, opened: window.start } : undefined)
       : null;
 
     const freeMinutes = free.reduce((s, iv) => s + (iv.end - iv.start) / MS_PER_MIN, 0);
@@ -199,6 +199,13 @@ export function buildDayInfo(
  * (meal and gap) left 25, too short for the meal. The replan put work in it,
  * and laying the day out again put the meal back and pushed the rest of the
  * day half an hour later.
+ *
+ * Today, once the meal has a place it keeps it (round 5, the director's
+ * decision 2): at 12:31 and 12:34 Lunch moved to start at now and pushed the
+ * lab report from 1:00 to 1:05. When the free time runs up to now, the meal
+ * is placed as if that time reached back into the span (as the plans before
+ * now saw it); a meal so placed that began before now stays where it is until
+ * it ends, and once it has ended it is not drawn again today.
  */
 function keepMealFree(
   free: FreeInterval[],
@@ -208,11 +215,14 @@ function keepMealFree(
   wEnd: number,
   meal: { fromHour: number; toHour: number; minutes: number },
   gap = 0,
+  today?: { now: number; opened: number },
 ): { start: number; end: number } | null {
   const len = meal.minutes * MS_PER_MIN;
   const spanStart = userHourUtc(midnight, meal.fromHour);
   const spanEnd = userHourUtc(midnight, meal.toHour);
-  const from = Math.max(spanStart, wStart);
+  const reach =
+    today && wStart === today.now && today.now > spanStart && free[0]?.start === wStart ? Math.max(spanStart, today.opened) : null;
+  const from = reach ?? Math.max(spanStart, wStart);
   const to = Math.min(spanEnd, wEnd);
   if (len <= 0 || to - from < 2 * len) return null;
   const eating = immovable.reduce(
@@ -229,7 +239,7 @@ function keepMealFree(
     immovable.some((b) => b.type !== 'work' && b.end <= t && t - b.end <= (TRANSITION_MIN + 1) * MS_PER_MIN);
   const fixedStartsAt = (t: number) => immovable.some((b) => b.type !== 'work' && Math.abs(b.start - t) <= MS_PER_MIN);
   for (let i = 0; i < free.length; i += 1) {
-    const lo = Math.max(free[i]!.start - (fixedEndsAt(free[i]!.start) ? 0 : gap), from);
+    const lo = i === 0 && reach !== null ? reach : Math.max(free[i]!.start - (fixedEndsAt(free[i]!.start) ? 0 : gap), from);
     const hi = Math.min(free[i]!.end + (fixedStartsAt(free[i]!.end) ? 0 : gap), to) - len;
     if (hi < lo) continue;
     const start = Math.min(hi, Math.max(lo, ideal));
@@ -237,6 +247,13 @@ function keepMealFree(
   }
   if (!best) return null;
   const iv = free[best.i]!;
+  if (reach !== null && best.i === 0 && best.start < iv.start) {
+    // The meal began before now: it stays until it ends, then is gone for today.
+    if (best.start + len <= iv.start) return null;
+    if (best.start + len < iv.end) free.splice(best.i, 1, { ...iv, start: best.start + len });
+    else free.splice(best.i, 1);
+    return { start: best.start, end: best.start + len };
+  }
   const parts: FreeInterval[] = [];
   if (best.start > iv.start) parts.push({ ...iv, end: best.start });
   if (best.start + len < iv.end) parts.push({ ...iv, start: best.start + len });
@@ -662,7 +679,16 @@ export function allocateBudgets(
       let room = usable(day, task.deadline) - grantedOnDay(budget, task.id);
       const donors = budget.quotas
         .filter((q) => canDonate(q.task, task, days, dropped))
-        .sort((a, b) => Number(dropped.has(b.task.id)) - Number(dropped.has(a.task.id)) || b.task.deadline - a.task.deadline || (a.task.id < b.task.id ? -1 : 1));
+        // High work gives way last (decision 1, W5.2): "Send CFO the numbers"
+        // gave its whole sitting today to a late 15-minute errand while a lab
+        // report due tomorrow kept all of its own, and went to Sunday.
+        .sort(
+          (a, b) =>
+            Number(dropped.has(b.task.id)) - Number(dropped.has(a.task.id)) ||
+            tierRank(a.task) - tierRank(b.task) ||
+            b.task.deadline - a.task.deadline ||
+            (a.task.id < b.task.id ? -1 : 1),
+        );
       // A quest done in one go takes the whole of it here, or nothing: the day's
       // spare time first, then what the donors give up.
       if (task.oneGo) {

@@ -118,6 +118,8 @@ export interface ReflowCarry {
   underWay: Set<string>;
   /** The High quests the first pass put first today (pack.ts PackOptions.firstToday). */
   firstToday?: Set<string>;
+  /** The blocks nobody timed kept whole where they are, their time still running (W5.1). */
+  onNow?: Set<string>;
 }
 
 export function reflow(
@@ -127,6 +129,8 @@ export function reflow(
   clock: number,
   options: ReplanOptions = {},
   carry?: ReflowCarry,
+  /** Don't bring High or late quests forward from later days (the second try, see the end). */
+  noPull = false,
 ): SchedulerResult {
   // Plans are made in whole minutes. The clock comes with seconds: a block in
   // progress was cut at 23:44:30 and read "23:44–00:44, 59.5 min".
@@ -155,6 +159,14 @@ export function reflow(
     spans.some((s) => s.end > s.start && s.start < now && s.end > b.start && (s.taskId === b.taskId || rootOf(s.taskId) === b.taskId));
   /** The worked sittings under way, kept where they are (see ReflowCarry). */
   const underWay = new Set<string>();
+  /**
+   * Blocks nobody timed whose own time is still running (W5.1): kept whole
+   * where they are and laid out like a sitting under way. The whole block
+   * counts as placed for its quest, not only the part ahead of now.
+   */
+  const onNow = new Set<string>();
+  /** Kept where they are on this pass: the sittings under way and the blocks on now. */
+  const inPlace = (b: Block) => underWay.has(b.id) || onNow.has(b.id);
 
   // The user's own day (a night, for hours that run past midnight).
   const dayStart = workDayStartUtc(now, tz, config.workingHours);
@@ -221,6 +233,8 @@ export function reflow(
     const t = taskMap.get(raw.taskId!);
     if (!t || t.status === 'done' || !depsMet(t, taskMap)) continue;
     let b = raw;
+    /** Kept whole where it is, its time still running (W5.1). */
+    let keptOnNow = false;
     // Began before now (or a sitting under way the pass before kept at now).
     // A worked sitting re-planned again within the minute starts at now, with
     // the part behind it as a stub ending this minute: it is still under way.
@@ -249,14 +263,33 @@ export function reflow(
       }
       underWay.add(b.id);
     } else if (begun) {
-      // Nobody started it (W4.2, N4.9): it moves whole to now, keeping its
-      // length (no more than its quest has left), and is laid out again around
-      // fixed, busy and pinned time like any other block. Kept as "now to its
-      // old end", a 15-minute email re-planned five minutes in became 10 + 5
-      // minutes, and every re-plan left the part behind now as a "Moved" row.
-      const len = Math.min((raw.end - raw.start) / MS_PER_MIN, Math.round(need.get(t.id) ?? 0));
+      const owed = Math.round(need.get(t.id) ?? 0);
+      const len = Math.min((raw.end - raw.start) / MS_PER_MIN, owed);
       if (len < 1) continue;
-      b = { ...b, start: now, end: now + len * MS_PER_MIN };
+      // Nobody timed it, but its own time is still running (W5.1): the member
+      // may be working on it without the timer. It stays whole where it is,
+      // and the work after it waits for its end. Moved to now on every re-plan,
+      // a 45-minute proposal begun at 15:40 read 16:17-16:55 at 16:17, and the
+      // plan reported it 7 minutes short of its 17:00 deadline.
+      // (No more of it ahead of now than its quest has left, and it stops a gap
+      // short of a fixed, busy or pinned block that starts inside it, as a
+      // sitting under way does.)
+      let end = Math.min(raw.end, now + owed * MS_PER_MIN);
+      const wall = [...fixedFuture, ...userLockedFuture].reduce((m, o) => (o.start > now && o.start < m ? o.start : m), end);
+      const walled = wall < end;
+      if (walled) end = wall - (config.gapMin ?? 0) * MS_PER_MIN;
+      if (now < raw.end && !options.refit && (walled ? end - now >= STRADDLE_KEEP_MIN * MS_PER_MIN : end > now)) {
+        b = { ...b, start: raw.start, end };
+        keptOnNow = true;
+      } else {
+        // Its time has passed untouched, or the member asked to re-fit: it
+        // moves whole to now (W4.2, N4.9), keeping its length (no more than its
+        // quest has left), and is laid out again around fixed, busy and pinned
+        // time like any other block. Kept as "now to its old end", a 15-minute
+        // email re-planned five minutes in became 10 + 5 minutes, and every
+        // re-plan left the part behind now as a "Moved" row.
+        b = { ...b, start: now, end: now + len * MS_PER_MIN };
+      }
     }
     if (b.end > t.deadline) continue;
     // "Fill the rest of today": the days after today are planned again, so
@@ -264,7 +297,8 @@ export function reflow(
     if (options.fillToday && b.start >= dayEnd) continue;
     // "Not Today" hit after the plan was made: today's blocks of it go.
     if (t.notBefore !== undefined && b.start < t.notBefore) continue;
-    if (!inHours(b)) continue;
+    // (A block kept on now is judged from now: the window opens at now.)
+    if (!inHours(keptOnNow ? { ...b, start: now } : b)) continue;
     // A fixed block can arrive after the plan was made (a meeting synced
     // from a calendar), and the user can drag a block onto another.
     // Without packing, a block that now overlaps something has lost its
@@ -274,8 +308,10 @@ export function reflow(
     const left = need.get(t.id) ?? 0;
     if (left < 1) continue;
     const len = (b.end - b.start) / MS_PER_MIN;
-    if (len > left + OVERCOMMIT_SLACK_MIN) b = { ...b, end: b.start + Math.round(left) * MS_PER_MIN };
+    // (A block kept on now holds no more than its quest has left ahead of now already.)
+    if (!keptOnNow && len > left + OVERCOMMIT_SLACK_MIN) b = { ...b, end: b.start + Math.round(left) * MS_PER_MIN };
     need.set(t.id, left - (b.end - b.start) / MS_PER_MIN);
+    if (keptOnNow) onNow.add(b.id);
     stableFuture.push(b);
   }
 
@@ -287,9 +323,45 @@ export function reflow(
   // nor due today give their places back, so the planner puts the High quest
   // first and lays the rest out again after it. Today does not grow for it
   // (see below): what no longer fits goes to the next days.
+  //
+  // Late work goes first the same way (W5.5): a late quest is due now. "Fit
+  // them back in" put a 15-minute form due at 4 PM last, at 17:37, after a
+  // quest with no date and one due in six days.
+  /**
+   * Due today, for the order of today's work: due before the next working
+   * window after today opens (S5.3). Days off and the night are no time to
+   * work in: a reading due Sunday 22:00, with Sunday off, is tonight's work,
+   * and a chore with no date was put in the middle of the evening before it.
+   */
+  const nextOpen = windows.find((d) => d.workStart >= dayEnd)?.workStart ?? dayEnd;
+  const dueToday = (t: Task) => t.deadline <= Math.max(dayEnd, nextOpen);
+  /** Work that goes before work that can wait, today: High, or late. */
+  const pressing = (t: Task) => tierRank(t) === 2 || !!t.late;
+  /** Today's kept block of work that could wait for another day. */
+  const waitsToday = (b: Block) => {
+    const t = taskMap.get(b.taskId!)!;
+    return isToday(b) && !inPlace(b) && !pressing(t) && !dueToday(t);
+  };
+  // A High or late quest planned only on later days, while today holds work
+  // that could wait (decision 1, W5.2): its later blocks give their places
+  // back, so it is planned first today. The first plan put "Send CFO the
+  // numbers" on Sunday while today kept "Email Dana", normal and undated.
+  /** The quests brought forward: if one of them still has nothing today, the plan is made again without (see the end). */
+  const pulled = new Set<string>();
+  if (!noPull && stableFuture.some(waitsToday)) {
+    for (const t of tasks) {
+      if (!pressing(t) || t.status === 'done' || !depsMet(t, taskMap) || t.deadline <= now || (t.notBefore ?? 0) >= dayEnd) continue;
+      if ([...stableFuture, ...userLockedFuture].some((b) => b.taskId === t.id && isToday(b))) continue;
+      const later = stableFuture.filter((b) => b.taskId === t.id && b.start >= dayEnd);
+      if (!later.length) continue;
+      need.set(t.id, (need.get(t.id) ?? 0) + later.reduce((m, b) => m + (b.end - b.start) / MS_PER_MIN, 0));
+      pulled.add(t.id);
+      stableFuture.splice(0, stableFuture.length, ...stableFuture.filter((b) => !later.includes(b)));
+    }
+  }
   const highFirst = tasks.filter(
     (t) =>
-      tierRank(t) === 2 &&
+      pressing(t) &&
       t.status !== 'done' &&
       depsMet(t, taskMap) &&
       t.deadline > now &&
@@ -305,8 +377,9 @@ export function reflow(
       stableFuture.length,
       ...stableFuture.filter((b) => {
         const t = taskMap.get(b.taskId!)!;
-        // (A block nobody started, moved to now, gives its place back too.)
-        return !isToday(b) || underWay.has(b.id) || tierRank(t) === 2 || t.deadline <= dayEnd;
+        // (A block nobody started, moved to now, gives its place back too;
+        // one kept on now, its time still running, stays: W5.1.)
+        return !isToday(b) || inPlace(b) || pressing(t) || dueToday(t);
       }),
     );
   }
@@ -376,7 +449,8 @@ export function reflow(
     // Subtract minutes already committed by stable + user-locked work blocks
     // from each task's remainingMin so the planner doesn't double-book.
     const consumed = new Map<string, number>();
-    for (const b of stable) consumed.set(b.taskId!, (consumed.get(b.taskId!) ?? 0) + ahead(b));
+    // (A block kept on now counts whole: the member may have worked all of it behind now, W5.1.)
+    for (const b of stable) consumed.set(b.taskId!, (consumed.get(b.taskId!) ?? 0) + (onNow.has(b.id) ? (b.end - b.start) / MS_PER_MIN : ahead(b)));
     for (const b of userLockedFuture) {
       if (isWork(b)) consumed.set(b.taskId!, (consumed.get(b.taskId!) ?? 0) + pinCounts(b));
     }
@@ -531,7 +605,10 @@ export function reflow(
     const packed = packDays(daysOf, groups, taskMap, { ...config, todayCapMin: capTotal }, {
       capped: (d) => d === daysOf[0],
       // (With the slider in force today's window opens at now: buildDayInfo.)
-      keepsOwn: (d) => !pull && sliderToday && d === daysOf[0] && d.workStart <= now,
+      // (Nor while a High or late quest is going first today: the places today's
+      // waiting work gave back for it were taken again by tomorrow's blocks
+      // before the planner saw them, and the urgent call went to Sunday. W5.2.)
+      keepsOwn: (d) => !pull && (sliderToday || highFirst.length > 0) && d === daysOf[0] && d.workStart <= now,
       mint: (piece) => ({ ...piece, id: freshId() }),
       runBefore,
       now,
@@ -551,8 +628,8 @@ export function reflow(
   /** The breaks between the kept blocks: the planner must not see them as free time. */
   let keptBreaks: Block[] = [];
   if (packs) {
-    const going = kept.filter((b) => underWay.has(b.id));
-    const laid = layOut(kept.filter((b) => !underWay.has(b.id)), [...fixedFuture, ...userLockedFuture, ...going], false);
+    const going = kept.filter(inPlace);
+    const laid = layOut(kept.filter((b) => !inPlace(b)), [...fixedFuture, ...userLockedFuture, ...going], false);
     kept = [...going, ...laid.filter(isWork)];
     keptBreaks = laid.filter((b) => b.type === 'break');
   }
@@ -571,7 +648,7 @@ export function reflow(
     // are placed again with everything else.
     const placeholders = new Set(keptBreaks.map((b) => b.id));
     out = out.filter((b) => !placeholders.has(b.id) && (b.type !== 'break' || b.locked || b.start <= now));
-    const held = out.filter((b) => !isWork(b) || b.locked || b.start < now || underWay.has(b.id));
+    const held = out.filter((b) => !isWork(b) || b.locked || b.start < now || inPlace(b));
     const heldIds = new Set(held.map((b) => b.id));
     for (const b of out) taken.add(b.id);
     return [...held, ...layOut(out.filter((b) => !heldIds.has(b.id)), held)];
@@ -625,7 +702,17 @@ export function reflow(
   // that can still make it (triage) may take stable blocks of work due later.
   if (result.feasibilityReport.issues.length) {
     const live = tasks.filter((t) => t.status !== 'done' && t.remainingMin > 0.5 && t.deadline > now);
-    const dropped = triage(live, days, capForUnpinned, restPolicy(config));
+    const triaged = triage(live, days, capForUnpinned, restPolicy(config));
+    // A quest that cannot finish but must be done on the plan's first day (no
+    // later working window opens before its deadline) is still rescued: it
+    // gets the minutes left before its deadline, ahead of work due later
+    // (W5.3, S5.8). Given up on, "finish status report" (1 h, due 17:00) got
+    // nothing while a quest with no date kept 16:47-16:57.
+    const lastDay = (t: Task) => t.deadline <= (days[1]?.workStart ?? Infinity);
+    const dropped = new Set([...triaged].filter((id) => {
+      const t = taskMap.get(id);
+      return !t || !lastDay(t);
+    }));
     const shortOf = (r: SchedulerResult) =>
       r.feasibilityReport.issues.filter((i) => !dropped.has(i.taskId)).reduce((m, i) => m + i.shortfallMin, 0);
     /**
@@ -639,7 +726,10 @@ export function reflow(
       if (!packs) return shortOf(next) < shortOf(prev);
       const a = new Map(prev.feasibilityReport.issues.filter((i) => !dropped.has(i.taskId)).map((i) => [i.taskId, i.shortfallMin]));
       const b = new Map(next.feasibilityReport.issues.filter((i) => !dropped.has(i.taskId)).map((i) => [i.taskId, i.shortfallMin]));
-      const ids = [...new Set([...a.keys(), ...b.keys()])].sort((x, y) => (taskMap.get(x)?.deadline ?? 0) - (taskMap.get(y)?.deadline ?? 0) || (x < y ? -1 : 1));
+      // (Among quests due at the same time, the one just asked for first: W5.4.)
+      const ids = [...new Set([...a.keys(), ...b.keys()])].sort(
+        (x, y) => (taskMap.get(x)?.deadline ?? 0) - (taskMap.get(y)?.deadline ?? 0) || Number(added.has(y)) - Number(added.has(x)) || (x < y ? -1 : 1),
+      );
       for (const id of ids) {
         const d = (b.get(id) ?? 0) - (a.get(id) ?? 0);
         if (Math.abs(d) >= 1) return d < 0;
@@ -675,12 +765,19 @@ export function reflow(
           // (With packing, a block that runs over the deadline counts too: it holds time before it.)
           .filter((b) => !release.has(b.id) && b.taskId !== t.id && b.start >= from && (packs ? b.start < t.deadline : b.end <= t.deadline))
           .map((b) => ({ b, owner: taskMap.get(b.taskId!)!, day: days.findIndex((d) => b.start < d.workEnd) }))
-          .filter((x) => x.owner && x.owner.deadline > t.deadline)
+          // A quest just asked for (insert, Undo: contract 3) also takes the
+          // place of work due at the same time (W5.4): "email Dana" (due 17:00),
+          // taken back with 85 minutes left, was told it had no time while
+          // three other quests due 17:00 kept theirs.
+          .filter((x) => x.owner && (x.owner.deadline > t.deadline || (added.has(t.id) && !added.has(x.owner.id) && x.owner.deadline >= t.deadline)))
           // With packing, the days nearest the deadline give first: today is
           // the day the user is looking at, and has arranged. (Saturday's
           // quest took Monday morning's chores, the one just dragged first
           // among them, and Thursday's blocks stayed where they were.)
-          .sort((x, y) => (packs ? y.day - x.day : 0) || y.owner.deadline - x.owner.deadline || x.b.start - y.b.start);
+          // High work gives way last (decision 1, W5.2): an urgent call placed
+          // today was the first block given up for a late quest, while a report
+          // due on Monday kept its place today.
+          .sort((x, y) => (packs ? y.day - x.day : 0) || tierRank(x.owner) - tierRank(y.owner) || y.owner.deadline - x.owner.deadline || x.b.start - y.b.start);
         for (const { b } of movable) {
           if (short <= 0) break;
           release.add(b.id);
@@ -709,7 +806,7 @@ export function reflow(
       const levels = [
         { stable: kept.filter((b) => b.start < dayEnd), breaks: keptBreaks.filter((b) => b.start < dayEnd) },
         // (A block due to start this minute hasn't begun: it moves too.)
-        { stable: kept.filter((b) => b.start < now || underWay.has(b.id)), breaks: [] },
+        { stable: kept.filter((b) => b.start < now || inPlace(b)), breaks: [] },
       ];
       for (const level of levels) {
         if (level.stable.length === kept.length) continue;
@@ -748,6 +845,7 @@ export function reflow(
   }
   if (carry) {
     carry.underWay = underWay;
+    carry.onNow = onNow;
     carry.firstToday = firstToday;
   }
   // The reasons are written again for where the blocks now are. plan() wrote
@@ -758,11 +856,13 @@ export function reflow(
   // day, when the evening's free time takes the next day's first blocks).
   // A quest's steps in list order, kept blocks and new ones together (steps.ts).
   const unmet = new Map<string, number>();
-  const ordered = orderSteps(best.laid, tasks, now, (piece) => ({ ...piece, id: freshId() }), underWay, unmet);
+  /** Kept as they are by the steps and the floor: the sittings under way and the blocks on now. */
+  const keptIds = new Set([...underWay, ...onNow]);
+  const ordered = orderSteps(best.laid, tasks, now, (piece) => ({ ...piece, id: freshId() }), keptIds, unmet);
   const explainDays = buildDayInfo(config, now, [...fixedFuture, ...userLockedFuture]);
   // No block under five minutes, on this path too (W4.11).
   const floored = applyFloor(ordered, tasks, restateStepIssues(result.feasibilityReport.issues, unmet, tasks), now, explainDays, (b) =>
-    underWay.has(b.id),
+    keptIds.has(b.id),
   );
   const issues = floored.issues;
   const explained = explainPlan(
@@ -775,5 +875,10 @@ export function reflow(
     underWay,
   );
   const merged = [...past, ...elapsed, ...explained].sort((a, b) => a.start - b.start);
+  // A quest brought forward that found no room today after all goes back to
+  // where it was: moved about for nothing, the next re-plan moved it again.
+  if ([...pulled].some((id) => !merged.some((b) => b.taskId === id && isToday(b) && b.end > now))) {
+    return reflow(currentSchedule, tasks, config, clock, options, carry, true);
+  }
   return { schedule: merged, feasibilityReport: { ok: issues.length === 0, issues } };
 }

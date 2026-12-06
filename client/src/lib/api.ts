@@ -414,6 +414,8 @@ export interface Quest {
 
   /** Time written against the quest so far (focus timer and by hand). */
   actualMinutes?: number | null;
+  /** `actualMinutes` plus those of all its steps, at any depth (GET /quests, contract 6). */
+  rolledUpActualMinutes?: number;
 
   /** For a step: the title of the quest it is part of. Populated on the plan's own quests. */
   parentTitle?: string | null;
@@ -733,11 +735,19 @@ export const api = {
         method: 'POST',
         body: JSON.stringify({ minutes, tzOffsetMin: tzOffset(), ...timingBody() }),
       }),
-    /** `fillToday`: also fill today's free time ("Fill the rest of today"). */
-    replan: (opts: { fillToday?: boolean } = {}, clerkId = getCurrentClerkId()) =>
+    /**
+     * `fillToday`: also fill today's free time ("Fill the rest of today").
+     * `refit`: also move a begun block nobody worked on whole to now ("Re-fit", contract 1).
+     */
+    replan: (opts: { fillToday?: boolean; refit?: boolean } = {}, clerkId = getCurrentClerkId()) =>
       request<ScheduleResponse>(`/schedule/${clerkId}/replan`, {
         method: 'POST',
-        body: JSON.stringify({ tzOffsetMin: tzOffset(), ...(opts.fillToday ? { fillToday: true } : {}), ...timingBody() }),
+        body: JSON.stringify({
+          tzOffsetMin: tzOffset(),
+          ...(opts.fillToday ? { fillToday: true } : {}),
+          ...(opts.refit ? { refit: true } : {}),
+          ...timingBody(),
+        }),
       }),
     edit: (edit: ScheduleEdit, clerkId = getCurrentClerkId()) =>
       request<ScheduleResponse>(`/schedule/${clerkId}/edit`, {

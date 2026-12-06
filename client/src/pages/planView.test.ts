@@ -13,7 +13,6 @@ import {
   categoryLabel,
   dayProgress,
   deadlineMarks,
-  energyLimitText,
   fillChangedNothing,
   fillNotice,
   firstOnText,
@@ -23,6 +22,11 @@ import {
   workUntilFor,
   workdayEndText,
   workedLabel,
+  blockLeftText,
+  dayChipHours,
+  missedCardText,
+  tickLabel,
+  onNowIds,
   nextWorkDay,
   planDayTabs,
   isDayOff,
@@ -235,20 +239,6 @@ describe('the header: % done (W4.3, N4.3)', () => {
   });
 });
 
-describe('why today is shorter (W4.5)', () => {
-  it('says the energy cap holds today back, in the check’s word', () => {
-    const summary = { limit: 'energy' as const, plannedMin: 240, availableMin: 420, busyMin: 30 };
-    expect(energyLimitText(summary, 3)).toBe('Energy Meh: planned 4h of 6h 30m');
-    expect(energyLimitText(summary, null)).toBe('Your energy check: planned 4h of 6h 30m');
-  });
-
-  it('says nothing for another reason, or with no summary', () => {
-    expect(energyLimitText({ limit: 'held', plannedMin: 240, availableMin: 420 }, 3)).toBeNull();
-    expect(energyLimitText({ limit: null, plannedMin: 240, availableMin: 420 }, 3)).toBeNull();
-    expect(energyLimitText(null, 3)).toBeNull();
-  });
-});
-
 describe('the Lunch row (W4.8)', () => {
   const days = [{ date: '2026-12-03', dayOff: false, meal: { start: at(12, 30), end: at(13, 0) } }];
   const work = [block('a', [11, 0], [12, 0]), block('b', [13, 0], [14, 0])];
@@ -282,7 +272,9 @@ describe('a row’s quiet line (S4.11, Deep work only when true)', () => {
   it('never makes up "Deep work" for a quest with no kind', () => {
     expect(rowMeta({ category: null, reason: 'High priority', isPast: false })).toEqual({ lead: [], category: null, rest: ['High priority'] });
     expect(categoryLabel(undefined)).toBeNull();
-    expect(categoryLabel('comms')).toBe('Comms');
+    // The app's one set of category words (N5.4, contract 5).
+    expect(categoryLabel('comms')).toBe('Messages');
+    expect(categoryLabel('admin')).toBe('Admin');
     expect(categoryLabel('side_quest')).toBe('side quest');
   });
 
@@ -378,5 +370,89 @@ describe('the energy level from the check (W3.8)', () => {
     expect(energyWord(5)).toBe('Peak');
     expect(energyWord(0)).toBeNull();
     expect(energyWord(undefined)).toBeNull();
+  });
+});
+
+describe('the block that is on now (W5.7, N5.6, contract 2)', () => {
+  const sec = (h: number, m: number, s: number) => new Date(2026, 11, 3, h, m, s).getTime();
+  it('counts a block starting within the minute as on now, and never as Next', () => {
+    const blocks = [block('a', [12, 1], [12, 30]), block('b', [12, 40], [13, 0])];
+    const now = sec(12, 0, 30);
+    const on = onNowIds(blocks, now, null);
+    expect([...on]).toEqual(['a']);
+    expect(rowStatus(blocks[0]!, null, now, null, null, on.has('a'))).toEqual({ label: 'Now', tone: 'now' });
+    expect(nextBlockId(blocks, now, new Set(), on)).toBe('b');
+    // Without the rule the same block would be "Next" (the old "NEXT · in 1m").
+    expect(nextBlockId(blocks, now)).toBe('a');
+  });
+
+  it('a block a minute or more ahead is not on now; one ended is not either', () => {
+    const blocks = [block('a', [11, 0], [12, 0]), block('b', [12, 1], [12, 30])];
+    expect(onNowIds(blocks, NOW, null).size).toBe(0);
+  });
+
+  it('this device’s timer makes its quest’s first open block on now, only that one', () => {
+    const blocks = [
+      block('a', [12, 20], [12, 40], { taskId: 'q1' }),
+      block('b', [14, 0], [14, 30], { taskId: 'q1' }),
+      block('c', [12, 0], [12, 20], { type: 'break', taskId: null }),
+    ];
+    expect([...onNowIds(blocks, NOW, 'q1')]).toEqual(['a']);
+    expect(onNowIds(blocks, NOW, 'other').size).toBe(0);
+  });
+
+  it('says the minutes left in Today’s words', () => {
+    const b = block('a', [11, 30], [12, 25]);
+    expect(blockLeftText(b, NOW)).toBe('25m left in this block');
+    expect(blockLeftText(block('l', [11, 0], [13, 5]), NOW)).toBe('1h 5m left in this block');
+    // Not begun yet (within the minute): its whole length.
+    expect(blockLeftText(block('n', [12, 1], [12, 31]), NOW - 30_000)).toBe('30m left in this block');
+  });
+});
+
+describe('the header while something due today is short (S5.4)', () => {
+  it('shows no % done, and says how short instead', () => {
+    expect(dayProgress({ doneMin: 490, goalMin: 505 }, 505, 240)).toEqual({ hoursText: '8.4h of work today · short 4h', pct: null });
+    expect(dayProgress(null, 0, 90)).toEqual({ hoursText: 'No work planned today · short 1h 30m', pct: null });
+  });
+  it('keeps doneMin / goalMin when nothing due today is short', () => {
+    expect(dayProgress({ doneMin: 60, goalMin: 240 }, 300, 0)).toEqual({ hoursText: '4h of work today', pct: 25 });
+  });
+});
+
+describe('the day chips (decision 9)', () => {
+  it('today says what is still ahead, with the word; other days the plain figure', () => {
+    expect(dayChipHours(222, 156)).toBe('2.6h left');
+    expect(dayChipHours(78, null)).toBe('1.3h');
+    expect(dayChipHours(222, 0)).toBeNull();
+    expect(dayChipHours(0, null)).toBeNull();
+  });
+});
+
+describe('the missed card names the quests (W5.6)', () => {
+  it('one quest, with its deadline when that has passed', () => {
+    const due = new Date(2026, 11, 3, 11, 0).toISOString();
+    const time = new Date(due).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    expect(missedCardText([{ title: 'Send Lee the form', deadline: due }], NOW)).toBe(`You missed Send Lee the form (due ${time}, now late).`);
+    expect(missedCardText([{ title: 'Send Lee the form', deadline: at(17) }], NOW)).toBe('You missed Send Lee the form.');
+    expect(missedCardText([{ title: 'Stretch' }], NOW)).toBe('You missed Stretch.');
+  });
+  it('two by name; more as "A, B and N more"', () => {
+    expect(missedCardText([{ title: 'A' }, { title: 'B' }], NOW)).toBe('You missed A and B.');
+    expect(missedCardText([{ title: 'A' }, { title: 'B' }, { title: 'C' }, { title: 'D' }], NOW)).toBe('You missed A, B and 2 more.');
+    expect(missedCardText([], NOW)).toBe('');
+  });
+});
+
+describe('a past row’s tick says which block it is (X5.4, decision 2)', () => {
+  it('names a past Missed row and a worked row apart from the live block', () => {
+    expect(tickLabel('Call the bank', { done: false, workedMin: null, past: true, status: 'Missed' })).toBe('Complete Call the bank (missed earlier)');
+    expect(tickLabel('Fix invoice', { done: false, workedMin: 5, past: true, status: 'Worked 5m' })).toBe('Complete Fix invoice (worked earlier)');
+    expect(tickLabel('Call the bank', { done: false, workedMin: null, past: false, status: 'Next' })).toBe('Complete Call the bank');
+  });
+
+  it('says done for a finished quest, past or not', () => {
+    expect(tickLabel('Call the bank', { done: true, workedMin: null, past: true, status: 'Missed' })).toBe('Call the bank is done');
+    expect(tickLabel('Call the bank', { done: true, workedMin: null, past: false, status: 'Done' })).toBe('Call the bank is done');
   });
 });

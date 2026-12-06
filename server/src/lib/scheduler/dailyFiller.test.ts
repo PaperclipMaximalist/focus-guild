@@ -149,3 +149,41 @@ describe('daily fillers — time hints and breathing room', () => {
     }
   });
 });
+
+describe('round 5: a routine made after its usual time today still gets today (N5.2)', () => {
+  // Saturday 5 December 2026 in Honolulu (UTC-10, tzOffsetMin 600), hours 9 to 18.
+  const TZ = 600;
+  const hnl = (d: number, h: number, m = 0) => Date.UTC(2026, 11, d, h + 10, m);
+  const hours = { startHour: 9, endHour: 18 };
+  const stretch = (createdAt?: number) => ({ id: 'stretch', name: 'Stretch', durationMin: 10, preferredHour: null, ...(createdAt !== undefined ? { createdAt } : {}) });
+  const place = (createdAt: number | undefined, existingFixed: Block[] = []) =>
+    placeDailyFillers({ fillers: [stretch(createdAt)], now: hnl(5, 12, 25), horizonDays: 3, workingHours: hours, existingFixed, tzOffsetMin: TZ });
+  const onDay = (blocks: Block[], d: number) => blocks.filter((b) => b.start >= hnl(d, 0) && b.start < hnl(d + 1, 0));
+
+  it('made at 12:25 with hours 9 to 18: a block today after 12:25, and its usual 9:00 from tomorrow', () => {
+    const placed = place(hnl(5, 12, 25));
+    const today = onDay(placed, 5);
+    expect(today).toHaveLength(1);
+    expect(today[0]!.start).toBeGreaterThanOrEqual(hnl(5, 12, 25));
+    expect(today[0]!.end).toBeLessThanOrEqual(hnl(5, 18));
+    expect(today[0]!.start).toBe(hnl(5, 12, 25));
+    expect(onDay(placed, 6).map((b) => b.start)).toEqual([hnl(6, 9)]);
+    expect(onDay(placed, 7).map((b) => b.start)).toEqual([hnl(7, 9)]);
+  });
+
+  it('takes the next free gap, with the same padding, around what is already there', () => {
+    const meet: Block = { id: 'meet', start: hnl(5, 12), end: hnl(5, 13), type: 'fixed', taskId: null, locked: true, note: null };
+    const today = onDay(place(hnl(5, 12, 25), [meet]), 5);
+    expect(today).toHaveLength(1);
+    // After the meeting and the 10 minutes kept after it.
+    expect(today[0]!.start).toBe(hnl(5, 13, 10));
+  });
+
+  it('made yesterday and opened at 12:25: today is still skipped as before', () => {
+    expect(onDay(place(hnl(4, 15)), 5)).toHaveLength(0);
+    // Without a createdAt, as before too.
+    expect(onDay(place(undefined), 5)).toHaveLength(0);
+    // Made this morning before its usual time: missed as before.
+    expect(onDay(place(hnl(5, 8)), 5)).toHaveLength(0);
+  });
+});

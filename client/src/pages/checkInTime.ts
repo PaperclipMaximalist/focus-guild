@@ -10,8 +10,9 @@
  * working hours stay.
  *
  * The shown minutes are never rounded (the Plan's slider shows them the same
- * way, N4.8), and the busy part of the window is said in the same line:
- * "49m, 30m of it busy, from now until 6:00 PM".
+ * way, N4.8). With busy times inside the window the line leads with the free
+ * part, as the Plan's Time available panel does, and says the busy part
+ * after it: "19m free (30m busy), from now until 6:00 PM" (N5.3).
  */
 
 import type { AvailableTime, BusyEntry, CheckIn } from '../lib/api';
@@ -54,7 +55,7 @@ export interface CheckInWindow {
   fromNow: boolean;
   /** Busy, calendar and fixed minutes inside the window. */
   busyMin: number;
-  /** "9h, 9:00 AM to 6:00 PM", "3h, 1h of it busy, from now until 4:18 PM", or "none". */
+  /** "9h, 9:00 AM to 6:00 PM", "2h free (1h busy), from now until 4:18 PM", or "none". */
   label: string;
   /** What the check sends as availableMinutes: null (untouched) keeps the working hours. */
   save: number | null;
@@ -99,8 +100,9 @@ export function checkInWindow(
         ? available.busyMin
         : busyMinutesIn(busyEntries, startMs, endMs);
   const busyMin = Math.max(0, Math.min(shown, Math.round(counted)));
-  const busy = busyOfWindowText(busyMin);
-  const head = busy ? `${spellMinutes(shown)}, ${busy}` : spellMinutes(shown);
+  // The free part first, as the Time available panel shows it (N5.3).
+  const free = shown - busyMin;
+  const head = busyMin > 0 ? `${free > 0 ? spellMinutes(free) : 'Nothing'} free (${spellMinutes(busyMin)} busy)` : spellMinutes(shown);
   const label =
     shown <= 0
       ? 'none'

@@ -154,15 +154,34 @@ describe('round 3: a save re-plans on the server and says so (S3.3, contract 3)'
   });
 });
 
-describe('round 4: a save from an old tab keeps the days off (PD1)', () => {
+describe('round 5: a body with no workDays means every day, as in round 3 (X5.1, PD1 gone)', () => {
   const put = (stored: unknown, body: unknown) =>
     appFor(stored).request('/settings', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
 
-  it('a body with no workDays key carries the stored days over, and says so', async () => {
+  it('a body with no workDays key clears the stored days off (every day)', async () => {
     const res = await put({ workDays: [1, 2, 3, 4, 5], chronotype: 'lark' }, { chronotype: 'owl', workingHours: { startHour: 8, endHour: 17 } });
     expect(res.status).toBe(200);
-    expect(saved.schedulerSettings).toEqual({ chronotype: 'owl', workingHours: { startHour: 8, endHour: 17 }, workDays: [1, 2, 3, 4, 5] });
-    expect((await res.json()).data.overrides).toEqual({ chronotype: 'owl', workingHours: { startHour: 8, endHour: 17 }, workDays: [1, 2, 3, 4, 5] });
+    expect(saved.schedulerSettings).toEqual({ chronotype: 'owl', workingHours: { startHour: 8, endHour: 17 } });
+    expect((await res.json()).data.overrides).toEqual({ chronotype: 'owl', workingHours: { startHour: 8, endHour: 17 } });
+  });
+
+  it('{} after [1..5] leaves no workDays', async () => {
+    const res = await put({ workDays: [1, 2, 3, 4, 5] }, {});
+    expect(res.status).toBe(200);
+    expect(saved.schedulerSettings).not.toHaveProperty('workDays');
+    expect((await res.json()).data.overrides).toEqual({});
+  });
+
+  it('round 3 replay: PUT {workDays:[1..5]}, then PUT {}, then GET has no workDays', async () => {
+    // Each request reads what the last one stored, as the server does.
+    const app = () => appFor(saved.schedulerSettings === 'untouched' ? null : saved.schedulerSettings);
+    const json = (body: unknown) => ({ method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    expect((await app().request('/settings', json({ workDays: [1, 2, 3, 4, 5] }))).status).toBe(200);
+    expect(saved.schedulerSettings).toEqual({ workDays: [1, 2, 3, 4, 5] });
+    expect((await app().request('/settings', json({}))).status).toBe(200);
+    const got = (await (await app().request('/settings')).json()).data;
+    expect(got.overrides).not.toHaveProperty('workDays');
+    expect(got.defaults.workDays).toEqual([0, 1, 2, 3, 4, 5, 6]);
   });
 
   it('a body that sends workDays replaces them (all seven clears the days off)', async () => {
@@ -197,7 +216,8 @@ describe('round 4: a busy time and a Settings save at once both land (PD6)', () 
       saved.schedulerSettings = { workDays: [1, 2, 3, 4, 5], gapMin: 10 };
       const app = both();
       const busyReq = () => app.request('/busy', json('POST', { title: `Meet ${i}`, startMin: 600, endMin: 660, date: '2099-01-05' }));
-      const saveReq = () => app.request('/settings', json('PUT', { chronotype: 'owl' }));
+      // The round 4 page always sends workDays with a save.
+      const saveReq = () => app.request('/settings', json('PUT', { chronotype: 'owl', workDays: [1, 2, 3, 4, 5] }));
       const results = i % 2 ? await Promise.all([busyReq(), saveReq()]) : await Promise.all([saveReq(), busyReq()]);
       for (const r of results) expect(r.status).toBe(200);
       expect(saved.schedulerSettings).toMatchObject({ chronotype: 'owl', workDays: [1, 2, 3, 4, 5], gapMin: 10, busy: [{ title: `Meet ${i}` }] });

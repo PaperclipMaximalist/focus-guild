@@ -97,5 +97,9 @@ describe("the XP notice carries Tock's head stamp", () => {
     expect(toastStamp({ icon: Undo2, variant: 'xp' })).toBeNull();
     // A trophy notice with a star icon keeps its own icon.
     expect(toastStamp({ icon: Star, variant: 'badge' })).toBeNull();
+    // the mascot off: never Tock, the plain star (R5.3)
+    expect(toastStamp({ icon: Star, variant: 'xp' }, false)).toBeNull();
+    expect(toastStamp({ icon: Undo2, variant: 'xp', stamp: 'tock' }, false)).toBeNull();
+    expect(toastStamp({ icon: Star, variant: 'xp' }, true)).toBe('tock');
   });
 });

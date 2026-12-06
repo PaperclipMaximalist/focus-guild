@@ -98,7 +98,9 @@ describe('round 4: open time is time the planner would really fill (X4.4, W4.5)'
     expect(s.openMin).toBeGreaterThanOrEqual(100);
     expect(s.canFill).toBe(true);
     expect(s.limit).toBe('held');
-    expect(todaySummary(plan, waiting, cfg, now, { energyLevel: 3 }).limit).toBe('energy');
+    // Round 5B: the energy check never limits today, so a low one reads 'held' too.
+    expect(todaySummary(plan, waiting, cfg, now, { energyLevel: 3 }).limit).toBe('held');
+    expect(todaySummary(plan, waiting, cfg, now, { energyLevel: 1 }).limit).toBe('held');
     expect(todaySummary(plan, waiting, cfg, now, {}).limit).toBe('held');
     // Nothing waiting: room, but no reason to say anything.
     expect(todaySummary(plan, [task('a', { remainingMin: 180 })], cfg, now, { energyLevel: 2 })).toMatchObject({ canFill: false, limit: null });
@@ -128,12 +130,14 @@ describe('round 4: busy, done and goal minutes (contract 3, S4.5, N4.8, W4.3)', 
     expect(minutesInside([{ start: 0, end: 10 * 60_000 }], 5 * 60_000, 20 * 60_000)).toBe(5);
   });
 
-  it('goalMin is doneMin plus the work ahead; passed time never counts', () => {
+  it('goalMin is doneMin plus the open work of today at its whole length (round 5); passed time never counts as done', () => {
     const cfg = getUserConfig({ schedulerSettings: hours }, TZ);
     const plan = [block('a', la(9), la(10)), block('a', la(12), la(13)), block('b', la(14), la(14, 30))];
     const s = todaySummary(plan, [task('a'), task('b')], cfg, la(11), { doneMin: 40 });
+    // plannedMin keeps its meaning: the work ahead.
     expect(s.plannedMin).toBe(90);
-    expect(s).toMatchObject({ doneMin: 40, goalMin: 130 });
+    // The 9:00 block of the open quest a was missed: it stays in the goal (R5.2).
+    expect(s).toMatchObject({ doneMin: 40, goalMin: 40 + 60 + 60 + 30 });
     // After hours and on a day off the pair still answers.
     expect(todaySummary(plan, [], cfg, la(20), { doneMin: 40 })).toMatchObject({ doneMin: 40, goalMin: 40 });
     expect(todaySummary(plan, [], cfg, la(12), { dayOff: true, doneMin: 25 })).toMatchObject({ doneMin: 25, goalMin: 25, busyMin: 0, limit: null });
@@ -156,5 +160,116 @@ describe('round 4: busy, done and goal minutes (contract 3, S4.5, N4.8, W4.3)', 
     expect(doneMinutes([], new Map())).toBe(0);
     // A routine ticked today counts at its length.
     expect(doneMinutes([{ id: 'walk', parentId: null, estimatedMinutes: 20, completedToday: true }], new Map())).toBe(20);
+  });
+});
+
+describe('round 5: the work goal does not shrink with the clock or a missed block (R5.2, W5.10)', () => {
+  const cfg = getUserConfig({ schedulerSettings: hours }, TZ);
+  const tasks = () => [task('invoice', { remainingMin: 20 }), task('email', { remainingMin: 30 }), task('essay', { remainingMin: 120 })];
+  // 14:06-14:26 invoice, 14:30-15:00 email, 15:10-16:10 essay; 30 minutes done today.
+  const plan = () => [block('invoice', la(14, 6), la(14, 26)), block('email', la(14, 30), la(15)), block('essay', la(15, 10), la(16, 10))];
+
+  it('a missed, unworked block keeps goalMin', () => {
+    const at14 = todaySummary(plan(), tasks(), cfg, la(14, 5), { doneMin: 30 });
+    expect(at14.goalMin).toBe(30 + 20 + 30 + 60);
+    const later = todaySummary(plan(), tasks(), cfg, la(14, 37), { doneMin: 30 });
+    expect(later.goalMin).toBe(at14.goalMin);
+    // Passed time still never counts as done, and plannedMin is the work ahead.
+    expect(later.doneMin).toBe(30);
+    expect(later.plannedMin).toBe(23 + 60);
+    // Also after hours: the day does not end with the missed work forgotten.
+    expect(todaySummary(plan(), tasks(), cfg, la(20), { doneMin: 30 }).goalMin).toBe(at14.goalMin);
+  });
+
+  it('goalMin is the same at 14:34 and 14:35, with a block on now and unstarted', () => {
+    const a = todaySummary(plan(), tasks(), cfg, la(14, 34), { doneMin: 30 });
+    const b = todaySummary(plan(), tasks(), cfg, la(14, 35), { doneMin: 30 });
+    expect(a.plannedMin).toBe(b.plannedMin + 1);
+    expect(a.goalMin).toBe(b.goalMin);
+    expect(a.goalMin).toBe(140);
+  });
+
+  it('a block moved whole to now gives the same goal; a missed block placed again counts once', () => {
+    const before = todaySummary(plan(), tasks(), cfg, la(14, 34), { doneMin: 30 }).goalMin;
+    // The email block (14:30-15:00) moved whole to 14:34.
+    const moved = [block('invoice', la(14, 6), la(14, 26)), block('email', la(14, 34), la(15, 4)), block('essay', la(15, 14), la(16, 14))];
+    expect(todaySummary(moved, tasks(), cfg, la(14, 34), { doneMin: 30 }).goalMin).toBe(before);
+    // The missed invoice block stays in the plan and a re-plan placed it again at 16:20.
+    const again = [...moved, block('invoice', la(16, 20), la(16, 40))];
+    expect(todaySummary(again, tasks(), cfg, la(14, 34), { doneMin: 30 }).goalMin).toBe(before);
+  });
+
+  it('logged minutes are not counted twice; done quests and other days are left out', () => {
+    // 10 minutes of the email were worked (in doneMin): its quest has 20 left,
+    // its worked part stays behind as a block of its own and 20 are ahead.
+    const worked = [block('email', la(14, 30), la(14, 40)), block('email', la(14, 40), la(15)), block('essay', la(15, 10), la(16, 10))];
+    const s = todaySummary(worked, [task('email', { remainingMin: 20 }), task('essay', { remainingMin: 120 })], cfg, la(14, 40), { doneMin: 10 });
+    expect(s.goalMin).toBe(10 + 20 + 60);
+    const withDone = todaySummary(plan(), [task('invoice', { status: 'done' }), task('email', { remainingMin: 30 }), task('essay', { remainingMin: 120 })], cfg, la(14, 5), { doneMin: 50 });
+    expect(withDone.goalMin).toBe(50 + 30 + 60);
+    const tomorrow = [...plan(), block('essay', la(24 + 9), la(24 + 10))];
+    expect(todaySummary(tomorrow, tasks(), cfg, la(14, 5), { doneMin: 30 }).goalMin).toBe(140);
+  });
+});
+
+describe('round 5B: never "energy"; a fill is offered only when it would add work', () => {
+  const cfg = getUserConfig({ schedulerSettings: hours }, TZ);
+  // At 09:25 an essay of 4 hours due at 12:00: 2h 15m placed before noon, 1h 45m short.
+  const now = la(9, 25);
+  const essay = (over: Partial<Task> = {}) => task('essay', { remainingMin: 240, totalMin: 240, deadline: la(12), ...over });
+  const plan = () => [block('essay', la(9, 25), la(10, 15)), block('essay', la(10, 20), la(11, 45))];
+
+  it('the part of a quest due later today that does not fit before its deadline is a shortfall, not waiting work', () => {
+    const s = todaySummary(plan(), [essay()], cfg, now, { energyLevel: 2 });
+    expect(s.plannedMin).toBe(135);
+    expect(s.openMin).toBeGreaterThan(100);
+    expect(s).toMatchObject({ waitingMin: 0, canFill: false, limit: null });
+    // Due tonight, after the working hours: still today, still nowhere to put it.
+    expect(todaySummary(plan(), [essay({ deadline: la(21) })], cfg, now)).toMatchObject({ waitingMin: 0, canFill: false });
+  });
+
+  it('once the deadline has passed the quest is late and its minutes wait again, so a fill can add them', () => {
+    // 12:05, nothing ahead of now: the late 1h 45m counts.
+    const late = todaySummary([], [essay({ remainingMin: 105 })], cfg, la(12, 5));
+    expect(late).toMatchObject({ waitingMin: 105, canFill: true, limit: 'held' });
+    // The planner's own late stand-in (deadline moved to the end of today, `late`) counts the same.
+    const standIn = todaySummary([], [essay({ remainingMin: 105, deadline: la(18), late: true })], cfg, la(12, 5));
+    expect(standIn).toMatchObject({ waitingMin: 105, canFill: true });
+  });
+
+  it('other waiting work counts as before: a quest with no date and one due tomorrow', () => {
+    const undated = task('reading', { remainingMin: 60, totalMin: 60, undated: true });
+    const tomorrow = task('report', { remainingMin: 90, totalMin: 90, deadline: la(24 + 17) });
+    const s = todaySummary(plan(), [essay(), undated, tomorrow], cfg, now, { energyLevel: 2 });
+    expect(s).toMatchObject({ waitingMin: 150, canFill: true, limit: 'held' });
+  });
+
+  it('a quest done in one go that is longer than any free stretch left today does not wait: a fill could not place it', () => {
+    // 10:38, nothing planned: 7h 22m to 18:00. A 9-hour quest in one go fits nowhere today.
+    const at = la(10, 38);
+    const long = task('thesis', { remainingMin: 540, totalMin: 540, oneGo: true, undated: true });
+    expect(todaySummary([], [long], cfg, at)).toMatchObject({ waitingMin: 0, canFill: false, limit: null });
+    // One that fits the stretch still waits, and so does other work next to the long one.
+    const fits = task('call', { remainingMin: 120, totalMin: 120, oneGo: true, undated: true });
+    expect(todaySummary([], [fits], cfg, at)).toMatchObject({ waitingMin: 120, canFill: true, limit: 'held' });
+    const other = task('reading', { remainingMin: 60, totalMin: 60, undated: true });
+    expect(todaySummary([], [long, other], cfg, at)).toMatchObject({ waitingMin: 60, canFill: true });
+    // Split work of the same length waits as before: a part of it fits.
+    expect(todaySummary([], [task('thesis', { remainingMin: 540, totalMin: 540, undated: true })], cfg, at)).toMatchObject({ waitingMin: 540, canFill: true });
+  });
+
+  it('minutes pinned to a later day do not wait: a fill leaves a pinned block where it is', () => {
+    const at = la(10, 38);
+    const reading = task('reading', { remainingMin: 60, totalMin: 60, undated: true });
+    const tomorrow = block('reading', la(24 + 9), la(24 + 10));
+    expect(todaySummary([{ ...tomorrow, locked: true }], [reading], cfg, at)).toMatchObject({ waitingMin: 0, canFill: false, limit: null });
+    // The same block not pinned can come into today.
+    expect(todaySummary([tomorrow], [reading], cfg, at)).toMatchObject({ waitingMin: 60, canFill: true, limit: 'held' });
+    // Only the pinned part is left out.
+    const more = task('reading', { remainingMin: 90, totalMin: 90, undated: true });
+    expect(todaySummary([{ ...tomorrow, locked: true }], [more], cfg, at)).toMatchObject({ waitingMin: 30, canFill: true });
+    // Read back without the quests: the pinned block is not counted either.
+    expect(todaySummary([{ ...tomorrow, locked: true }], [], cfg, at).waitingMin).toBe(0);
+    expect(todaySummary([tomorrow], [], cfg, at).waitingMin).toBe(60);
   });
 });

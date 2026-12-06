@@ -146,9 +146,26 @@ describe('the greeting fits the day (X4.5, N4.12)', () => {
     expect(greetingFor(18, { now: later, workEnd })).toBe('greetEvening');
     expect(linesFor('greetEvening', undefined).join(' ')).not.toMatch(/tiny thing/);
     expect(greetingFor(18, { now: later, workEnd, smallLeft: true })).toBe('greetEveningTiny');
-    // the end not known: the clock decides, as before
+    // the end not known: the clock decides, with 18:00 as the end (S5.11)
     expect(greetingFor(18)).toBe('greetEvening');
     expect(greetingFor(14, { now, workEnd })).toBe('greetAfternoon');
+  });
+
+  it('does not end the working day at 17:00 when the end is not known, nor say "keep it light" in a crunch (S5.11)', () => {
+    const at1740 = new Date(2026, 11, 5, 17, 40).getTime();
+    expect(greetingFor(17)).toBe('greetWorkEvening');
+    expect(greetingFor(17, { now: at1740, workEnd: null })).toBe('greetWorkEvening');
+    expect(greetingFor(17, { now: at1740, workEnd: null, smallLeft: true })).toBe('greetWorkEvening');
+    // a later working day still counts (Work until 11:59 PM)
+    const late = new Date(2026, 11, 5, 23, 59).getTime();
+    expect(greetingFor(19, { now: new Date(2026, 11, 5, 19, 0).getTime(), workEnd: late })).toBe('greetWorkEvening');
+    // after the end, with a quest due tonight still short: not the evening's "keep it light"
+    const after = new Date(2026, 11, 5, 19, 0).getTime();
+    const end = new Date(2026, 11, 5, 18, 0).getTime();
+    expect(greetingFor(19, { now: after, workEnd: end, dueTonightShort: true })).toBe('greetWorkEvening');
+    expect(greetingFor(19, { now: after, workEnd: end, dueTonightShort: true, smallLeft: true })).toBe('greetWorkEvening');
+    expect(greetingFor(19, { now: after, workEnd: end, dueTonightShort: false })).toBe('greetEvening');
+    for (const l of linesFor('greetWorkEvening', undefined)) expect(l).not.toMatch(/keep it light/);
   });
 });
 

@@ -9,7 +9,7 @@ import { api, type XPEventDTO } from '../lib/api';
 import { ChartColumn, ChartLine, ChartPie, Flame, Medal, Trophy } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { achievementIcon } from '../lib/achievementCatalog';
-import { PAGES } from '../lib/names';
+import { CATEGORY_LABEL, PAGES } from '../lib/names';
 
 const XP_WINDOW_DAYS = 14;
 
@@ -21,13 +21,7 @@ const CATEGORY_COLORS: Record<string, string> = {
   other: 'var(--color-muted)',
 };
 
-const CATEGORY_LABELS: Record<string, string> = {
-  deep_work: 'Deep work',
-  comms: 'Comms',
-  admin: 'Admin',
-  creative: 'Creative',
-  other: 'Other',
-};
+const CATEGORY_LABELS: Record<string, string> = { ...CATEGORY_LABEL, other: 'Other' };
 
 function dayKey(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -141,7 +135,8 @@ export default function Stats() {
   }
 
   return (
-    <div className="page flex flex-col gap-5">
+    // max-lg:pb-[9.5rem]: the ranks row's last line clears the floating + on a phone, as on Today and the Plan.
+    <div className="page flex flex-col gap-5 max-lg:pb-[9.5rem]">
       <header className="flex items-center gap-2">
         <div className="min-w-0 flex-1">
           <h1 className="page-title">{PAGES.progress.label}</h1>

@@ -26,7 +26,11 @@
  * A ring that asks nothing today is drawn dim, and its words say so.
  *
  * The panel's resting face is shared with the dock's head (the mascot
- * store's restingFace), so two Tocks on one page agree (R3.10).
+ * store's restingFace), so two Tocks on one page agree (R3.10), and so is
+ * its line (panelSays), so the dock never says the same words (N5.8).
+ *
+ * Today places both shapes and shows one by the screen's width; only the
+ * one on screen draws (R5.4): compact below 1024 px, full from 1024 px.
  */
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -174,8 +178,10 @@ export default function TockPanel({ variant = 'full' }: { variant?: 'full' | 'co
   const totalXP = useUserStore((s) => s.user?.totalXP);
   const member = useUserStore((s) => s.user?.id ?? null);
   const timing = useTimerStore((s) => !!s.active && s.active.pausedAt == null);
+  const timerQuestId = useTimerStore((s) => (s.active && s.active.pausedAt == null ? s.active.questId : null));
   const mascotOn = useMascotStore((s) => s.enabled);
   const setRestingFace = useMascotStore((s) => s.setRestingFace);
+  const setPanelSays = useMascotStore((s) => s.setPanelSays);
   const wide = useSyncExternalStore(subscribeWide, readWide, () => true);
   const reduce = useSyncExternalStore(subscribeReduce, readReduce, () => false);
   const [now, setNow] = useState(() => Date.now());
@@ -184,9 +190,14 @@ export default function TockPanel({ variant = 'full' }: { variant?: 'full' | 'co
   const [sealLine, setSealLine] = useState<string | null>(null);
   const popRef = useRef<HTMLSpanElement>(null);
   // Quests sealed at the tap (counted from the stamp's impact) until the
-  // server takes them back; and those sealed since the plan was read (R4.6).
+  // server takes them back; those sealed since the plan was read (R4.6); and
+  // those taken back by Undo since the read, which its doneMin still counts (R5.7).
   const [pending, setPending] = useState<string[]>([]);
-  const [sealedSince, setSealedSince] = useState<{ base: SummaryRead; ids: string[] }>({ base: summary, ids: [] });
+  const [sealedSince, setSealedSince] = useState<{ base: SummaryRead; ids: string[]; unsealed: string[] }>({
+    base: summary,
+    ids: [],
+    unsealed: [],
+  });
 
   // Minutes focused since the plan was last read (contract 6): the plan's
   // loggedMin already holds everything before that read.
@@ -257,17 +268,30 @@ export default function TockPanel({ variant = 'full' }: { variant?: 'full' | 'co
         const base = summaryRef.current;
         setSealedSince((s) => {
           const ids = s.base === base ? s.ids : [];
-          return { base, ids: ids.includes(id) ? ids : [...ids, id] };
+          const unsealed = s.base === base ? s.unsealed : [];
+          // Sealed again after an Undo: the read's doneMin already holds it.
+          if (unsealed.includes(id)) return { base, ids, unsealed: unsealed.filter((x) => x !== id) };
+          return { base, ids: ids.includes(id) ? ids : [...ids, id], unsealed };
         });
       };
       if (still) add();
       else impacts.push(setTimeout(add, IMPACT_MS));
     };
-    const drop = (id: string | null) => {
+    // `undo`: the member took a confirmed seal back. Sealed since the read,
+    // it only leaves that list; sealed before it, the read's doneMin still
+    // counts it, so it is remembered as taken back until the next read (R5.7).
+    const drop = (id: string | null, undo = false) => {
       if (!id) return;
       takenBack.add(id);
       setPending((p) => nextPending(p, { kind: 'undone', id }));
-      setSealedSince((s) => ({ base: s.base, ids: s.ids.filter((x) => x !== id) }));
+      const base = summaryRef.current;
+      setSealedSince((s) => {
+        const ids = s.base === base ? s.ids : [];
+        const unsealed = s.base === base ? s.unsealed : [];
+        if (ids.includes(id)) return { base, ids: ids.filter((x) => x !== id), unsealed };
+        if (!undo || unsealed.includes(id)) return { base, ids, unsealed };
+        return { base, ids, unsealed: [...unsealed, id] };
+      });
     };
     const stamp = (id: string | null) => {
       clear();
@@ -299,7 +323,7 @@ export default function TockPanel({ variant = 'full' }: { variant?: 'full' | 'co
     // Undo: the seal is taken back, and Tock says so (R4.5).
     const undone = (e: Event) => {
       clear();
-      drop(idOf(e));
+      drop(idOf(e), true);
       setNow(Date.now());
       setPhase(null);
       stopPop();
@@ -343,8 +367,10 @@ export default function TockPanel({ variant = 'full' }: { variant?: 'full' | 'co
         plan: summary?.today ?? null,
         freshMin: fresh.base === summary ? fresh.min : 0,
         sealedSinceRead: sealedSince.base === summary ? sealedSince.ids : [],
+        unsealedSinceRead: sealedSince.base === summary ? sealedSince.unsealed : [],
+        timerQuestId,
       }),
-    [quests, completed, recurring, schedule, blockQuests, now, loggedMin, plannedEarlier, pending, summary, fresh, sealedSince],
+    [quests, completed, recurring, schedule, blockQuests, now, loggedMin, plannedEarlier, pending, summary, fresh, sealedSince, timerQuestId],
   );
   useEffect(() => rememberPlanned(member, seed, day.plannedById), [member, seed, day.plannedById]);
   const hour = new Date(now).getHours();
@@ -355,7 +381,7 @@ export default function TockPanel({ variant = 'full' }: { variant?: 'full' | 'co
   const state = panelState(day, { now, workStart, dayOff, newcomer, timing });
   const look = panelLook(day, { phase, hour, reduce, dayOff });
   const restFace = panelLook(day, { phase: null, hour, reduce, dayOff }).face;
-  const words = ringWords(day);
+  const words = ringWords(day, { compact });
   const asked = ringsAsked(day);
   const values = [day.quests.value, day.focus.value, day.routines.value] as const;
   const empty = loaded && !day.hasAnything;
@@ -375,6 +401,17 @@ export default function TockPanel({ variant = 'full' }: { variant?: 'full' | 'co
     setRestingFace(restFace);
   }, [mascotOn, loaded, restFace, setRestingFace]);
   useEffect(() => () => setRestingFace(null), [setRestingFace]);
+
+  // Only the shape on screen draws (R5.4): Today places both and hides one by width.
+  const shown = compact !== wide;
+  // The line on screen, for the dock to stay clear of (N5.8).
+  const says = shown && mascotOn && loaded ? line : null;
+  useEffect(() => {
+    if (!shown) return;
+    setPanelSays(says);
+    return () => setPanelSays(null);
+  }, [shown, says, setPanelSays]);
+  if (!shown) return null;
 
   const numbers = loaded && !empty && (
     <ul className={`${mascotOn ? (compact ? 'mt-1' : 'mt-2') : ''} space-y-0.5 text-(--color-muted) ${compact ? 'text-[12px]' : 'text-[13px] lg:text-sm'}`}>

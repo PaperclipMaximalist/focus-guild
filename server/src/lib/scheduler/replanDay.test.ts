@@ -101,12 +101,26 @@ describe('a block that began before now', () => {
     expect(noOverlap(schedule)).toBe(true);
   });
 
-  it('moves a block nobody started whole to now (W4.2)', () => {
-    // The last quest ran 20 minutes over and "a" was never begun: it keeps
-    // all 50 minutes and starts at now, not "now to its old end".
+  it('keeps a block nobody timed whole where it is while its time runs (W5.1)', () => {
+    // 20 minutes into "a" with nothing logged: the member may be on it without
+    // the timer. It stays 14:00-14:50, and counts whole for its quest.
     const now = at(0, 14) + 20 * MIN;
     const tasks = [task('a', { remainingMin: 50 })];
-    const { schedule } = replan([work('blk-1', 'a', at(0, 14), 50)], tasks, cfg(), now);
+    const { schedule, feasibilityReport } = replan([work('blk-1', 'a', at(0, 14), 50)], tasks, cfg(), now);
+    const kept = schedule.find((b) => b.id === 'blk-1')!;
+    expect(kept.start).toBe(at(0, 14));
+    expect(mins(kept)).toBe(50);
+    expect(schedule.filter((b) => isWork(b) && b.taskId === 'a')).toHaveLength(1);
+    expect(feasibilityReport.issues).toEqual([]);
+    expect(noOverlap(schedule)).toBe(true);
+  });
+
+  it('moves a block nobody started whole to now on a re-fit (W4.2, contract 1)', () => {
+    // The last quest ran 20 minutes over and "a" was never begun: on "Re-fit"
+    // it keeps all 50 minutes and starts at now, not "now to its old end".
+    const now = at(0, 14) + 20 * MIN;
+    const tasks = [task('a', { remainingMin: 50 })];
+    const { schedule } = replan([work('blk-1', 'a', at(0, 14), 50)], tasks, cfg(), now, { refit: true });
     const kept = schedule.find((b) => b.id === 'blk-1')!;
     expect(kept.start).toBe(now);
     expect(mins(kept)).toBe(50);
@@ -114,12 +128,11 @@ describe('a block that began before now', () => {
     expect(noOverlap(schedule)).toBe(true);
   });
 
-  it('lets go of a block with only a few minutes left in it', () => {
-    const now = at(0, 14) + 42 * MIN;
+  it('plans the quest afresh from now once a block nobody started has passed', () => {
+    const now = at(0, 14) + 51 * MIN;
     const tasks = [task('a', { remainingMin: 50 })];
     const { schedule } = replan([work('blk-1', 'a', at(0, 14), 50)], tasks, cfg(), now);
-    // Eight minutes aren't a sitting: the quest is planned afresh from now.
-    expect(schedule.filter(isWork).every((b) => b.start >= now)).toBe(true);
+    expect(schedule.filter((b) => isWork(b) && b.end > now).every((b) => b.start >= now)).toBe(true);
     expect(aheadFor(schedule, 'a', now)).toBe(50);
   });
 });

@@ -3,6 +3,7 @@
  * pages/QuestsDoneRow (a finished quest's row):
  *
  *   RoutineRow  a routine: tick for today, its repeat rule in words, when it next comes round
+ *               ("No time today" when today's plan has no block for it: routineStatus.ts)
  *   LaterRow    a quest put off with "Not today": back tomorrow, or now with Bring back
  *
  * Same shape as QuestCard (circle, title, one quiet line of facts, the status
@@ -15,7 +16,9 @@ import { useState } from 'react';
 import { motion } from 'framer-motion';
 import type { Quest } from '../lib/api';
 import { formatDeadline, formatHour, formatMinutes } from '../lib/formatters';
-import { describeRepeat, nextLabel, repeatsOn, todayKey } from '../lib/repeat';
+import { describeRepeat } from '../lib/repeat';
+import { useScheduleStore } from '../store/useScheduleStore';
+import { routineStatus } from './routineStatus';
 import { CalendarClock, Check, Undo2 } from 'lucide-react';
 import { HIT } from './hitArea';
 
@@ -62,10 +65,9 @@ export function RoutineRow({
 }) {
   const [ticking, setTicking] = useState(false);
   const done = !!quest.doneToday || ticking;
-  const today = todayKey();
-  const dueToday = repeatsOn(quest.repeat, today);
-  const next = dueToday ? null : nextLabel(quest.repeat, today);
-  const status = quest.doneToday ? 'Done today' : dueToday ? 'Today' : next ? `Next ${next}` : 'Routine';
+  // "No time today" when today's plan has no block for it, as Today says (X5.3).
+  const schedule = useScheduleStore((s) => s.schedule);
+  const status = routineStatus(quest, schedule);
 
   const tick = () => {
     if (done) return;

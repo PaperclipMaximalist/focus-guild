@@ -97,7 +97,11 @@ describe('the lab report from SD2, planned', () => {
     const { schedule, feasibilityReport } = generateSchedule(tasks, [], cfg, now);
     const tonightMin = (id: string) =>
       schedule.filter((b) => b.type === 'work' && b.taskId === id && b.end <= tonight.getTime()).reduce((m, b) => m + (b.end - b.start) / 60_000, 0);
-    for (const id of ['methods', 'data', 'results', 'intro']) expect(tonightMin(id), id).toBeGreaterThanOrEqual(30);
+    // Each step is planned tonight: since round 5 (S5.6) give or take under 25
+    // minutes, as where one ends inside a block moves so none keeps a sliver;
+    // all four together keep their 2 h.
+    for (const id of ['methods', 'data', 'results', 'intro']) expect(tonightMin(id), id).toBeGreaterThan(30 - 25);
+    expect(['methods', 'data', 'results', 'intro'].reduce((m, id) => m + tonightMin(id), 0)).toBeGreaterThanOrEqual(120);
     expect(tonightMin('lab')).toBeGreaterThanOrEqual(2 * H - 1);
     expect(feasibilityReport.issues.filter((i) => ['lab', 'methods', 'data', 'results', 'intro'].includes(i.taskId))).toEqual([]);
   });

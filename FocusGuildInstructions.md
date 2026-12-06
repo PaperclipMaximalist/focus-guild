@@ -12,6 +12,55 @@ The "Guild" framing means the user is a member leveling up — not a
 patient managing symptoms. Language throughout the app should reflect
 that: quests, not tasks. Completing, not curing.
 
+## Why It Exists (the owner's story)
+Alex, who builds Focus Guild, has ADHD. To stay on task he needs a list, but
+the list grows long and messy: he does one item and forgets the rest. Planning
+a full day by hand fixes that, but takes about 30 minutes and is draining
+before any work starts. Every usual approach fails in its own way:
+- Calendar schedules: things only get done at the last moment.
+- Fixed plans: one blip makes the whole day feel ruined.
+- No plan: never knowing what to prioritize.
+
+The core idea: starting a task is hardest when it runs on willpower alone. An
+exact plan of specific, fresh, not-too-repetitive quests lowers that barrier.
+So the planner weighs tediousness, task type, difficulty, urgency, deadlines,
+time required and ideal session lengths against the exact hours available,
+so that everything finishes, and re-plans in one tap when the day slips.
+
+Pitch line: a to-do list tells you what you owe; Focus Guild tells you what
+to do now, and cheers when you do it.
+
+## Who It's For
+1. People with ADHD, first.
+2. Anyone whose day is a mix of varied tasks, especially important work with
+   no set time or duration (studying math: useful, but "when and for how
+   long?" means it gets put off until the night before the exam). So the
+   average student benefits too.
+
+## Where It Stands and the Plan (Dec 2026)
+- Live as a website/PWA. The iPhone app is built and waits on the owner's
+  steps for the App Store (see `docs/LOOP_HANDOFF.md`).
+- The owner uses it daily, but no real outside user has yet. Simulation labs
+  and simulated testers made it stable; they cannot show whether real people
+  keep using it.
+- Plan, in order:
+  1. Feedback first from students and people with ADHD, through local schools
+     and ADHD/neurodivergence support organizations, locally and worldwide.
+     Ask for testers and honest feedback, not promotion.
+  2. Retention: strengthen what keeps people coming back (gamification and
+     more), guided by what testers actually do, above all whether they are
+     still using it after a week.
+  3. Growth: make it spread online as a genuinely useful tool.
+- Near-term needs: a tester sign-up page, settling the UNKNOWN rows of
+  `docs/PRIVACY_DATA_MAP.md` before the privacy policy is published (testers
+  may be teens), anonymous day-1/day-7 retention tracking, the App Store release.
+- Outreach lives in `outreach-and-feedback/` (`outreach-tracker.csv` is a copy
+  of the owner's Outreach Tracker sheet). Raw tester feedback and contact
+  details go only in its gitignored `private/` folder: nothing that identifies
+  a tester is ever committed.
+- `CHAT_CONTEXT.md` is the same picture written for Claude chats. When the
+  status or plan above changes, update both.
+
 ## Priority Score Formula
 score = (urgency × 0.40) + (mental_load × 0.25) + (time_pressure × 0.25) + (impact × 0.10)
 
@@ -60,6 +109,9 @@ focus-guild/
 ├── PLAN.md                 ← roadmap: what's done, what's open
 ├── WORKLOG.md              ← day-by-day history with hours
 ├── DEPLOY.md               ← Railway + Vercel setup and gotchas
+├── CLAUDE.md               ← start here: where everything lives
+├── CHAT_CONTEXT.md         ← the same picture for Claude chats / the Project
+├── outreach-and-feedback/  ← outreach list, tester questions, anonymous feedback (private/ gitignored)
 └── .env files              ← never committed
 
 ## Database Models (Prisma)
