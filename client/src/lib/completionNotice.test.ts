@@ -42,6 +42,16 @@ describe('completionNotice', () => {
     expect(n.trophyNotice).toEqual({ title: 'Trophy: First Steps +25 XP', sub: '' });
   });
 
+  it('calls a trophy by the app’s name for it, not the title the server stored (pre-deploy review)', () => {
+    // Production's table still says "Rescue Ranger"; the trophy room says "Back on Track".
+    const renamed = { slug: 'rescue-ranger', title: 'Rescue Ranger', description: 'd', xpReward: 125 };
+    const one = completionNotice(result({ newlyUnlocked: [renamed as never] }));
+    expect(one.trophies).toEqual(['Back on Track']);
+    expect(one.trophyNotice).toEqual({ title: 'Trophy: Back on Track +125 XP', sub: '' });
+    const two = completionNotice(result({ newlyUnlocked: [renamed, { slug: 'night-owl', title: 'Night Owl', description: 'd', xpReward: 60 }] as never }));
+    expect(two.trophyNotice).toEqual({ title: '2 trophies +185 XP', sub: 'Back on Track +125 · Night Owl +60' });
+  });
+
   it('names every trophy earned at once, with its XP', () => {
     const n = completionNotice(
       result({

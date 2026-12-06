@@ -229,6 +229,17 @@ export function reflow(
   /** Is the plan laid out again in order at the end (pack.ts)? */
   const packs = config.gapMin !== undefined || !!config.fillDays;
   const stableFuture: Block[] = [];
+  /**
+   * Something else already holds now: a sitting under way (worked or being
+   * timed), or a pinned work block. A block dragged onto it took its past
+   * start (edits.ts), so it looked begun and untimed and was kept "on now"
+   * on top of it, at the same time, through every re-plan. Looked up before
+   * the loop: the dragged block sorts before the one it was dropped on, so
+   * `underWay` is still empty when it is judged.
+   */
+  const heldNow =
+    candidates.some((c) => c.start < now && c.end > now && workedOn(c)) ||
+    userLockedFuture.some((o) => isWork(o) && o.start <= now && o.end > now);
   for (const raw of [...candidates].sort((a, b) => a.start - b.start || a.end - b.end)) {
     const t = taskMap.get(raw.taskId!);
     if (!t || t.status === 'done' || !depsMet(t, taskMap)) continue;
@@ -278,7 +289,15 @@ export function reflow(
       const wall = [...fixedFuture, ...userLockedFuture].reduce((m, o) => (o.start > now && o.start < m ? o.start : m), end);
       const walled = wall < end;
       if (walled) end = wall - (config.gapMin ?? 0) * MS_PER_MIN;
-      if (now < raw.end && !options.refit && (walled ? end - now >= STRADDLE_KEEP_MIN * MS_PER_MIN : end > now)) {
+      // Only one block is kept on now (pre-deploy review, D1): a later block
+      // dragged onto the one on now takes its start, so both had begun, both
+      // were kept whole, and two work blocks sat at the same time through
+      // every re-plan. The second one moves whole to now and is laid out
+      // after the first, as before W5.1. The same when a sitting under way or
+      // a pinned block holds now (`heldNow`): the dragged block moves whole to
+      // now and is laid out after it.
+      const oneOnNow = stableFuture.some((s) => onNow.has(s.id));
+      if (!oneOnNow && !heldNow && now < raw.end && !options.refit && (walled ? end - now >= STRADDLE_KEEP_MIN * MS_PER_MIN : end > now)) {
         b = { ...b, start: raw.start, end };
         keptOnNow = true;
       } else {

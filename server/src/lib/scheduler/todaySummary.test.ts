@@ -258,6 +258,20 @@ describe('round 5B: never "energy"; a fill is offered only when it would add wor
     expect(todaySummary([], [task('thesis', { remainingMin: 540, totalMin: 540, undated: true })], cfg, at)).toMatchObject({ waitingMin: 540, canFill: true });
   });
 
+  it('a block that has begun counts whole: the minutes behind it are not work waiting (pre-deploy review, M1)', () => {
+    // Read chapter 11:24-12:09, nobody timed it; the planner keeps it whole (W5.1). At 11:39, 15 minutes in:
+    const read = task('read', { remainingMin: 45, totalMin: 45, undated: true });
+    const plan = [block('read', la(11, 24), la(12, 9))];
+    for (const at of [la(11, 31), la(11, 39), la(11, 55)]) {
+      expect(todaySummary(plan, [read], cfg, at), String(at)).toMatchObject({ waitingMin: 0, canFill: false, limit: null });
+    }
+    // What is planned from now on is still only the part ahead.
+    expect(todaySummary(plan, [read], cfg, la(11, 39)).plannedMin).toBe(30);
+    // A quest with more left than the block holds still waits for the rest.
+    const long = task('read', { remainingMin: 105, totalMin: 105, undated: true });
+    expect(todaySummary(plan, [long], cfg, la(11, 39))).toMatchObject({ waitingMin: 60, canFill: true });
+  });
+
   it('minutes pinned to a later day do not wait: a fill leaves a pinned block where it is', () => {
     const at = la(10, 38);
     const reading = task('reading', { remainingMin: 60, totalMin: 60, undated: true });

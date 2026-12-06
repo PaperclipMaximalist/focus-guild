@@ -59,6 +59,12 @@ export function orderSteps(
   mint: (piece: Omit<Block, 'id'>) => Block,
   held?: ReadonlySet<string>,
   unmet?: Map<string, number>,
+  /**
+   * Everything else in the plan (other quests' blocks, breaks, fixed and busy
+   * time), when `blocks` holds only one quest's own: two of its blocks do not
+   * borrow from each other across something that lies between them.
+   */
+  around: readonly Block[] = [],
 ): Block[] {
   const groups = new Map<string, Task[]>();
   for (const t of tasks) {
@@ -104,7 +110,12 @@ export function orderSteps(
       const y = lay[j + 1]!;
       const gap = y.start - x.end;
       if (gap < 0 || gap > 15 * MS_PER_MIN) continue;
-      if (out.some((o) => o.start < y.start && o.end > x.end && o.id !== mine[j]!.id && o.id !== mine[j + 1]!.id)) continue;
+      // (Pre-deploy review: on the folded path `out` is this quest's blocks
+      // only, so a 5-minute quest or a short break sitting in the gap was not
+      // seen, and a block grew over it: two work blocks at once, or work
+      // inside a break. `around` is the rest of the plan.)
+      const between = (o: Block) => o.start < y.start && o.end > x.end && o.id !== mine[j]!.id && o.id !== mine[j + 1]!.id;
+      if (out.some(between) || around.some(between)) continue;
       const lx = x.end - x.start;
       const ly = y.end - y.start;
       if (ly < sitting && lx > sitting) {
@@ -357,7 +368,7 @@ export function unfoldSteps(
     });
     const unmet = new Map<string, number>();
     const cut = steps.length > 0
-      ? orderSteps([...out.filter((b) => b.taskId && steps.some((s) => s.id === b.taskId)), ...labelled], steps, now, mint, held, unmet)
+      ? orderSteps([...out.filter((b) => b.taskId && steps.some((s) => s.id === b.taskId)), ...labelled], steps, now, mint, held, unmet, schedule)
       : labelled;
     for (const b of cut) if (!out.includes(b)) out.push(b);
     // A step that kept its label because the order was already right reports nothing: count it here.

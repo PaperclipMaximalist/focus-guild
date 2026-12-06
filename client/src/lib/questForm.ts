@@ -146,10 +146,15 @@ export function hoursToMinutes(hours: string): number | null {
  * What the empty Longest session field says (N5.5): no limit of its own until the member types one.
  * Short, so it is read whole in the editor's half-width field on a laptop; the rest is on the line
  * under it (MAX_CHUNK_EMPTY_HINT): "Planner decides (up to your Longest single block)" was cut off there.
+ * That line says what the planner does: with no length of its own a quest is cut into pieces of 50
+ * minutes (server adapter.ts, ADAPTER_DEFAULTS.maxChunkMin), shorter where the member's Longest single
+ * block is shorter (constructor.ts, softMaxBlockMin). "About", because the last piece may run up to 20
+ * minutes over to finish the quest (TAIL_ABSORB_MIN): a 60-minute quest is one piece. It used to say
+ * "up to your Longest single block", which was not true for the default of 90 minutes (pre-deploy review).
  */
 export const MAX_CHUNK_PLACEHOLDER = 'Planner decides';
 /** The line under the Longest session field while it is empty. */
-export const MAX_CHUNK_EMPTY_HINT = 'Empty: up to your Longest single block. Longer work is split into pieces this long.';
+export const MAX_CHUNK_EMPTY_HINT = 'Empty: pieces of about 50 minutes, or shorter if your Longest single block is shorter.';
 /** The line under it once the member has typed a length. */
 export const MAX_CHUNK_HINT = 'Longer work is split into pieces this long.';
 

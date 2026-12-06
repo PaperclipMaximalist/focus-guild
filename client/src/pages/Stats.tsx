@@ -8,7 +8,7 @@ import { LEVELS } from '../lib/levels';
 import { api, type XPEventDTO } from '../lib/api';
 import { ChartColumn, ChartLine, ChartPie, Flame, Medal, Trophy } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { achievementIcon } from '../lib/achievementCatalog';
+import { achievementIcon, achievementName } from '../lib/achievementCatalog';
 import { CATEGORY_LABEL, PAGES } from '../lib/names';
 
 const XP_WINDOW_DAYS = 14;
@@ -337,11 +337,11 @@ export default function Stats() {
             {unlocked.map((a) => (
               <span
                 key={a.slug}
-                title={`${a.title} — ${a.description}`}
+                title={`${achievementName(a)} — ${a.description}`}
                 className="inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold"
                 style={{ background: 'color-mix(in srgb, var(--color-gold) 15%, transparent)', color: 'var(--color-gold)' }}
               >
-                {(() => { const I = achievementIcon(a.slug); return <I size={12} aria-hidden />; })()} {a.title}
+                {(() => { const I = achievementIcon(a.slug); return <I size={12} aria-hidden />; })()} {achievementName(a)}
               </span>
             ))}
           </div>

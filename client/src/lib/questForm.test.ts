@@ -141,7 +141,8 @@ describe('Longest session is empty unless set (N5.5)', () => {
     // Round 5B: the placeholder is short enough to be read whole in the laptop editor's half-width
     // field; "up to your Longest single block" moved to the line under it while the field is empty.
     expect(MAX_CHUNK_PLACEHOLDER).toBe('Planner decides');
-    expect(MAX_CHUNK_EMPTY_HINT).toBe('Empty: up to your Longest single block. Longer work is split into pieces this long.');
+    // What the planner does with an empty field: pieces of about 50 minutes, shorter where the member's Longest single block is shorter.
+    expect(MAX_CHUNK_EMPTY_HINT).toBe('Empty: pieces of about 50 minutes, or shorter if your Longest single block is shorter.');
   });
 
   it('an empty field sends null, never 50', () => {

@@ -681,7 +681,7 @@ export function plan(inputs: PlanInputs): SchedulerResult {
   // ("this finishes it", "no sharper time left") depends on every other one.
   // A quest's steps in the order they are listed (steps.ts).
   const unmet = new Map<string, number>();
-  const ordered = orderSteps(allWorkBlocks, tasks, now, (piece) => ({ ...piece, id: idGen() }), undefined, unmet);
+  const ordered = orderSteps(allWorkBlocks, tasks, now, (piece) => ({ ...piece, id: idGen() }), undefined, unmet, immovable);
   issues = restateStepIssues(issues, unmet, tasks);
   // No block under five minutes (W4.11): what it held is reported short instead.
   const floored = applyFloor(ordered, tasks, issues, now, days);

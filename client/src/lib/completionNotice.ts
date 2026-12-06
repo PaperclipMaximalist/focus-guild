@@ -6,6 +6,7 @@
  * ellipsis.
  */
 
+import { achievementName } from './achievementCatalog';
 import { ApiRequestError, errorText, type CompleteQuestResult } from './api';
 
 /** Streak lengths worth a word in the notice. */
@@ -43,15 +44,15 @@ export function completionNotice(
   }
 
   const unlocked = result.newlyUnlocked ?? [];
-  const trophies = unlocked.map((a) => a.title);
+  const trophies = unlocked.map(achievementName);
   let trophyNotice: CompletionNotice['trophyNotice'] = null;
   if (unlocked.length === 1) {
-    trophyNotice = { title: `Trophy: ${unlocked[0]!.title}${xpOf(unlocked[0]!.xpReward)}`, sub: '' };
+    trophyNotice = { title: `Trophy: ${achievementName(unlocked[0]!)}${xpOf(unlocked[0]!.xpReward)}`, sub: '' };
   } else if (unlocked.length > 1) {
     const xp = unlocked.reduce((n, a) => n + (a.xpReward || 0), 0);
     trophyNotice = {
       title: `${unlocked.length} trophies${xpOf(xp)}`,
-      sub: unlocked.map((a) => `${a.title}${a.xpReward ? ` +${a.xpReward}` : ''}`).join(' · '),
+      sub: unlocked.map((a) => `${achievementName(a)}${a.xpReward ? ` +${a.xpReward}` : ''}`).join(' · '),
     };
   }
 

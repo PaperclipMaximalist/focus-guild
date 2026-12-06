@@ -181,7 +181,12 @@ export function todaySummary(
   const todayEnd = Math.max(to, userMidnightUtc(now, config.tzOffsetMin ?? 0) + 24 * 60 * MS_PER_MIN);
   const shortToday = (t: Task) => !t.late && t.deadline > now && t.deadline <= todayEnd;
   const placed = new Map<string, number>();
-  for (const b of ahead) if (work(b) && b.start < to) placed.set(b.taskId!, (placed.get(b.taskId!) ?? 0) + inToday(b));
+  // A block that has begun counts whole, as the planner counts it (W5.1: a
+  // block nobody timed is kept whole on now). Counted only from now on, the
+  // minutes already behind it read as work waiting, and from 15 minutes into
+  // such a block the Fill card was offered and added nothing (pre-deploy review, M1).
+  const placedMin = (b: Block) => (b.start < now ? Math.max(0, Math.min(b.end, to) - b.start) / MS_PER_MIN : inToday(b));
+  for (const b of ahead) if (work(b) && b.start < to) placed.set(b.taskId!, (placed.get(b.taskId!) ?? 0) + placedMin(b));
   // Two more kinds of work a fill cannot bring into today (round 5B, the
   // director's check): minutes pinned to a later day (a block moved there by
   // hand stays there), and a quest done in one go that is longer than the

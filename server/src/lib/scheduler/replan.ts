@@ -175,9 +175,23 @@ function unfold(
     taken.add(id);
     return { ...piece, id };
   };
-  const cut = unfoldSteps(result.schedule, fold, original, now, mint, kept, result.feasibilityReport.issues);
   // The steps as planned: a late quest's steps are late, with its stand-in deadline.
   const byId = new Map(planned.map((t) => [t.id, t]));
+  // The cut needs them that way too (pre-deploy review, P1). The steps were
+  // folded before the late quest got its stand-in deadline, so they still held
+  // the deadline that has passed; the cut then refused every piece ("ends
+  // after its deadline") and all of a late quest's blocks kept the name of
+  // its first step: five hours of "Outline", none for Draft or Edit.
+  const dated: StepFold = {
+    ...fold,
+    groups: new Map(
+      [...fold.groups].map(([id, steps]): [string, Task[]] => {
+        const src = byId.get(id);
+        return [id, src ? steps.map((s) => ({ ...s, deadline: src.deadline, ...(src.late ? { late: true } : {}) })) : steps];
+      }),
+    ),
+  };
+  const cut = unfoldSteps(result.schedule, dated, original, now, mint, kept, result.feasibilityReport.issues);
   const real = tasks.map((t) => {
     const src = byId.get(fold.toFolded.get(t.id) ?? t.id);
     return src ? { ...t, deadline: src.deadline, ...(src.late ? { late: true } : {}) } : t;

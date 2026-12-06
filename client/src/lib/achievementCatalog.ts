@@ -51,6 +51,16 @@ export const TOTAL_ACHIEVEMENTS = ACHIEVEMENT_CATALOG.length;
 
 const BY_SLUG = new Map(ACHIEVEMENT_CATALOG.map((a) => [a.slug, a]));
 
+/**
+ * A trophy's name: the catalog's, by slug. The server answers with the title
+ * stored in its table, which keeps an older name after a rename ("Rescue
+ * Ranger", now "Back on Track"): the notice and the trophy room then called
+ * one trophy two names. An unknown slug (a newer server) keeps the server's title.
+ */
+export function achievementName(a: { slug: string; title: string }): string {
+  return BY_SLUG.get(a.slug)?.name ?? a.title;
+}
+
 /** Icon for an achievement slug; unknown slugs (a newer server) get a trophy. */
 export function achievementIcon(slug: string): LucideIcon {
   return BY_SLUG.get(slug)?.icon ?? Trophy;

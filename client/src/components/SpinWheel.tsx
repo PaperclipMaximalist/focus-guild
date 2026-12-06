@@ -4,7 +4,7 @@
  */
 
 import { useDialog } from '../lib/useDialog';
-import { achievementIcon } from '../lib/achievementCatalog';
+import { achievementIcon, achievementName } from '../lib/achievementCatalog';
 import { useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { api, type Quest, type UnlockedAchievement } from '../lib/api';
@@ -48,7 +48,7 @@ export function SpinWheel({ open, onClose, onAccept }: Props) {
             sfxAchievement();
             pushToast({
               icon: achievementIcon(a.slug),
-              title: `Achievement unlocked: ${a.title}`,
+              title: `Achievement unlocked: ${achievementName(a)}`,
               sub: `+${a.xpReward} XP — ${a.description}`,
               variant: 'badge',
             });
