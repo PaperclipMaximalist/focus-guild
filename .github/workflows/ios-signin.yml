@@ -20,8 +20,18 @@
 name: iOS sign-in
 
 on:
+  # ios-app was merged into main in December 2026, and from then on this check
+  # never ran: main and pull requests to it run it now. Evidence is still
+  # published only from ios-app (publish-signin); elsewhere it is the run's
+  # artifact.
   push:
-    branches: [ios-app]
+    branches: [ios-app, main]
+    paths:
+      - 'client/**'
+      - 'server/**'
+      - 'ci/**'
+      - '.github/workflows/ios-signin.yml'
+  pull_request:
     paths:
       - 'client/**'
       - 'server/**'

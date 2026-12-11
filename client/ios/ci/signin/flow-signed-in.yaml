@@ -7,14 +7,15 @@ appId: com.focusguild.app
 name: iOS sign-in, from the signed-in app
 ---
 # Only a signed-in member sees these: the welcome guide on Today (a brand-new
-# member has no XP, so it shows) and the tab bar.
+# member has no XP, so it shows) and the tab bar. The tab bar's second tab is
+# "Plan" since the live-fix rounds of December 2026 (it was "Route").
 - extendedWaitUntil:
     label: The signed-in app is showing (Today's welcome guide)
     visible: "(?i)Welcome to the Guild"
     timeout: 120000
 - assertVisible:
     label: The tab bar is showing
-    text: "(?i)Route"
+    text: "(?i)Plan"
 - takeScreenshot: 04-signed-in
 
 # The session must survive a restart: the token is read back from the Keychain.
@@ -28,7 +29,7 @@ name: iOS sign-in, from the signed-in app
     timeout: 120000
 - assertVisible:
     label: The tab bar is showing after the relaunch
-    text: "(?i)Route"
+    text: "(?i)Plan"
 - takeScreenshot: 05-relaunched
 
 # Then Delete account from inside the app (its own file, so it can be read alone).

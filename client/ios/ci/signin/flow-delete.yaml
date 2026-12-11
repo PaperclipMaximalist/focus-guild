@@ -12,11 +12,17 @@ name: iOS Delete account
 - tapOn:
     label: Open Settings (the gear in the top bar)
     text: "Settings"
+# Settings keeps a save bar pinned above the tab bar. Stopping as soon as the
+# button counts as visible left it under that bar, and the tap landed on the
+# tab bar (Expeditions) instead: the failure of 2026-11-20. So scroll until the
+# button is whole and in the middle of the screen before pressing it.
 - scrollUntilVisible:
     label: Scroll to Delete account at the foot of Settings
     element:
       text: "(?i)Delete your Focus Guild account"
     direction: DOWN
+    visibilityPercentage: 100
+    centerElement: true
     timeout: 60000
 - takeScreenshot: 06-settings-account
 - tapOn:
