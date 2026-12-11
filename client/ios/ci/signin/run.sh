@@ -279,6 +279,15 @@ cmd_check_server() {
     echo "Requests answered other than /health and this check's GET /devices: $(grep -E '^--> ' "$EVIDENCE/server.log" 2>/dev/null | grep -v -E '^--> GET /health|^--> GET /devices 200' | grep -c . || true)"
     echo "The last 15 answered requests (not /health):"
     grep -E '^--> ' "$EVIDENCE/server.log" 2>/dev/null | grep -v '^--> GET /health' | tail -n 15 | sed 's/^/  /' || true
+    if [ "$ok" != 1 ]; then
+      # The evidence branch is published from ios-app only, and an artifact
+      # needs a GitHub login to open: on any other branch the job log is the
+      # only place a reader can see why. Requests the server took in but never
+      # answered tell a stalled API apart from an app that never asked.
+      echo "Requests received (<--) by path, not /health: $(grep -E '^<-- ' "$EVIDENCE/server.log" 2>/dev/null | grep -v '^<-- GET /health' | grep -c . || true)"
+      echo "The last 40 lines of the server log, not /health:"
+      grep -v -E '^(<--|-->) GET /health' "$EVIDENCE/server.log" 2>/dev/null | tail -n 40 | sed 's/^/  /' || true
+    fi
     if [ "$ok" = 1 ]; then echo "Verdict: PASS"; else echo "Verdict: FAIL"; fi
   } > "$summary"
   cat "$summary"
@@ -302,6 +311,10 @@ cmd_collect() {
     xcrun simctl spawn "$udid" log show --last 30m --style compact \
       --predicate "process == \"App\" OR subsystem == \"${BUNDLE_ID}\" OR process == \"SafariViewService\"" \
       > "$EVIDENCE/simulator-app.log" 2>&1 || true
+    # Into the job log too, for a run whose evidence is not published.
+    echo "App log lines that mention a timeout or a failed request (last 15):"
+    grep -i -E 'taking too long|timed out|timeout|failed to fetch|load failed|network connection' "$EVIDENCE/simulator-app.log" 2>/dev/null \
+      | tail -n 15 | cut -c1-240 | sed 's/^/  /' || true
     if [ "$(( $(wc -l < "$EVIDENCE/simulator-app.log") ))" -gt 3000 ]; then
       tail -n 3000 "$EVIDENCE/simulator-app.log" > "$EVIDENCE/simulator-app.log.tmp" && mv "$EVIDENCE/simulator-app.log.tmp" "$EVIDENCE/simulator-app.log"
     fi
