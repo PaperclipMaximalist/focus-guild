@@ -182,8 +182,15 @@ export class SessionEndedError extends ApiRequestError {
   }
 }
 
-/** A request with no answer after this long is given up on, and reads as a connection problem. */
-export const REQUEST_TIMEOUT_MS = 15_000;
+/**
+ * A request with no answer after this long is given up on, and reads as a connection problem.
+ * Only the iPhone sign-in check sets VITE_REQUEST_TIMEOUT_MS (client/.env.ios-ci): its
+ * throwaway API answers through one database connection on a busy Mac runner, where a
+ * first load can take longer than 15 s. Every build anyone installs uses 15 s.
+ */
+const configuredTimeout = Number(import.meta.env.VITE_REQUEST_TIMEOUT_MS as string | undefined);
+export const REQUEST_TIMEOUT_MS =
+  Number.isFinite(configuredTimeout) && configuredTimeout > 0 ? configuredTimeout : 15_000;
 
 export const OFFLINE_TEXT = 'Can’t reach the Guild right now. Check your connection, then try again.';
 export const TIMEOUT_TEXT = 'The Guild is taking too long to answer. Check your connection, then try again.';
