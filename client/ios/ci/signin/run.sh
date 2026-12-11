@@ -112,6 +112,32 @@ cmd_build_website() {
     npx vite build --outDir "$(native_path "$WEB_DIST")" --emptyOutDir
 }
 
+# On the 2026-12-11 runs the API took up to 9 s to answer a CORS preflight,
+# which touches no database: the API and database processes were starved of
+# CPU while the simulator, WebKit and Maestro ran. Raise both above them, when
+# the runner allows it (GitHub's macOS runners have passwordless sudo).
+boost_port() { # <port> <name>
+  local pid
+  pid="$(pid_on_port "$1")"
+  [ -n "$pid" ] || return 0
+  if command -v renice >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+    sudo -n renice -n -10 -p "$pid" >/dev/null 2>&1 && echo "Raised the priority of the $2 (PID ${pid})" || true
+  fi
+}
+
+# What uses the CPU while the flow runs: one `top` sample every 20 s, read back
+# by check-server when the check fails. macOS only.
+start_cpu_sampler() {
+  command -v top >/dev/null 2>&1 && [ "$(uname -s)" = Darwin ] || return 0
+  (nohup top -l 0 -s 20 -o cpu -n 8 -stats pid,command,cpu,mem < /dev/null > "$EVIDENCE/cpu-samples.txt" 2>&1 &
+   echo $! > "$WORK/cpu-sampler.pid")
+}
+stop_cpu_sampler() {
+  [ -f "$WORK/cpu-sampler.pid" ] || return 0
+  kill "$(cat "$WORK/cpu-sampler.pid")" 2>/dev/null || true
+  rm -f "$WORK/cpu-sampler.pid"
+}
+
 cmd_start_services() {
   local logs="$EVIDENCE"
   if [ -f "$ROOT/server/.env" ] || [ -f "$ROOT/server/.env.local" ]; then
@@ -129,6 +155,7 @@ cmd_start_services() {
   done
   grep -q 'pglite ready' "$logs/database.log" || { err "Database did not start" "No 'pglite ready' within 90 s. See database.log on ci-signin."; tail -n 30 "$logs/database.log"; return 1; }
   echo "Database ready ($(grep -c '^applied' "$logs/database.log") migrations)"
+  boost_port "$DB_PORT" database
 
   echo "Starting the API on ${API_PORT} (dev auth)"
   local preload
@@ -146,6 +173,7 @@ cmd_start_services() {
     return 1
   fi
   echo "API answers: $(curl -s --max-time 5 "$API/health")"
+  boost_port "$API_PORT" API
 
   echo "Starting the website preview on ${WEB_PORT}"
   [ -f "$WEB_DIST/index.html" ] || { err "No website build" "${WEB_DIST}/index.html is missing; run build-website first."; return 1; }
@@ -196,6 +224,7 @@ cmd_run_flow() {
   # busy runner ("iOS driver not ready in time"), while the app had drawn its
   # sign-in screen. Five minutes, in milliseconds.
   export MAESTRO_DRIVER_STARTUP_TIMEOUT=300000
+  start_cpu_sampler
   # No timeout(1) on macOS: the workflow step's timeout-minutes is the ceiling for a hang.
   run_maestro "$udid" flow.yaml first || status=$?
 
@@ -226,6 +255,7 @@ cmd_run_flow() {
     run_maestro "$udid" flow-signed-in.yaml second || status=$?
   fi
 
+  stop_cpu_sampler
   echo "$status" > "$WORK/flow-exit-code"
   if [ "$status" -eq 0 ]; then
     note "Maestro flow passed" "Sign in, Connect, signed in, still signed in after a relaunch, and Delete account."
@@ -287,6 +317,19 @@ cmd_check_server() {
       echo "Requests received (<--) by path, not /health: $(grep -E '^<-- ' "$EVIDENCE/server.log" 2>/dev/null | grep -v '^<-- GET /health' | grep -c . || true)"
       echo "The last 40 lines of the server log, not /health:"
       grep -v -E '^(<--|-->) GET /health' "$EVIDENCE/server.log" 2>/dev/null | tail -n 40 | sed 's/^/  /' || true
+      if [ -s "$EVIDENCE/cpu-samples.txt" ]; then
+        echo "What used the CPU while the flow ran (top, one sample every 20 s; average and peak % of one core):"
+        awk '
+          /^PID[[:space:]]+COMMAND/ { inproc = 1; samples++; next }
+          /^Processes:/ { inproc = 0; next }
+          inproc && $1 ~ /^[0-9]+$/ && NF >= 4 {
+            cpu = $(NF - 1); sub(/%$/, "", cpu); cpu += 0
+            cmd = $2; for (i = 3; i <= NF - 2; i++) cmd = cmd " " $i
+            sum[cmd] += cpu; if (cpu > peak[cmd]) peak[cmd] = cpu
+          }
+          END { for (c in sum) printf "%8.1f %8.1f  %s\n", sum[c] / (samples ? samples : 1), peak[c], c }
+        ' "$EVIDENCE/cpu-samples.txt" | sort -rn | head -n 12 | sed 's/^/  /' || true
+      fi
     fi
     if [ "$ok" = 1 ]; then echo "Verdict: PASS"; else echo "Verdict: FAIL"; fi
   } > "$summary"
@@ -382,6 +425,7 @@ EOF
 }
 
 cmd_stop_services() {
+  stop_cpu_sampler
   stop_port "$WEB_PORT"
   stop_port "$API_PORT"
   stop_port "$DB_PORT"
