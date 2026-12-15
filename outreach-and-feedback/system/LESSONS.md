@@ -31,6 +31,17 @@ Check next time: how we'll know it worked.
 
 ## Entries
 
+### 2026-12-15: note, first drafting run
+Numbers: 0 sent. 17 drafts for 15 organizations: 9 Gmail drafts, 8 text files
+(posts, a contact form, the friends message, the counsellor note, the club
+script, one held email). Holds not drafted: 3 inactive groups.
+What we saw: every draft says "nobody else has tried it yet", which stops being
+true once friends try it this week.
+Changed: two pitch decks (students and clubs; staff and organizations) with
+real screenshots; drafts for January.
+Check next time: from January, say "only a couple of friends have tried it so
+far" (or the true count); whether Alex rewrote much before sending.
+
 ### 2026-12-15: note, first refinement round and first research
 Numbers: 0 sent. 14 organizations researched.
 What we saw: an independent review found two asks in the club and local

@@ -32,7 +32,7 @@ else can be run by Claude.
 | The live pipeline (orgs, every message, experiments, decisions) | Google Sheet **"Focus Guild Outreach Tracker"** in Alex's Drive (tabs Orgs, Touches, Experiments, Inbox, Read me) | opens it in Drive | Google Sheets and Drive connectors |
 | Drafts and replies | Alex's Gmail, labels `FG Outreach` and `FG Outreach/Needs Alex` | Gmail | Gmail connector (drafts only, never sends) |
 | Post and DM texts, in-person scripts | `/mnt/project-files/outreach/drafts/` | the project's Library | project threads |
-| The pitch deck | Claude artifact "Focus Guild pitch deck" | the link in project memory | artifact tools |
+| The pitch decks | Claude artifacts "Focus Guild pitch: students and clubs" and "Focus Guild pitch: staff and organizations" | the links in project memory | artifact tools |
 | Hand-written email drafts (Dec 6) | Claude Doc "Focus Guild outreach email drafts" | the link in project memory | Claude Docs |
 | A short status line and the links | project memory, `outreach.md` | (Claude reads it) | every new thread |
 
