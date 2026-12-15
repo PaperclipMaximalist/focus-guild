@@ -38,8 +38,10 @@ and Alex's Gmail. The last run's date is the newest row in **Touches**.
      `YES` that needs a date or a decision: add a row to the **Inbox** tab and the
      label `FG Outreach/Needs Alex`.
    - `OPT_OUT`: Status `Do not contact` today, and delete any unsent drafts to them.
-   - `REFERRAL`: note the referred group in the row's Notes so the Researcher adds it.
-   - `TESTER`: draft the welcome; their name and address stay in Gmail only.
+   - `REFERRAL`: note the referred group in the row's Notes so the Researcher
+     adds it; Status `Closed: referred`.
+   - `TESTER`: draft the day-0 welcome from `05-responses.md`; add a row to the
+     **Testers** tab (first name only); their address stays in Gmail.
 3. **Follow-ups due.** `Sent` rows with no reply 5 business days after the first
    email: draft nudge 1 in the thread, Status `Nudged 1` once sent. 7 business
    days after nudge 1: nudge 2, then `Closed: no answer` 7 business days after

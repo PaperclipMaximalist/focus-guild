@@ -15,6 +15,9 @@ organization's private reply. (The repo is public.)
 4. It's free (Alex, 2026-12-15): say so plainly, never "free forever".
 5. Don't name Alex's school unless it helps that reader (school rule in the
    email playbook); when unsure, flag it for Alex.
+6. Groups with no sign of life in 6 months are held, not drafted.
+7. Members-only spaces (a Discord needing a campus email): ask the exec to
+   share, never ask to join.
 
 ## Entry format
 
@@ -27,6 +30,21 @@ Check next time: how we'll know it worked.
 ```
 
 ## Entries
+
+### 2026-12-15: note, first refinement round and first research
+Numbers: 0 sent. 14 organizations researched.
+What we saw: an independent review found two asks in the club and local
+templates, nudges that could land over the holidays, no defined tester journey,
+and no rule for Alex's safety as a minor; all fixed. Research found 4 of 14
+groups look inactive (SFU DNA, ADHD Advocacy Society of BC, Douglas NeuroKind,
+Island ADHD), LDS renamed to Lightwell Learning (contact form only), ADHD Social
+Hub left Meetup, and NeuroMinds is staff-run. Reddit can't be read by the
+agents, so Alex checks subreddit rules himself.
+Changed: 01, 03 (parent description, two overclaims), 04 (one ask, holiday
+business days, rule 7), 05 (tester journey, Testers tab, `Closed: referred`),
+README (January start), drafter, responder, retro (every two weeks).
+Check next time: how many of the January sends get any reply within 10 business
+days; whether inactive-looking groups really were.
 
 ### 2026-12-15: note, Alex's answers
 Numbers: 0 sent.

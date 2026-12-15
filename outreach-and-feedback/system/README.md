@@ -48,10 +48,12 @@ Gmail and notes columns).
    Sheet, so replies can be traced to what was said, to whom.
 2. The **Responder** logs every message in and out on the Touches tab, with a
    reply class.
-3. The **Retro** runs weekly (or after every 10 first emails): counts by
+3. The **Retro** runs every two weeks (or after 20 first emails): counts by
    category and variant, reads the reasons behind yeses, nos and silences,
-   checks how much Alex rewrote the drafts, and makes at most three small
-   changes, each with evidence and a check for next week.
+   checks how much Alex rewrote the drafts, and makes small changes, each with
+   evidence and a check for next time. Until 30 emails have gone out it reports
+   reasons only, makes at most one change, and writes LESSONS.md directly;
+   comparing variants starts after that.
 4. Lessons go in `LESSONS.md`, which **every agent reads first** and which beats
    the playbooks until they are updated. Changes to the playbooks or agents come
    as a draft PR, so Alex sees every change to how he's represented.
@@ -81,19 +83,23 @@ going out.
 
 Today is 2026-12-15. BC schools close Dec 18 and reopen Jan 4, 2027.
 
-1. **This week, in person or by message, no email needed**: tell friends and
-   your IB cohort (`HOME`); ask the counsellor or learning-support teacher before
-   the break whether the school needs to approve a tester ask.
-2. **This week, by email** (peers are around until exams end): the three
-   student clubs in Wave 1 (SFU DNA, York ADHDers, UofT ADHD Students'
-   Association). Run "Run an outreach batch" for them.
-3. **r/ADHD_college and r/IBO**: post texts drafted, posted by Alex (r/IBO: say
-   it's free and that you built it).
-4. **Jan 4–8**: Wave 2: LDS, ADHD Social Hub, UWaterloo NeuroMinds, Douglas
-   NeuroKind, Island ADHD, the ACO coaches, and UBC PEARL Lab (advice on
-   measuring whether it helps).
-5. **Before any `HS` email**: finish gate G1 (the sign-up page, the UNKNOWN rows
-   of `docs/PRIVACY_DATA_MAP.md`, a parent description).
+A tester week over the holidays tells us little about a real school week, and
+college clubs are in finals until about Dec 18. So the real test starts in
+January; this week is for a small trial run and getting the drafts ready.
+
+1. **This week, in person or by message**: two or three friends try it as a
+   trial run (find what breaks before strangers do). Ask the counsellor or
+   learning-support teacher before the break whether the school needs to approve
+   a tester ask.
+2. **Mon Jan 4 to Fri Jan 8, 2027**: send the drafted emails: the college clubs
+   (York ADHDers, UofT ADHD Students' Association, SFU DNA if it's still active),
+   ADHD Social Hub, and the advice asks (UBC PEARL Lab, Lightwell Learning,
+   UWaterloo NeuroMinds, three ADHD coaches). At most 10 a day.
+3. **Early January**: the r/ADHD_college and r/IBO posts, after re-reading each
+   subreddit's rules yourself (they can't be read from Claude's side).
+4. **Before anything reaches under-19s** (`HS`, `HOME` staff, r/IBO): approve the
+   parent description in the pitch kit and settle the UNKNOWN rows of
+   `docs/PRIVACY_DATA_MAP.md`.
 
 ## Open questions for Alex
 

@@ -60,6 +60,9 @@ page exists (`client/public/privacy.html`) but `docs/PRIVACY_DATA_MAP.md` still
 has UNKNOWN rows, there is no sign-up page and no parent description. Until G1
 is met, emails use the **reply-to-join** ask ("reply and I'll send you the
 link"), which needs no sign-up page and is the easier yes anyway.
+Reply-to-join stands in for the sign-up page only: the parent description
+(in the pitch kit) and the privacy note must be ready before anything reaches
+an audience that is mostly under 19 (`HS`, `HOME` staff, r/IBO).
 
 ## The score (0–12)
 
@@ -87,6 +90,7 @@ it scores.
 
 `New` → `Researched` → `Drafted` → `Sent` → `Nudged 1` → `Nudged 2` →
 `Replied` → `In talks` → `Testers in` → one of `Closed: helped`,
+`Closed: referred` (they pointed us elsewhere),
 `Closed: not now` (with a revisit date), `Closed: no`, `Closed: no answer`,
 `Do not contact`.
 

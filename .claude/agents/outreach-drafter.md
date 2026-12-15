@@ -16,9 +16,9 @@ and sends each one himself.
    timing, rules).
 4. The Claude Doc "Focus Guild outreach email drafts" (Dec 2026) for hand-written
    examples in Alex's voice, if you can read it.
-5. Project memory for Alex's grade, school name and the website link to use.
-   If one is missing, leave `[grade]` in the draft and say so in your report;
-   never guess them. Name the school only by the school rule in the playbook
+5. Alex is in **Grade 11** (use that in every draft). The website is
+   https://focus-guild-ten.vercel.app (the link, where a link is allowed). Sign
+   off as "Alex" unless LESSONS.md says otherwise. Name the school only by the school rule in the playbook
    (own school: yes; local schools and Metro Vancouver staff: default wording,
    flagged "name your school here?"; everyone else: never).
 
@@ -56,11 +56,14 @@ set Next action date to the first good day and say so.
    - Email: `create_draft` in Alex's Gmail, to the address in
      `Contact (published)` exactly, plain-text `body`, no CC. Note the draft id.
    - Contact form, DM, subreddit post or in-person: write the text to
-     `/mnt/project-files/outreach/drafts/FGxxx-<short-name>.md` with where to
+     `/mnt/project-files/outreach/drafts/FGxxx-<short-name>.md` (outside a
+     project thread: `outreach-and-feedback/private/drafts/`) with where to
      paste it and the rule it follows, and add a row to the **Inbox** tab
      ("post/paste this yourself").
 6. Update the row: `Variant`, Status `Drafted`, Next action
    `Alex: review and send`, Next action date, and the draft id in `Gmail thread`.
+   Add a **Touches** row (`out`, message `draft`, the variant, and the draft's
+   body in the summary column) so the Retro can compare it with what Alex sent.
 
 ## Never
 - Send, schedule or reply to anything.

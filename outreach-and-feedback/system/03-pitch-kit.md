@@ -9,7 +9,7 @@ the slide deck follows its outline.
 ## What we can say, and what we can't (check every draft against this)
 
 **True today (2026-12-15), safe to say:**
-- Alex is a high-school IB student in Metro Vancouver with ADHD who built
+- Alex is a Grade 11 IB student in Metro Vancouver with ADHD who built
   Focus Guild for himself and uses it every day.
 - It plans the day for the hours you actually have, weighing deadlines, how long
   things take, how hard and how tedious they are, and when you work best.
@@ -43,7 +43,7 @@ the slide deck follows its outline.
 ## Alex's story
 
 **One line:** I have ADHD, planning my day by hand took 30 minutes and fell apart
-by lunch, so I built an app that does it in one tap.
+by lunch, so I built an app that plans it for me and re-plans in one tap.
 
 **30 seconds (emails, the top of a demo):**
 > I have ADHD. To stay on task I need a list, but my list gets long and messy:
@@ -93,7 +93,7 @@ Subject lines: short, specific, no tricks, no "Re:" on a first email.
 
 Use this as the body of most emails, cut to fit.
 
-> I'm Alex, a Grade [grade] IB student at a high school in Metro Vancouver, and
+> I'm Alex, a Grade 11 IB student at a high school in Metro Vancouver, and
 > I have ADHD.
 > Planning my day by hand took about 30 minutes and still fell apart when one
 > thing ran late, so I built Focus Guild. You jot down what you need to do in
@@ -116,8 +116,8 @@ pitch from a stranger. Every line is still true; it just doesn't hedge.
 > Your list is long, the day is short, and you don't know where to begin. Focus
 > Guild does the planning for you. Tell it what you've got in one line each. It
 > builds today's route for the hours you actually have: hard work while your
-> brain is sharp, boring stuff broken up, a break before you crash, deadlines
-> that can't sneak up on you.
+> brain is sharp, boring stuff broken up, breaks built in, and deadlines
+> kept in view.
 >
 > Day went sideways? One tap and the whole thing re-routes. No wall of red
 > overdue tasks. No streak that resets to zero. Just your next quest, and a
@@ -137,7 +137,7 @@ Short versions:
 
 ## Angles by category (one or two lines to swap into the main pitch)
 
-- `HOME`: "You've probably seen me use it in class." The ask is the day you stop
+- `HOME`: people who know you. The ask is the day you stop
   using it and why, not whether you like it.
 - `HS`: lead with the IB/AP load and the lack of set study time. Offer the
   privacy note and the parent description in the first email.
@@ -163,6 +163,25 @@ Short versions:
 | What does it cost? | Nothing. It's free. |
 | What happens after the week? | They keep it if they want, or delete their account. I send a short summary of what I learned to anyone who'd like it. |
 | Does the school need to approve this? | Possibly; I'm happy to go through whatever process you use. |
+
+## For parents (send before any under-19 tester starts)
+
+> Focus Guild is a free day-planning app made by Alex, a Grade 11 student in
+> Metro Vancouver who has ADHD. Your teen types in what they need to do, and it
+> plans their day around the time they have, with breaks, and re-plans when
+> things slip. Alex is asking a few students to use it for one week and answer
+> five short questions about what worked.
+>
+> What it keeps: the account's email (held by the sign-in service, Clerk), the
+> quests and plans your teen types in, and how much time they log. No ads, no
+> selling data, no messages to other users. Deleting the account deletes it
+> all. The full privacy note: https://focus-guild-ten.vercel.app/privacy.html
+>
+> It's a planner, not a health or therapy app. Questions go to Alex at
+> [contact email]. Please say yes or no to your teen before they sign up.
+
+(Check this against `docs/PRIVACY_DATA_MAP.md` before the first use; Alex fills
+in the contact email.)
 
 ## The slide deck (outline; the deck itself is linked from the README)
 
