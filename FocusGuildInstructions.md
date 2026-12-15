@@ -55,7 +55,9 @@ to do now, and cheers when you do it.
   `docs/PRIVACY_DATA_MAP.md` before the privacy policy is published (testers
   may be teens), anonymous day-1/day-7 retention tracking, the App Store release.
 - Outreach lives in `outreach-and-feedback/` (`outreach-tracker.csv` is a copy
-  of the owner's Outreach Tracker sheet). Raw tester feedback and contact
+  of the owner's Outreach Tracker sheet). From 2026-12-15 it is run as a system:
+  `outreach-and-feedback/system/README.md` (categories, discovery, pitch kit,
+  email playbook, replies, lessons) with four agents in `.claude/agents/`. Raw tester feedback and contact
   details go only in its gitignored `private/` folder: nothing that identifies
   a tester is ever committed.
 - `CHAT_CONTEXT.md` is the same picture written for Claude chats. When the

@@ -6,7 +6,12 @@ Getting Focus Guild in front of its first real users, and learning from them.
 
 - `README.md` (this file): the plan and the rules for this folder.
 - `tester-questions.md`: what to ask testers after their first week.
-- `outreach-tracker.csv`: the organizations to contact, ranked, with status.
+- `outreach-tracker.csv`: the organizations to contact, ranked, with status
+  (a public export of the Sheet: no contacts, no notes).
+- `system/`: **the outreach system** (from 2026-12-15): how organizations are
+  sorted and found, the pitch kit, the email playbook, how replies are handled,
+  the lessons it has learned, and how to run its four agents
+  (`.claude/agents/outreach-*.md`). Start at `system/README.md`.
 - `private/`: **never committed** (it is in `.gitignore`). Raw tester
   feedback, names, emails, the people you contacted and anything else
   that identifies a person. The GitHub repo is public.
@@ -17,9 +22,10 @@ like a chore", never names or quotes someone could be identified from.
 
 ## The outreach list
 
-`outreach-tracker.csv` is a copy of the Focus Guild Outreach Tracker sheet
-(public organizations only, no personal contacts). The sheet is the live
-version; re-export when it changes.
+`outreach-tracker.csv` is a copy of the Google Sheet "Focus Guild Outreach
+Tracker" (tab Orgs), without the Contact, Gmail thread and Notes columns. The
+Sheet is the live version, in Alex's Drive; re-export when it changes. The
+columns are explained in `system/01-categories.md`.
 
 ## Current goal
 

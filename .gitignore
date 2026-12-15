@@ -37,8 +37,10 @@ npm-debug.log*
 .DS_Store
 Thumbs.db
 
-# Claude Code local state (per-machine settings + worktree refs)
-.claude/
+# Claude Code local state (per-machine settings + worktree refs).
+# Shared agent definitions in .claude/agents/ are committed.
+.claude/*
+!.claude/agents/
 
 # Outreach: tester feedback and contacts (personal data, repo is public)
 outreach-and-feedback/private/
