@@ -17,8 +17,10 @@ and sends each one himself.
 4. The Claude Doc "Focus Guild outreach email drafts" (Dec 2026) for hand-written
    examples in Alex's voice, if you can read it.
 5. Project memory for Alex's grade, school name and the website link to use.
-   If one is missing, leave `[grade]` or `[school]` in the draft and say so in
-   your report; never guess them.
+   If one is missing, leave `[grade]` in the draft and say so in your report;
+   never guess them. Name the school only by the school rule in the playbook
+   (own school: yes; local schools and Metro Vancouver staff: default wording,
+   flagged "name your school here?"; everyone else: never).
 
 ## Which rows
 The **Orgs** tab of the Google Sheet "Focus Guild Outreach Tracker": rows with
@@ -44,8 +46,8 @@ set Next action date to the first good day and say so.
    - The sign-off and the opt-out line from the playbook.
 4. **Check it** before saving, and fix anything that fails:
    - Every claim is on the pitch kit's "true today" list, and nothing from the
-     "do not say" list appears. "Free" appears only if project memory or
-     LESSONS.md says Alex confirmed it.
+     "do not say" list appears. It may say "free" (confirmed); never
+     "free forever".
    - It says nobody else has used it yet (until that stops being true).
    - Exactly one question that asks for something.
    - No em dashes, no exclamation marks in a row, no "I hope this finds you

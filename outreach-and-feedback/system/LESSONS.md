@@ -12,7 +12,9 @@ organization's private reply. (The repo is public.)
 1. Alex sends every message himself; agents only draft.
 2. Until the sign-up page exists, every ask is reply-to-join.
 3. No school or staff emails between Dec 19, 2026 and Jan 3, 2027.
-4. "Free" is not used in any message until Alex confirms it (needed for r/IBO).
+4. It's free (Alex, 2026-12-15): say so plainly, never "free forever".
+5. Don't name Alex's school unless it helps that reader (school rule in the
+   email playbook); when unsure, flag it for Alex.
 
 ## Entry format
 
@@ -25,6 +27,14 @@ Check next time: how we'll know it worked.
 ```
 
 ## Entries
+
+### 2026-12-15: note, Alex's answers
+Numbers: 0 sent.
+What we saw: Alex confirmed Focus Guild is free, and that he'd rather not name
+his school by default, deciding per recipient.
+Changed: pitch kit ("free" moved to "true today"), email playbook (the school
+rule), drafter, README open questions.
+Check next time: whether r/IBO and club posts that say "free" get more replies.
 
 ### 2026-12-15: system v1 set up
 Numbers: 0 first emails sent. 52 organizations on the tracker, all `New`; 8

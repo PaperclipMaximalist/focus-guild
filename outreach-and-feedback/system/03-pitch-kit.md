@@ -24,6 +24,8 @@ the slide deck follows its outline.
   app is built and waiting for the App Store.
 - Before any outside person used it, the planner was tested against thousands
   of simulated people living a week.
+- It is free. (Alex confirmed on 2026-12-15.) Say "free"; don't promise "free
+  forever".
 - **Nobody outside Alex has used it yet.** Say this. It is the reason for the
   email, and it makes the ask believable.
 
@@ -35,8 +37,7 @@ the slide deck follows its outline.
   The simulation numbers are not outcomes.
 - That "everything gets done". The planner aims to fit everything and says
   plainly when it can't.
-- That it is free, until Alex confirms it will stay free for testers (open
-  question, see the README).
+- "Free forever", or anything about future pricing.
 - Anything about other users, reviews or schools "using it".
 
 ## Alex's story
@@ -92,7 +93,8 @@ Subject lines: short, specific, no tricks, no "Re:" on a first email.
 
 Use this as the body of most emails, cut to fit.
 
-> I'm Alex, a Grade [grade] IB student in Metro Vancouver, and I have ADHD.
+> I'm Alex, a Grade [grade] IB student at a high school in Metro Vancouver, and
+> I have ADHD.
 > Planning my day by hand took about 30 minutes and still fell apart when one
 > thing ran late, so I built Focus Guild. You jot down what you need to do in
 > one line each, and it turns that and the hours you actually have into an exact
@@ -124,7 +126,7 @@ pitch from a stranger. Every line is still true; it just doesn't hedge.
 > Built by a student with ADHD who was done spending 30 minutes planning a day
 > that fell apart by lunch.
 >
-> **Join the first guild: [10] spots, one week, honest feedback.**
+> **Free. Join the first guild: [10] spots, one week, honest feedback.**
 
 Short versions:
 - Poster: "Stop planning your day. Start it. Focus Guild: the planner that re-plans
@@ -158,7 +160,7 @@ Short versions:
 | Is this a medical or therapy app? | No. It's a planner. It was built by someone with ADHD, but it doesn't diagnose or treat anything. |
 | We don't promote products. | That's fine: I'm not asking you to promote it. I'm asking whether anyone would like to test it and tell me what's wrong with it. |
 | Why should we trust a student's app? | Fair question. It's been my own daily planner for months, and before anyone else saw it, it was tested on thousands of simulated weeks. But real people are the test I haven't passed yet, which is why I'm asking. |
-| What does it cost? | (Alex to confirm: free for testers.) |
+| What does it cost? | Nothing. It's free. |
 | What happens after the week? | They keep it if they want, or delete their account. I send a short summary of what I learned to anyone who'd like it. |
 | Does the school need to approve this? | Possibly; I'm happy to go through whatever process you use. |
 

@@ -19,11 +19,22 @@ the same rules.
    link and a one-page privacy note."
 5. **What it costs them**: "It's a week of use and five short questions."
 6. **The honest line**: "Nobody else has tried it yet."
-7. **Sign-off**: Alex's name, grade, "a high school in Metro Vancouver" (or the
-   school's name for `HOME` and `HS`), the website.
+7. **Sign-off**: Alex's name, grade, the website, and where he studies, by the
+   school rule below.
 8. **The opt-out line**, every first email and every follow-up:
    "If this isn't something you'd want to hear about, just say so and I won't
    write again."
+
+**The school rule** (Alex, 2026-12-15: "I don't see a point in including my
+school, but it varies depending on who I am sending it to"). By default, say
+"a high school in Metro Vancouver" and don't name the school. Name it only when
+it helps that reader:
+- `HOME` (people at his own school): name it, they know anyway.
+- `HS`, and Metro Vancouver staff (`LOCAL`, `CAMPUS`) where a nearby school
+  would make him easier to trust: the Drafter writes the default wording and
+  flags the draft "name your school here?" for Alex to decide.
+- Everyone else (other provinces and countries, online, national groups,
+  professionals): never.
 
 Plain text. No images, no attachments, no tracking pixels, at most one link (and
 none in the first email to a staff or institutional inbox: links in a cold email
@@ -38,7 +49,7 @@ the pitch kit, then cuts it to length.
 > Subject: A planning app I built for students like me, could you help me test it?
 >
 > Hi [name], [line about their program or the school]. I'm Alex, a Grade [grade]
-> IB student [at school], and I have ADHD. [story, two sentences]. I use it every
+> IB student [at school, by the school rule], and I have ADHD. [story, two sentences]. I use it every
 > day, but nobody else has tried it yet. Would you be willing to mention it to a
 > few students who find planning hard? It's a week of use and five short
 > questions. I have a one-page privacy note and a short description for parents,
@@ -48,7 +59,8 @@ the pitch kit, then cuts it to length.
 **`CLUB` and school clubs** (peer):
 > Subject: Could I show your club a planning app I built? 5 minutes
 >
-> Hi [club] team, [line about the club]. I'm Alex, [grade] at [school]. I have
+> Hi [club] team, [line about the club]. I'm Alex, a Grade [grade] IB student in
+> Metro Vancouver (by the school rule). I have
 > ADHD, and I built Focus Guild because planning my own day took half an hour and
 > still fell apart by lunch. [one line on what it does]. I need people to try to
 > break it. Could I have 5 minutes at a meeting, or could you share it in your
@@ -72,7 +84,7 @@ the pitch kit, then cuts it to length.
 > email? [sign-off] [opt-out]
 
 **`ONLINE`**: not an email. A post written to the community's own rules (r/IBO:
-say it's free, if confirmed, and that you made it; once a week at most). The
+say it's free and that you made it; once a week at most). The
 Drafter writes the post text and the rule it follows; Alex posts it himself.
 
 ## Follow-ups (three messages at most, then stop)

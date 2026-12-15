@@ -87,8 +87,8 @@ Today is 2026-12-15. BC schools close Dec 18 and reopen Jan 4, 2027.
 2. **This week, by email** (peers are around until exams end): the three
    student clubs in Wave 1 (SFU DNA, York ADHDers, UofT ADHD Students'
    Association). Run "Run an outreach batch" for them.
-3. **r/ADHD_college and r/IBO**: post texts drafted, posted by Alex. r/IBO needs
-   "free" confirmed first.
+3. **r/ADHD_college and r/IBO**: post texts drafted, posted by Alex (r/IBO: say
+   it's free and that you built it).
 4. **Jan 4–8**: Wave 2: LDS, ADHD Social Hub, UWaterloo NeuroMinds, Douglas
    NeuroKind, Island ADHD, the ACO coaches, and UBC PEARL Lab (advice on
    measuring whether it helps).
@@ -97,10 +97,10 @@ Today is 2026-12-15. BC schools close Dec 18 and reopen Jan 4, 2027.
 
 ## Open questions for Alex
 
-1. Is Focus Guild free for testers, and will it stay free? (Needed for r/IBO
-   and to answer "what does it cost?".)
-2. Your grade, how you want to sign emails (first name only, or full name), and
-   whether to name your school in emails to people outside it.
-3. Which link testers should get: the website, or wait for the iPhone app?
-4. Is it okay for the Drafter to save drafts straight into your Gmail (the
+Answered 2026-12-15: it's free; the school is named only when it helps that
+reader (the school rule in `04-email-playbook.md`).
+
+1. Your grade, and how you want to sign emails (first name only, or full name).
+2. Which link testers should get: the website, or wait for the iPhone app?
+3. Is it okay for the Drafter to save drafts straight into your Gmail (the
    default), or would you rather get them in a doc first?
