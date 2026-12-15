@@ -4,6 +4,15 @@ The living roadmap: what's done, what's open, in priority order. Current
 state and how to run everything: `FocusGuildInstructions.md` → "Current
 Build Phase". History with hours: `WORKLOG.md`.
 
+**Status 2026-12-15, outreach:** a cold-outreach system is on branch
+`claude/project-thread-bazeiq` (draft PR, docs and agent files only, no app
+code): `outreach-and-feedback/system/` (categories and scoring, finding more
+organizations, the pitch kit, the email playbook, handling replies, a lessons
+log every agent reads first) and four agents in `.claude/agents/outreach-*.md`
+(researcher, drafter, responder, retro). The live pipeline is a Google Sheet in
+the owner's Drive, "Focus Guild Outreach Tracker", with all 52 organizations
+scored (8 in Wave 1). No email has been sent; the owner sends every one himself.
+
 **Status 2026-12-05:** `main` moved again, at the owner's word ("you need to deploy
 the previous rounds of changes, with the new mascot and major bug fixes into the
 actual website first"). It is the branch `live-fix` (worktree

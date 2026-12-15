@@ -14,7 +14,8 @@
 5. `docs/PRIVACY_DATA_MAP.md`: what data the app keeps (the evidence behind
    `client/public/privacy.html`).
 6. `outreach-and-feedback/`: the outreach list, tester questions and anonymous
-   feedback summaries.
+   feedback summaries. `outreach-and-feedback/system/README.md` is the outreach
+   system (playbooks, lessons, and the agents in `.claude/agents/outreach-*.md`).
 7. `CHAT_CONTEXT.md`: the same picture written for Claude chats and the
    Focus Guild Project.
 

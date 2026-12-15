@@ -62,7 +62,9 @@ now, and cheers when you do it.
 1. **Feedback first** from students and people with ADHD, by working with local
    schools and ADHD/neurodivergence support organizations, locally and worldwide.
    Ask for testers and honest feedback, not promotion. The outreach list is the
-   "Focus Guild Outreach Tracker" sheet.
+   "Focus Guild Outreach Tracker" Google Sheet; how outreach is run (categories,
+   finding organizations, the pitch, emails, replies, lessons, four agents) is in
+   `outreach-and-feedback/system/README.md`.
 2. **Retention**: improve what keeps people coming back (gamification and more),
    guided by what testers actually do, especially whether they're still using it
    after a week.
