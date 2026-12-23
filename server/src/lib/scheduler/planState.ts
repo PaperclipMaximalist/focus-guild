@@ -39,6 +39,8 @@ export interface UserScheduleState {
    * counts as made in another zone.
    */
   planTz?: number;
+  /** The plan before the last drag or swap, for its Undo. In memory only: gone after a restart. */
+  undo?: { schedule: Schedule; report: SchedulerResult['feasibilityReport']; at: number };
 }
 
 const stateByUserId = new Map<string, UserScheduleState>();

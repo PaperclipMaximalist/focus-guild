@@ -35,6 +35,8 @@ import {
   type ReplanOptions,
   type UserConfig,
 } from '../lib/scheduler/index.js';
+import { dropBlock, swapOptions, swapQuest, type ForceContext } from '../lib/scheduler/force.js';
+import { EditRefused } from '../lib/scheduler/edits.js';
 import { computeEnergyTrace } from '../lib/scheduler/planner.js';
 import { getUserConfig, REST_LIMITS, restsFor } from '../lib/userConfig.js';
 import { blockToRow, rowToBlock } from '../lib/scheduler/persistence.js';
@@ -673,7 +675,12 @@ const EditSchema = z.object({
     }),
     z.object({ kind: z.literal('swap_blocks'), aId: z.string(), bId: z.string() }),
     // A drag to a new place in the order: before one block or after another.
-    z.object({ kind: z.literal('reorder_block'), blockId: z.string(), beforeId: z.string().optional(), afterId: z.string().optional() }),
+    // `hold`: keep it where it was dropped, pinned if the planner would move it on (lib/scheduler/force.ts).
+    z.object({ kind: z.literal('reorder_block'), blockId: z.string(), beforeId: z.string().optional(), afterId: z.string().optional(), hold: z.boolean().optional() }),
+    // Another quest in this block's place, pinned there; the two trade places.
+    z.object({ kind: z.literal('swap_quest'), blockId: z.string(), questId: z.string() }),
+    // Back to the plan as it was before the last drag or swap.
+    z.object({ kind: z.literal('undo_edit') }),
     z.object({ kind: z.literal('delete_block'), blockId: z.string() }),
     z.object({ kind: z.literal('pin_block'), blockId: z.string() }),
     z.object({ kind: z.literal('unpin_block'), blockId: z.string() }),
@@ -1071,19 +1078,6 @@ schedule.post('/:clerkId/edit', async (c) => {
       return err(c, 'EMPTY_SCHEDULE', 'There is no plan to change yet. Make a plan first.', 400);
     }
 
-    const edit: Edit = raw.kind === 'move_block'
-      ? { kind: 'move_block', blockId: raw.blockId, newStart: new Date(raw.newStart).getTime() }
-      : (raw as Edit);
-    try {
-      state.schedule = applyEdit(state.schedule, edit);
-    } catch (e) {
-      // An edit the plan can't take (contract 11): the reason, in words the
-      // Plan shows ("Can't move it past Team meeting."). Anything else is a fault.
-      const refusal = editRefusal(e);
-      if (refusal) return err(c, 'EDIT_REFUSED', refusal, 400);
-      throw e;
-    }
-
     // Re-flow around the new edit.
     const loaded = await loadQuestsForUser(user, tz);
     const now = Date.now();
@@ -1092,14 +1086,110 @@ schedule.post('/:clerkId/edit', async (c) => {
     // Swap stale calendar blocks for fresh ones; reflow keeps fixed blocks in place.
     const calendar = await fixedTimesFor(user, cfg);
     const worked = await workedFor(user.id, cfg, now, timingOf(body));
-    const result = replan([...state.schedule.filter((b) => !isCalendarBlock(b)), ...calendar], tasks, cfg, now, planOptions({}, worked));
+    const flow = (blocks: Schedule) => replan([...blocks.filter((b) => !isCalendarBlock(b)), ...calendar], tasks, cfg, now, planOptions({}, worked));
+
+    const before = state.schedule;
+    let result: SchedulerResult;
+    let outcome: EditOutcome | null = null;
+    try {
+      if (raw.kind === 'undo_edit') {
+        if (!state.undo) throw new EditRefused('There is nothing left to undo.');
+        // Exactly as it was, unless a quest changed since: then laid out again around what is true now.
+        const { schedule: was, report, at } = state.undo;
+        result = (await questsChangedSince(user.id, at)) ? flow(was) : { schedule: was, feasibilityReport: report };
+      } else if (raw.kind === 'swap_quest') {
+        const from = before.find((b) => b.id === raw.blockId)?.taskId ?? null;
+        result = flow(swapQuest(before, raw, forceContext(tasks, cfg, now, worked, timingOf(body))));
+        const next = result.schedule.find((b) => b.type === 'work' && b.taskId === from && b.start >= now);
+        outcome = { ...outcomeOf(result.schedule, raw.blockId, true, true), swappedOut: from ? { questId: from, start: next ? new Date(next.start).toISOString() : null } : null };
+      } else if (raw.kind === 'reorder_block' && raw.hold) {
+        const drop = dropBlock(before, raw, forceContext(tasks, cfg, now, worked, timingOf(body)), flow);
+        result = drop.result;
+        outcome = outcomeOf(result.schedule, raw.blockId, drop.pinned, drop.asked);
+      } else {
+        const edit: Edit = raw.kind === 'move_block'
+          ? { kind: 'move_block', blockId: raw.blockId, newStart: new Date(raw.newStart).getTime() }
+          : (raw as Edit);
+        result = flow(applyEdit(before, edit));
+      }
+    } catch (e) {
+      // An edit the plan can't take (contract 11): the reason, in words the
+      // Plan shows ("Can't move it past Team meeting."). Anything else is a fault.
+      const refusal = editRefusal(e);
+      if (refusal) return err(c, 'EDIT_REFUSED', refusal, 400);
+      throw e;
+    }
+    // Kept for one Undo; any other edit ends it.
+    state.undo = outcome ? { schedule: before, report: state.feasibilityReport, at: now } : undefined;
     state.schedule = result.schedule;
     state.feasibilityReport = finishReport(result.feasibilityReport, tasks, cfg, now);
     stamp(state, cfg, now);
     refreshInsights(state, loaded, tasks, cfg, now);
     await persistState(state, user.id, loaded, now);
-    return ok(c, await planPayload(state, user, cfg));
+    return ok(c, { ...(await planPayload(state, user, cfg)), ...(outcome ? { outcome } : {}) });
   });
+});
+
+/** What a drag or a swap came to, for the line the Plan says about it. */
+interface EditOutcome {
+  blockId: string;
+  /** Where the block is now; null when it is no longer on the plan. */
+  start: string | null;
+  /** It is pinned there. */
+  pinned: boolean;
+  /** False when the planner had to put it somewhere other than where it was dropped. */
+  asked: boolean;
+  /** A swap: the quest that was there, and when it comes next (null: nowhere yet). */
+  swappedOut?: { questId: string; start: string | null } | null;
+}
+
+function outcomeOf(plan: Schedule, blockId: string, pinned: boolean, asked: boolean): EditOutcome {
+  const at = plan.find((b) => b.id === blockId);
+  return { blockId, start: at ? new Date(at.start).toISOString() : null, pinned, asked };
+}
+
+function forceContext(tasks: ReturnType<typeof planTasks>, cfg: UserConfig, now: number, worked: readonly WorkedSpan[], timingQuestId?: string): ForceContext {
+  return {
+    tasks,
+    now,
+    ...(cfg.gapMin !== undefined ? { gapMin: cfg.gapMin } : {}),
+    ...(timingQuestId ? { timingQuestId } : {}),
+    worked: (b) => !!b.taskId && workedMinutesIn(worked, b.taskId, b.start, Math.min(b.end, now)) > 0,
+  };
+}
+
+// GET /schedule/:clerkId/swap-options?blockId=: the quests that could take
+// this block's place, for the Plan's Swap sheet. Reads only.
+schedule.get('/:clerkId/swap-options', async (c) => {
+  const user = c.get('user');
+  const blockId = c.req.query('blockId');
+  if (!blockId) return err(c, 'BAD_REQUEST', 'Pick a block on the Plan to swap.');
+  const tz = rememberTz(user.id, tzHint(c, c.req.query('tz')));
+  const state = getState(user.id);
+  await hydrateIfCold(state, user.id, tz);
+  const loaded = await loadQuestsForUser(user, tz);
+  const now = Date.now();
+  const cfg = await configForUser(user, tz);
+  const timing = timingOf({ timingQuestId: c.req.query('timing') });
+  try {
+    const tasks = planTasks(loaded, state, cfg, now);
+    const options = swapOptions(state.schedule, blockId, forceContext(tasks, cfg, now, [], timing));
+    // A step without a deadline of its own has its quest's: the date the planner goes by.
+    const due = new Map(tasks.map((t) => [t.id, t.undated ? null : new Date(t.deadline).toISOString()]));
+    const quests = new Map((await blockQuests(user.id, options.map((o) => ({ taskId: o.questId })))).map((q) => [q.id, q]));
+    return ok(c, {
+      options: options.flatMap((o) => {
+        const q = quests.get(o.questId);
+        return q
+          ? [{ ...o, plannedAt: o.plannedAt === null ? null : new Date(o.plannedAt).toISOString(), title: q.title, parentTitle: q.parentTitle, category: q.category, deadline: due.get(o.questId) ?? null }]
+          : [];
+      }),
+    });
+  } catch (e) {
+    const refusal = editRefusal(e);
+    if (refusal) return err(c, 'EDIT_REFUSED', refusal, 400);
+    throw e;
+  }
 });
 
 /**

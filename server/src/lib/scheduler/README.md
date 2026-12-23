@@ -186,6 +186,17 @@ a long fixed block, deadlines, triage, pins and routines. The three labs run
 `defaultConfig()` and so do **not** grade this mode; `fill.test.ts` does,
 including a randomised day of replans, finishes and drags.
 
+**Held by hand** (`force.ts`, 2026-12-23). The planner's own passes (taking
+turns, steps in order) used to move about a third of drops somewhere else.
+`reorder_block` with `hold: true`, which is what the Plan's drag sends, lays
+the day out in the new order as before and checks that the block ended up
+beside the quest it was dropped next to. If not, it is pinned at the time it
+was dropped, unless that would leave a deadline shorter of time than it was;
+the answer's `outcome` says which of these happened. `swap_quest` puts another
+quest in a block's place, pinned, and gives the displaced one the other's next
+place. `undo_edit` puts back the plan as it was before the last of these (kept
+in memory, so not after a server restart).
+
 ## Tuning
 
 Eight `ScoreWeights` knobs (see `config.ts: DEFAULT_SCORE_WEIGHTS`),
