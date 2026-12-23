@@ -5,6 +5,7 @@
  *   node scripts/render-intro.mjs --out intro.mp4 --audio ../design/intro/out/film.wav
  *     --size 1920x1080   --fps 30   --tabs 3   --quest "Reply to the wizard"
  *     --from 0 --to 178.8   only a part
+ *     --parts dir           keep the pieces there, and carry on from them if stopped
  *     --check               no video: look at the words every fifth of a second and
  *                           report any that are cut off, covered or too quick to read
  *
@@ -13,7 +14,7 @@
  */
 
 import { spawn } from 'node:child_process';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -88,8 +89,11 @@ const total = Math.round((to - from) * fps);
 // Many short pieces, handed to whichever tab is free, so no tab sits idle at the end.
 const piece = Math.ceil(total / Math.max(tabs, Math.min(24, Math.ceil(total / 60))));
 const jobs = Array.from({ length: Math.ceil(total / piece) }, (_, i) => [i, i * piece, Math.min(total, (i + 1) * piece)]);
-const dir = join(tmpdir(), `intro-${process.pid}`);
+// With --parts the pieces are kept, and a render that was cut short carries on from them.
+const keep = arg('parts');
+const dir = keep ? resolve(keep) : join(tmpdir(), `intro-${process.pid}`);
 mkdirSync(dir, { recursive: true });
+const name = (n) => `${String(n).padStart(3, '0')}.mp4`;
 const started = Date.now();
 let made = 0;
 const found = [];
@@ -98,6 +102,7 @@ await Promise.all(Array.from({ length: tabs }, async () => {
   const page = await open();
   for (let job = jobs.shift(); job; job = jobs.shift()) {
     const [n, a, b] = job;
+    if (keep && existsSync(join(dir, name(n)))) continue;
     if (check) {
       for (let i = a; i < b; i += 1) {
         const t = from + i / fps;
@@ -105,7 +110,7 @@ await Promise.all(Array.from({ length: tabs }, async () => {
       }
       continue;
     }
-    const enc = run('ffmpeg', ['-v', 'error', '-y', '-f', 'image2pipe', '-c:v', 'mjpeg', '-framerate', String(fps), '-i', '-', '-c:v', 'libx264', '-preset', 'medium', '-threads', '2', '-crf', crf, '-maxrate', '12M', '-bufsize', '18M', '-pix_fmt', 'yuv420p', '-color_range', 'tv', '-vf', 'scale=in_range=pc:out_range=tv:out_color_matrix=bt709', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', join(dir, `${String(n).padStart(3, '0')}.mp4`)], 'pipe');
+    const enc = run('ffmpeg', ['-v', 'error', '-y', '-f', 'image2pipe', '-c:v', 'mjpeg', '-framerate', String(fps), '-i', '-', '-c:v', 'libx264', '-preset', 'medium', '-threads', '2', '-crf', crf, '-maxrate', '12M', '-bufsize', '18M', '-pix_fmt', 'yuv420p', '-color_range', 'tv', '-vf', 'scale=in_range=pc:out_range=tv:out_color_matrix=bt709', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', join(dir, `making-${name(n)}`)], 'pipe');
     for (let i = a; i < b; i += 1) {
       const jpeg = Buffer.from(await page.evaluate((t) => window.frame(t), from + i / fps), 'base64');
       if (!enc.stdin.write(jpeg)) await new Promise((ok) => enc.stdin.once('drain', ok));
@@ -114,6 +119,7 @@ await Promise.all(Array.from({ length: tabs }, async () => {
     }
     enc.stdin.end();
     await enc.done;
+    renameSync(join(dir, `making-${name(n)}`), join(dir, name(n)));
   }
 }));
 await browser.close();
@@ -145,10 +151,10 @@ if (check) {
   }
   console.log(`${width}x${height}: ${found.length} moments, ${bad} problems`);
 } else {
-  const pieces = Array.from({ length: Math.ceil(total / piece) }, (_, i) => `file '${String(i).padStart(3, '0')}.mp4'`);
+  const pieces = Array.from({ length: Math.ceil(total / piece) }, (_, i) => `file '${name(i)}'`);
   writeFileSync(join(dir, 'list.txt'), pieces.join('\n'));
   await run('ffmpeg', ['-v', 'error', '-y', '-f', 'concat', '-i', join(dir, 'list.txt'), ...(audio ? ['-ss', String(from), '-t', String(to - from), '-i', audio, '-c:a', 'aac', '-b:a', '224k', '-shortest'] : []), '-c:v', 'copy', '-movflags', '+faststart', out]).done;
   console.log(`${out}: ${total} frames in ${Math.round((Date.now() - started) / 1000)} s`);
 }
-rmSync(dir, { recursive: true, force: true });
+if (!keep) rmSync(dir, { recursive: true, force: true });
 process.exit(0);
