@@ -81,17 +81,21 @@ describe('pickAtRandom', () => {
 describe('what the Plan says', () => {
   const now = new Date(2026, 11, 23, 10, 0);
   const at = (h: number, m = 0, day = 23) => new Date(2026, 11, day, h, m).toISOString();
+  const nameOf = (id: string) => `quest ${id}`;
   const o = { blockId: 'b', start: at(14, 5), pinned: false, asked: true };
 
   it('after a drop', () => {
-    expect(dropText('Chemistry', at(11), o, now).title).toMatch(/^Chemistry moved to 2:05/);
-    expect(dropText('Chemistry', at(11), o, now).sub).toBeUndefined();
-    expect(dropText('Chemistry', at(11), { ...o, pinned: true }, now).sub).toBe('Pinned there, so a re-plan leaves it.');
-    expect(dropText('Chemistry', at(11), { ...o, pinned: true, asked: false }, now).sub).toMatch(/changed places/);
+    expect(dropText('Chemistry', at(11), o, nameOf, now).title).toMatch(/^Chemistry moved to 2:05/);
+    expect(dropText('Chemistry', at(11), o, nameOf, now).sub).toBeUndefined();
+    expect(dropText('Chemistry', at(11), { ...o, pinned: true }, nameOf, now).sub).toBe('Pinned there, so a re-plan leaves it.');
+    expect(dropText('Chemistry', at(11), { ...o, pinned: true, asked: false }, nameOf, now).sub).toMatch(/changed places/);
+  });
+  it('names the pinned quest that made way', () => {
+    expect(dropText('Chemistry', at(11), { ...o, pinned: true, pushed: { questId: 'q', start: at(14, 40) } }, nameOf, now).sub).toMatch(/quest q, pinned too, makes way and starts at 2:40/);
   });
   it('after a drop that could not be held: never that it moved', () => {
-    expect(dropText('Chemistry', at(14, 5), { ...o, asked: false }, now).title).toMatch(/^Chemistry stays at 2:05/);
-    expect(dropText('Chemistry', at(11), { ...o, asked: false }, now).title).toMatch(/^Chemistry went to 2:05/);
+    expect(dropText('Chemistry', at(14, 5), { ...o, asked: false }, nameOf, now).title).toMatch(/^Chemistry stays at 2:05/);
+    expect(dropText('Chemistry', at(11), { ...o, asked: false }, nameOf, now).title).toMatch(/^Chemistry went to 2:05/);
   });
   it('after a swap, with where the other quest went, or how short it is now', () => {
     const s = { ...o, pinned: true, swappedOut: { questId: 'y', start: at(15, 35) } };

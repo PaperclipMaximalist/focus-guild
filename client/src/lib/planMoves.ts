@@ -104,14 +104,15 @@ function when(at: string, now: Date): string {
   return text.startsWith('today') ? clock(at) : text;
 }
 
-/** What the Plan says after a drop. `from` is when the block started before it. */
-export function dropText(title: string, from: string, o: EditOutcome, now: Date = new Date()): { title: string; sub?: string } {
+/** What the Plan says after a drop. `from` is when the block started before it; `nameOf` names a quest by id. */
+export function dropText(title: string, from: string, o: EditOutcome, nameOf: (questId: string) => string, now: Date = new Date()): { title: string; sub?: string } {
   if (!o.start) return { title: `${title} moved` };
   const at = when(o.start, now);
   if (!o.asked && !o.pinned) {
     const stayed = new Date(o.start).getTime() === new Date(from).getTime();
     return { title: stayed ? `${title} stays at ${at}` : `${title} went to ${at}`, sub: 'There was no room for it where you dropped it.' };
   }
+  if (o.pushed) return { title: `${title} moved to ${at}`, sub: `Pinned there. ${nameOf(o.pushed.questId)}, pinned too, makes way and starts at ${when(o.pushed.start, now)}.` };
   if (!o.pinned) return { title: `${title} moved to ${at}` };
   return { title: `${title} moved to ${at}`, sub: o.asked ? 'Pinned there, so a re-plan leaves it.' : 'Pinned there. Quests around it changed places.' };
 }

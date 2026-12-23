@@ -89,6 +89,19 @@ describe('dropBlock', () => {
     expect(held[0]!.start).toBeLessThan(last.start);
   });
 
+  it('has a pinned block make way when there is no room ahead of it, and says which', () => {
+    const { schedule } = plan();
+    const w = today(schedule);
+    // Pinned right behind what is on now, itself pinned: nothing fits between them.
+    const pinned = schedule.map((b) => (b.id === w[0]!.id || (isWork(b) && b.start <= NOW && b.end > NOW) ? { ...b, locked: true } : b));
+    const other = w.find((b) => b.taskId !== w[0]!.taskId && b.start > w[0]!.end)!;
+    const r = dropBlock(pinned, { blockId: other.id, beforeId: w[0]!.id }, ctx(), again);
+    expect(r).toMatchObject({ asked: true, pinned: true, pushed: { taskId: w[0]!.taskId, locked: true } });
+    expect(r.pushed!.start).toBeGreaterThan(w[0]!.start);
+    expect(beside(r.result.schedule, other.taskId!, w[0]!.taskId!)).toBe(true);
+    expect(overlaps(r.result.schedule)).toBe(false);
+  });
+
   it('refuses a block that is gone', () => {
     const { schedule } = plan();
     expect(() => dropBlock(schedule, { blockId: 'nope', afterId: today(schedule)[0]!.id }, ctx(), again)).toThrow(EditRefused);

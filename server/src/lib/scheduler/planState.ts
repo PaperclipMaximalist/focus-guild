@@ -40,7 +40,7 @@ export interface UserScheduleState {
    */
   planTz?: number;
   /** The plan before the last drag or swap, for its Undo. In memory only: gone after a restart. */
-  undo?: { schedule: Schedule; report: SchedulerResult['feasibilityReport']; at: number };
+  undo?: { schedule: Schedule; report: SchedulerResult['feasibilityReport']; at: number; /** What the move made of it: once the plan is another one, Undo lays the old one out again. */ made: Schedule };
 }
 
 const stateByUserId = new Map<string, UserScheduleState>();

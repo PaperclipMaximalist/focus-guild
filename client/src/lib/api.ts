@@ -1185,6 +1185,8 @@ export interface EditOutcome {
   asked: boolean;
   /** A swap: the quest that was there, and when it comes next (null: no time yet). */
   swappedOut?: { questId: string; start: string | null } | null;
+  /** A drag: the pinned quest it was dropped before, which made way for it. */
+  pushed?: { questId: string; start: string };
 }
 
 /** A quest that could take a block's place (GET /schedule/:id/swap-options). */

@@ -192,7 +192,8 @@ turns, steps in order) used to move about a third of drops somewhere else.
 the day out in the new order as before and checks that the block ended up
 beside the quest it was dropped next to. If not, it is pinned at the time it
 was dropped, unless that would leave a deadline shorter of time than it was;
-the answer's `outcome` says which of these happened. `swap_quest` puts another
+the answer's `outcome` says which of these happened. Dropped right before a
+pinned block with no room ahead of it, the pinned one makes way and stays pinned. `swap_quest` puts another
 quest in a block's place, pinned, and gives the displaced one the other's next
 place. `undo_edit` puts back the plan as it was before the last of these (kept
 in memory, so not after a server restart).

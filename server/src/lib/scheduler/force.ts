@@ -30,6 +30,8 @@ const LEAST_MIN = 15;
 const LEAST_NOW_MIN = 25;
 /** A swap that would leave less than this of the quest behind takes it all. */
 const CRUMB_MIN = 10;
+/** A neighbour's sitting this close to where it was still counts as the one dropped beside. */
+const NEAR_MS = 90 * MIN_MS;
 
 export type Replan = (blocks: Schedule) => SchedulerResult;
 
@@ -70,15 +72,19 @@ function swapTarget(schedule: Schedule, blockId: string, ctx: ForceContext): Blo
 
 // ─── Drag ────────────────────────────────────────────────────────────────────
 
-/** Does the moved block's quest sit right beside the one it was dropped next to? */
+/**
+ * Is the moved block itself right beside the block it was dropped next to?
+ * By block, not by quest: a quest may have several sittings in a day, and
+ * landing beside a later one is not what was asked. The planner may hand the
+ * neighbour's sitting to another block of the same quest at about that time.
+ */
 function landed(schedule: Schedule, moved: Block, anchor: Block, before: boolean, now: number): boolean {
   const ahead = schedule.filter((b) => isWork(b) && b.end > now).sort((a, b) => a.start - b.start);
-  return ahead.some((b, i) => {
-    const next = ahead[i + 1];
-    if (!next) return false;
-    const [first, second] = before ? [moved, anchor] : [anchor, moved];
-    return b.taskId === first.taskId && next.taskId === second.taskId;
-  });
+  const i = ahead.findIndex((b) => b.id === moved.id && b.taskId === moved.taskId);
+  const by = i < 0 ? undefined : ahead[before ? i + 1 : i - 1];
+  if (!by || by.taskId !== anchor.taskId) return false;
+  if (by.id === anchor.id) return true;
+  return !anchor.locked && Math.abs(by.start - anchor.start) <= NEAR_MS;
 }
 
 export function dropBlock(
@@ -86,7 +92,7 @@ export function dropBlock(
   edit: { blockId: string; beforeId?: string; afterId?: string },
   ctx: ForceContext,
   replan: Replan,
-): { result: SchedulerResult; pinned: boolean; asked: boolean } {
+): { result: SchedulerResult; pinned: boolean; asked: boolean; pushed?: Block } {
   const { now } = ctx;
   const moved = schedule.find((b) => b.id === edit.blockId);
   const anchor = schedule.find((b) => b.id === (edit.beforeId ?? edit.afterId));
@@ -130,6 +136,19 @@ export function dropBlock(
     if (landed(r.schedule, moved, anchor, before, now)) return { result: r, pinned: true, asked: true };
     // The time it was dropped at, on the right side of where it was, though other quests took the places beside it.
     if (anchor.start > moved.start ? start > moved.start : start < moved.start) near ??= r;
+  }
+  // Dropped right before a pinned block with no room ahead of it: that block makes way, and stays pinned.
+  if (before && anchor.locked && anchor.start > now) {
+    const start = anchor.start;
+    const next = { ...anchor, start: start + len + gap, end: start + len + gap + lengthOf(anchor) };
+    if (!holds.some((h) => h.id !== anchor.id && h.start < next.end && start < h.end)) {
+      const r = replan(free
+        .map((b) => (b.id === anchor.id ? next : b.id === moved.id ? { ...b, start, end: start + len, locked: true } : b))
+        .sort((a, b) => a.start - b.start));
+      if (shortBy(r) <= short && landed(r.schedule, moved, anchor, before, now)) {
+        return { result: r, pinned: true, asked: true, pushed: r.schedule.find((b) => b.id === anchor.id) ?? next };
+      }
+    }
   }
   if (near) return { result: near, pinned: true, asked: false };
   if (!plain) throw refusal!;

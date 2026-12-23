@@ -174,6 +174,13 @@ describe('a held drag', () => {
     expect(flat(back.body.data)).toEqual(flat(before));
   });
 
+  it('Undo after another edit has nothing to give back', async () => {
+    const [a, , , d] = ahead(await planned());
+    await edit({ kind: 'reorder_block', hold: true, blockId: d!.id, beforeId: a!.id });
+    await edit({ kind: 'pin_block', blockId: a!.id });
+    expect((await edit({ kind: 'undo_edit' })).status).toBe(400);
+  });
+
   it('without `hold`, a reorder answers as it always did: no outcome', async () => {
     const [a, b] = ahead(await planned());
     const r = await edit({ kind: 'reorder_block', blockId: b!.id, beforeId: a!.id });

@@ -22,7 +22,8 @@ export function usePlanMoves({ blocks, statusOf, titleOf }: {
   titleOf: (b: ScheduleBlock) => string;
 }) {
   const moveByHand = useScheduleStore((s) => s.moveByHand);
-  const pushToast = useToastStore((s) => s.push);
+  const push = useToastStore((s) => s.push);
+  const dismiss = useToastStore((s) => s.dismiss);
   const [landedId, setLandedId] = useState<string | null>(null);
   const [swapping, setSwapping] = useState<ScheduleBlock | null>(null);
   const timer = useRef<number | undefined>(undefined);
@@ -33,6 +34,28 @@ export function usePlanMoves({ blocks, statusOf, titleOf }: {
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => setLandedId(null), LANDED_MS);
   }, []);
+
+  // One notice at a time: Undo takes back the last move only, so an older one's must not stay up.
+  const said = useRef<number | null>(null);
+  const hush = useCallback(() => {
+    if (said.current !== null) dismiss(said.current);
+    said.current = null;
+  }, [dismiss]);
+  const pushToast = useCallback((t: Parameters<typeof push>[0]) => {
+    hush();
+    said.current = push(t);
+  }, [hush, push]);
+
+  /** Open the Swap sheet; the last move's notice would lie over its list on a phone. */
+  const openSwap = useCallback((block: ScheduleBlock) => {
+    hush();
+    setSwapping(block);
+  }, [hush]);
+
+  const nameOf = useCallback((questId: string) => {
+    const b = useScheduleStore.getState().schedule.find((x) => x.taskId === questId);
+    return b ? titleOf(b) : 'Another quest';
+  }, [titleOf]);
 
   const undo = useCallback(() => {
     void moveByHand({ kind: 'undo_edit' }).then(({ message }) => {
@@ -50,9 +73,9 @@ export function usePlanMoves({ blocks, statusOf, titleOf }: {
       return null;
     }
     land(outcome.blockId);
-    pushToast({ icon: ArrowDownUp, ...dropText(title, block.start, outcome), variant: 'xp', action: { label: 'Undo', run: undo } });
+    pushToast({ icon: ArrowDownUp, ...dropText(title, block.start, outcome, nameOf), variant: 'xp', action: { label: 'Undo', run: undo } });
     return outcome.blockId;
-  }, [blocks, titleOf, moveByHand, pushToast, land, undo]);
+  }, [blocks, titleOf, nameOf, moveByHand, pushToast, land, undo]);
 
   const { listRef, cardRef, drag, begin, isDragClick } = usePlanDrag(send);
 
@@ -81,5 +104,5 @@ export function usePlanMoves({ blocks, statusOf, titleOf }: {
   const beside = drag?.target ? blocks.find((b) => b.id === drag.target!.beside) : undefined;
   const where = beside ? `${drag!.target!.side === 'after' ? 'After' : 'Before'} ${titleOf(beside)}` : 'Its place now';
 
-  return { listRef, cardRef, drag, where, begin, isDragClick, step, landedId, swapping, setSwapping, swap };
+  return { listRef, cardRef, drag, where, begin, isDragClick, step, landedId, swapping, openSwap, closeSwap: () => setSwapping(null), swap };
 }

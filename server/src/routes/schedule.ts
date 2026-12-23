@@ -1094,9 +1094,9 @@ schedule.post('/:clerkId/edit', async (c) => {
     try {
       if (raw.kind === 'undo_edit') {
         if (!state.undo) throw new EditRefused('There is nothing left to undo.');
-        // Exactly as it was, unless a quest changed since: then laid out again around what is true now.
-        const { schedule: was, report, at } = state.undo;
-        result = (await questsChangedSince(user.id, at)) ? flow(was) : { schedule: was, feasibilityReport: report };
+        // Exactly as it was, unless a quest or the plan changed since: then laid out again around what is true now.
+        const { schedule: was, report, at, made } = state.undo;
+        result = before !== made || (await questsChangedSince(user.id, at)) ? flow(was) : { schedule: was, feasibilityReport: report };
       } else if (raw.kind === 'swap_quest') {
         const from = before.find((b) => b.id === raw.blockId)?.taskId ?? null;
         result = flow(swapQuest(before, raw, forceContext(tasks, cfg, now, worked, timingOf(body))));
@@ -1105,7 +1105,10 @@ schedule.post('/:clerkId/edit', async (c) => {
       } else if (raw.kind === 'reorder_block' && raw.hold) {
         const drop = dropBlock(before, raw, forceContext(tasks, cfg, now, worked, timingOf(body)), flow);
         result = drop.result;
-        outcome = outcomeOf(result.schedule, raw.blockId, drop.pinned, drop.asked);
+        outcome = {
+          ...outcomeOf(result.schedule, raw.blockId, drop.pinned, drop.asked),
+          ...(drop.pushed?.taskId ? { pushed: { questId: drop.pushed.taskId, start: new Date(drop.pushed.start).toISOString() } } : {}),
+        };
       } else {
         const edit: Edit = raw.kind === 'move_block'
           ? { kind: 'move_block', blockId: raw.blockId, newStart: new Date(raw.newStart).getTime() }
@@ -1120,7 +1123,7 @@ schedule.post('/:clerkId/edit', async (c) => {
       throw e;
     }
     // Kept for one Undo; any other edit ends it.
-    state.undo = outcome ? { schedule: before, report: state.feasibilityReport, at: now } : undefined;
+    state.undo = outcome ? { schedule: before, report: state.feasibilityReport, at: now, made: result.schedule } : undefined;
     state.schedule = result.schedule;
     state.feasibilityReport = finishReport(result.feasibilityReport, tasks, cfg, now);
     stamp(state, cfg, now);
@@ -1141,6 +1144,8 @@ interface EditOutcome {
   asked: boolean;
   /** A swap: the quest that was there, and when it comes next (null: nowhere yet). */
   swappedOut?: { questId: string; start: string | null } | null;
+  /** A drag: the pinned block it was dropped before, which made way for it. */
+  pushed?: { questId: string; start: string };
 }
 
 function outcomeOf(plan: Schedule, blockId: string, pinned: boolean, asked: boolean): EditOutcome {
