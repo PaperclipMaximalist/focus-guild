@@ -80,7 +80,7 @@ export function Intro({ onClose }: { onClose: () => void }) {
             />
             <button type="submit" className="intro-go">Begin</button>
           </div>
-          <p className="mt-4 text-sm">Two minutes, best with sound. What you type stays on this device.</p>
+          <p className="mt-4 text-sm">Three minutes, best with sound. What you type stays on this device.</p>
           <button type="button" onClick={onClose} className="intro-skip mt-5">Skip to sign in</button>
         </form>
       )}

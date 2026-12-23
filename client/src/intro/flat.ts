@@ -1,20 +1,22 @@
 /**
- * The first world: ink on dark paper, no depth and no colour. A student, a
- * list that will not stop growing, a day stacked up by hand and knocked over.
- * The only colour is the crystal at the end, because it is not from here.
+ * The first world: pencil on paper, no depth and no colour. A student, a list
+ * that will not stop growing, a day stacked up by hand and knocked over, and a
+ * head on a laptop. The only colour is what leaks out of the laptop, because
+ * it is not from here.
  *
  * Drawn in a 1600 by 900 space with a camera, so a phone held upright sees a
- * narrower slice of the same drawing. Lines are redrawn a little differently
- * eight times a second, the way hand-drawn film boils.
+ * narrower slice of the same drawing. Every line is gone over twice and drawn
+ * a little differently eight times a second, the way hand-drawn film boils.
  */
 
 import { CUE, SAMPLE_QUEST } from './timeline';
-import { clamp, inCubic, inOut, mix, outBack, outCubic, ramp, rnd, smooth, TAU } from './ease';
+import { inCubic, inOut, mix, outBack, outCubic, ramp, rnd, smooth, TAU } from './ease';
 
-const PAPER = '#120E26';
-const INK = '#D6CDF8';
-const DIM = '#7A70AE';
-const FILL = '#1B1636';
+const PAPER = '#F1E7D5';
+const INK = '#2B2537';
+const DIM = '#8D8391';
+const FILL = '#F8F1E3';
+const PINK = '#F0579F';
 const HAND = '"Patrick Hand", "Atkinson Hyperlegible Next Variable", sans-serif';
 
 type Ctx = CanvasRenderingContext2D;
@@ -42,13 +44,14 @@ const DAY = [
 const FLOOR = 790;
 const BLOCK_H = 62;
 const TOWER_X = 960;
-const HEAP = { x: 905, y: 700 };
+/** The middle of the laptop's lid. */
+const LID = { x: 800, y: 440 };
 
 /** Where the light breaks through, as a share of the frame (0 to 1, from the top left). */
 export function tearPoint(W: number, H: number): [number, number] {
   const v = viewAt(CUE.tear);
   const s = scaleOf(v, W, H);
-  return [0.5 + ((HEAP.x - v.x) * s) / W, 0.5 + ((HEAP.y - v.y) * s) / H];
+  return [0.5 + ((LID.x - v.x) * s) / W, 0.5 + ((LID.y - v.y) * s) / H];
 }
 
 function scaleOf(v: View, W: number, H: number): number {
@@ -68,16 +71,18 @@ function viewAt(t: number): View {
     const follow = smooth(ramp(t, CUE.list + 0.4, CUE.list + 1.8));
     return mixView(push, { x: 800, y: Math.max(430, 560 + len - 260), wide: 980, tall: 620 }, follow);
   }
-  const wide: View = { x: 830, y: 470, wide: 1330, tall: 960 };
+  // Room under it for what he is saying.
+  const wide: View = { x: 830, y: 512, wide: 1500, tall: 960 };
   if (t < CUE.rubble) {
     const lean = smooth(ramp(t, CUE.topple - 1.8, CUE.topple));
     const shake = t > CUE.topple ? Math.exp(-((t - CUE.topple - 0.5) ** 2) * 5) * 9 : 0;
-    const v = mixView(wide, { x: 850, y: 474, wide: 1250, tall: 960 }, lean);
+    const v = mixView(wide, { x: 850, y: 520, wide: 1430, tall: 960 }, lean);
     return { ...v, x: v.x + Math.sin(t * 71) * shake, y: v.y + Math.cos(t * 59) * shake };
   }
-  const far: View = { x: 800, y: 560, wide: 1650, tall: 900 };
-  const near: View = { x: HEAP.x - 40, y: 640, wide: 760, tall: 560 };
-  return mixView(far, near, inOut(ramp(t, CUE.rubble + 0.6, CUE.tear)));
+  if (t < CUE.laptop) return mixView({ x: 800, y: 560, wide: 1650, tall: 900 }, { x: 760, y: 610, wide: 1240, tall: 760 }, inOut(ramp(t, CUE.rubble + 0.3, CUE.laptop + 0.6)));
+  const v = mixView({ ...DESK, wide: 1160, tall: 800 }, { x: LID.x, y: 420, wide: 760, tall: 560 }, inOut(ramp(t, CUE.laptop + 0.4, CUE.tear)));
+  const thump = [CUE.bang, CUE.crack].reduce((a, b) => a + (t > b ? Math.exp(-(t - b) * 9) : 0), 0) * 13;
+  return { ...v, x: v.x + Math.sin(t * 71) * thump * 0.4, y: v.y + Math.cos(t * 59) * thump };
 }
 
 function pen(ctx: Ctx, w: number, color = INK) {
@@ -90,11 +95,23 @@ function pen(ctx: Ctx, w: number, color = INK) {
 /** A hand-drawn line through points; `k` draws only the first part of it. */
 function ink(ctx: Ctx, pts: readonly (readonly [number, number])[], boil: number, seed: number, k = 1) {
   if (k <= 0) return;
+  const full = ctx.lineWidth, alpha = ctx.globalAlpha;
+  ctx.lineWidth = full * 0.8;
+  ctx.globalAlpha = alpha * 0.92;
+  trace(ctx, pts, boil, seed, k, 3.2);
+  ctx.lineWidth = full * 0.45;
+  ctx.globalAlpha = alpha * 0.5;
+  trace(ctx, pts, boil + 41, seed + 5, k, 8);
+  ctx.lineWidth = full;
+  ctx.globalAlpha = alpha;
+}
+
+function trace(ctx: Ctx, pts: readonly (readonly [number, number])[], boil: number, seed: number, k: number, loose: number) {
   const last = (pts.length - 1) * k;
   ctx.beginPath();
   for (let i = 0; i <= Math.ceil(last); i += 1) {
     const a = pts[Math.min(i, pts.length - 1)];
-    const j = (n: number) => (rnd(seed + i * 3.7 + n, boil) - 0.5) * 3.2;
+    const j = (n: number) => (rnd(seed + i * 3.7 + n, boil) - 0.5) * loose;
     let x = a[0], y = a[1];
     if (i > last) {
       const b = pts[i - 1];
@@ -108,6 +125,24 @@ function ink(ctx: Ctx, pts: readonly (readonly [number, number])[], boil: number
     }
   }
   ctx.stroke();
+}
+
+/** Shade put down in strokes, inside a shape. */
+function hatch(ctx: Ctx, shape: Path2D, x0: number, y0: number, x1: number, y1: number, gap: number, boil: number, seed: number, alpha = 0.5) {
+  ctx.save();
+  ctx.clip(shape);
+  ctx.globalAlpha *= alpha;
+  ctx.lineWidth = 2.6;
+  ctx.strokeStyle = INK;
+  const h = y1 - y0;
+  ctx.beginPath();
+  for (let x = x0 - h * 0.7, i = 0; x < x1; x += gap, i += 1) {
+    const a = (rnd(seed + i, boil) - 0.5) * 7, b = (rnd(seed + i + 90, boil) - 0.5) * 7;
+    ctx.moveTo(x + a, y1 + b);
+    ctx.lineTo(x + h * 0.7 + b, y0 + a);
+  }
+  ctx.stroke();
+  ctx.restore();
 }
 
 function box(ctx: Ctx, x: number, y: number, w: number, h: number, boil: number, seed: number, k = 1, fill: string | null = FILL) {
@@ -133,23 +168,26 @@ export function student(ctx: Ctx, x: number, y: number, s: number, boil: number,
   pen(ctx, 6 / s ** 0.5);
   ctx.fillStyle = FILL;
   ctx.fill(BODY);
+  hatch(ctx, BODY, 300, 270, 380, 440, 11, boil, 400, 0.55);
+  hatch(ctx, BODY, 130, 390, 330, 440, 16, boil, 430, 0.3);
   ctx.stroke(BODY);
+  trace(ctx, [[192, 272], [156, 312], [140, 366], [133, 438]], boil, 440, 1, 9);
   // The hoodie's strings and pocket.
   ink(ctx, [[232, 292], [228, 340]], boil, 31);
   ink(ctx, [[282, 292], [288, 336]], boil, 32);
   ink(ctx, [[196, 440], [206, 384], [306, 384], [318, 440]], boil, 33);
   ctx.translate(0, mood === 'down' ? 26 : 0);
   ctx.fill(HOOD);
+  hatch(ctx, HOOD, 318, 60, 392, 280, 11, boil, 460, 0.6);
+  hatch(ctx, HOOD, 150, 246, 360, 292, 14, boil, 480, 0.35);
   ctx.stroke(HOOD);
-  ctx.fillStyle = '#0B0819';
+  trace(ctx, [[214, 60], [178, 78], [150, 116], [134, 168], [132, 214]], boil, 490, 1, 9);
+  ctx.fillStyle = INK;
   ctx.fill(FACE);
   ctx.lineWidth = 4;
   ctx.stroke(FACE);
-  // Hatching on the far side of the hood.
-  pen(ctx, 3, DIM);
-  for (let i = 0; i < 6; i += 1) ink(ctx, [[352 + i * 4, 118 + i * 24], [366 + i * 2, 150 + i * 22]], boil, 40 + i);
-  ctx.fillStyle = light > 0 ? '#FFD3EA' : INK;
-  pen(ctx, 7, light > 0 ? '#FFD3EA' : INK);
+  ctx.fillStyle = light > 0 ? '#FFC2DE' : FILL;
+  pen(ctx, 7, light > 0 ? '#FFC2DE' : FILL);
   const dy = 196;
   if (mood === 'down') {
     ink(ctx, [[204, dy + 14], [220, dy + 20], [236, dy + 14]], boil, 50);
@@ -185,12 +223,13 @@ function words(ctx: Ctx, text: string, x: number, y: number, size: number, color
   ctx.fillText(text, x, y);
 }
 
-function desk(ctx: Ctx, t: number, boil: number, quest: string) {
+/** His room, drawn in as `t` goes from 0 to 2. */
+function room(ctx: Ctx, t: number, boil: number, who: () => void) {
   const d = (a: number, b: number) => ramp(t, a, b);
   // Lamp light: a cone of hatching, the only shade in the room.
   ctx.save();
-  ctx.globalAlpha = 0.09 * d(1.2, 2.2);
-  ctx.fillStyle = INK;
+  ctx.globalAlpha = 0.5 * d(1.2, 2.2);
+  ctx.fillStyle = '#FFFBEF';
   ctx.beginPath();
   ctx.moveTo(420, 240); ctx.lineTo(500, 240); ctx.lineTo(1010, 522); ctx.lineTo(290, 522);
   ctx.fill();
@@ -202,7 +241,7 @@ function desk(ctx: Ctx, t: number, boil: number, quest: string) {
   ink(ctx, [[1080, 245], [1310, 245]], boil, 3, d(1.4, 2));
   const moon = d(1.7, 2.4);
   ink(ctx, Array.from({ length: 13 }, (_, i) => [1252 + Math.cos((i / 12) * TAU) * 24, 180 + Math.sin((i / 12) * TAU) * 24] as const), boil, 4, moon);
-  student(ctx, 800, 612, 1.12, boil, t < 6.6 ? 'open' : 'worried', d(0.5, 1.3));
+  who();
   // The desk hides the student below the chest.
   ctx.fillStyle = PAPER;
   if (t > 0.6) ctx.fillRect(300, 522, 1000, 500);
@@ -211,6 +250,16 @@ function desk(ctx: Ctx, t: number, boil: number, quest: string) {
   ink(ctx, [[262, 546], [560, 548], [1040, 545], [1338, 546]], boil, 6, d(0.3, 1.1));
   ink(ctx, [[330, 546], [322, 800]], boil, 7, d(0.6, 1.2));
   ink(ctx, [[1270, 546], [1280, 800]], boil, 8, d(0.6, 1.2));
+  // Shade under the desk, and night in the window.
+  if (t > 1) {
+    ctx.globalAlpha = d(1, 1.8);
+    const under = new Path2D(); under.rect(332, 552, 940, 56);
+    hatch(ctx, under, 332, 552, 1272, 608, 13, boil, 500, 0.45);
+    const sky = new Path2D(); sky.rect(1084, 124, 222, 242); sky.arc(1252, 180, 26, 0, TAU, true);
+    hatch(ctx, sky, 1084, 124, 1306, 366, 12, boil, 520, 0.4);
+    ctx.globalAlpha = 1;
+    pen(ctx, 6);
+  }
   // The lamp.
   ink(ctx, [[372, 520], [470, 520]], boil, 9, d(0.7, 1));
   ink(ctx, [[420, 518], [352, 380], [446, 262]], boil, 10, d(0.8, 1.3));
@@ -219,13 +268,17 @@ function desk(ctx: Ctx, t: number, boil: number, quest: string) {
   ink(ctx, [[1090, 460], [1096, 520], [1148, 520], [1154, 460], [1090, 460]], boil, 12, d(0.8, 1.3));
   ink(ctx, [[1154, 474], [1180, 476], [1178, 502], [1150, 504]], boil, 13, d(1, 1.4));
   for (let i = 0; i < 3; i += 1) box(ctx, 540 - i * 8, 490 - i * 28, 130, 27, boil, 14 + i, d(0.9 + i * 0.1, 1.5));
+}
+
+function desk(ctx: Ctx, t: number, boil: number, quest: string) {
+  room(ctx, t, boil, () => student(ctx, 800, 612, 1.12, boil, t < 6.6 ? 'open' : 'worried', ramp(t, 0.5, 1.3)));
 
   // The list, over the edge of the desk and away.
   const len = listLength(t);
   if (len < 4) return;
   const top = 500;
   const L = 632, R = 968;
-  ctx.fillStyle = '#221C42';
+  ctx.fillStyle = '#FFFCF4';
   ctx.fillRect(L, top, R - L, len);
   pen(ctx, 5);
   ink(ctx, [[L, top + len], [L, top], [R, top], [R, top + len]], boil, 20);
@@ -276,7 +329,7 @@ function tower(ctx: Ctx, t: number, boil: number) {
     const k = ramp(t, 10.4, 15.0);
     pen(ctx, 5);
     ink(ctx, Array.from({ length: 25 }, (_, i) => [cx + Math.cos((i / 24) * TAU) * r, cy + Math.sin((i / 24) * TAU) * r] as const), boil, 61, ramp(t, CUE.planner, CUE.planner + 0.5));
-    ctx.fillStyle = 'rgba(214,205,248,0.2)';
+    ctx.fillStyle = 'rgba(43,37,55,0.2)';
     ctx.beginPath();
     ctx.moveTo(cx, cy);
     ctx.arc(cx, cy, r - 8, -TAU / 4, -TAU / 4 + (TAU / 2) * k);
@@ -293,9 +346,9 @@ function tower(ctx: Ctx, t: number, boil: number) {
     ink(ctx, [[cx, cy], [cx + Math.cos(h) * 46, cy + Math.sin(h) * 46]], boil, 81);
     words(ctx, `${Math.round(k * 30)} min`, cx, cy + r + 42, 46, INK, 'center');
   }
-  const mood: Mood = t < CUE.topple - 1.4 ? 'open' : t < CUE.rubble ? 'worried' : t < CUE.glow ? 'down' : 'wide';
+  const mood: Mood = t < CUE.topple - 1.4 ? 'open' : t < CUE.rubble ? 'worried' : 'down';
   const hop = t > 10.4 && t < 15 ? Math.abs(Math.sin(t * 6.4)) * 9 : 0;
-  student(ctx, t < CUE.rubble ? 560 : 590, FLOOR + (t < CUE.rubble ? 6 : 14) - hop, t < CUE.rubble ? 0.82 : 0.78, boil, mood, 1, t > CUE.glow ? 1 : 0);
+  student(ctx, t < CUE.rubble ? 560 : 590, FLOOR + (t < CUE.rubble ? 6 : 14) - hop, t < CUE.rubble ? 0.82 : 0.78, boil, mood);
   DAY.forEach(([time, name], i) => {
     const born = 10.3 + 4.6 * (1 - (1 - i / DAY.length) ** 1.35);
     if (t < born) return;
@@ -306,7 +359,7 @@ function tower(ctx: Ctx, t: number, boil: number) {
     ctx.rotate(b.a);
     ctx.globalAlpha = ramp(t, born, born + 0.1);
     pen(ctx, 5);
-    box(ctx, -b.w / 2, -BLOCK_H / 2 + 2, b.w, BLOCK_H - 4, boil, 200 + i, 1, i === 2 && t > CUE.topple - 1.7 ? '#2C2354' : FILL);
+    box(ctx, -b.w / 2, -BLOCK_H / 2 + 2, b.w, BLOCK_H - 4, boil, 200 + i, 1, i === 2 && t > CUE.topple - 1.7 ? '#E6D6C2' : FILL);
     words(ctx, time, -b.w / 2 + 20, 2, 27, DIM);
     words(ctx, name, -b.w / 2 + 92, 2, 33);
     if (i === 2) {
@@ -328,70 +381,114 @@ function tower(ctx: Ctx, t: number, boil: number) {
   }
 }
 
-/** The one thing in this world with a colour. */
-function crystal(ctx: Ctx, t: number) {
-  const k = smooth(ramp(t, CUE.glow, CUE.glow + 1.1));
-  if (k <= 0) return;
-  const beat = 1 + Math.sin(t * 7) * 0.05;
-  ctx.save();
-  ctx.translate(HEAP.x, HEAP.y);
-  ctx.globalCompositeOperation = 'lighter';
-  const far = 90 + k * 460 * beat;
-  const g = ctx.createRadialGradient(0, 0, 4, 0, 0, far);
-  g.addColorStop(0, `rgba(255,150,205,${0.85 * k})`);
-  g.addColorStop(0.22, `rgba(236,62,160,${0.42 * k})`);
-  g.addColorStop(1, 'rgba(120,20,120,0)');
-  ctx.fillStyle = g;
-  ctx.fillRect(-far, -far, far * 2, far * 2);
-  // Light between the fallen blocks.
-  for (let i = 0; i < 9; i += 1) {
-    const a = -Math.PI + (i + 0.5) * (Math.PI / 9) + Math.sin(t * 0.7 + i) * 0.05;
-    const l = far * (0.7 + rnd(i, 9) * 0.7);
-    ctx.fillStyle = `rgba(255,120,190,${0.13 * k})`;
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(Math.cos(a - 0.05) * l, Math.sin(a - 0.05) * l);
-    ctx.lineTo(Math.cos(a + 0.05) * l, Math.sin(a + 0.05) * l);
-    ctx.fill();
-  }
-  ctx.globalCompositeOperation = 'source-over';
-  const s = 0.4 + k * 0.6;
-  ctx.scale(s, s * beat);
-  const facets: [string, number[]][] = [
-    ['#FF6FB1', [0, -64, -30, -8, 0, 6]], ['#FFC2E0', [0, -64, 30, -8, 0, 6]],
-    ['#C02A8C', [-30, -8, 0, 6, 0, 60]], ['#7A1458', [30, -8, 0, 6, 0, 60]],
-  ];
-  for (const [c, p] of facets) {
-    ctx.fillStyle = c;
-    ctx.beginPath();
-    ctx.moveTo(p[0], p[1]); ctx.lineTo(p[2], p[3]); ctx.lineTo(p[4], p[5]);
-    ctx.fill();
-  }
-  ctx.restore();
-  // The paper starts to give.
-  const c = ramp(t, CUE.tear - 1.15, CUE.tear);
-  if (c > 0) {
-    ctx.save();
-    ctx.translate(HEAP.x, HEAP.y);
-    ctx.shadowColor = '#FF5FB0';
-    ctx.shadowBlur = 22;
-    for (let i = 0; i < 11; i += 1) {
-      const a = (i / 11) * TAU + rnd(i, 1) * 0.4;
-      const reach = outCubic(clamp(c * 1.5 - rnd(i, 2) * 0.5)) * (170 + rnd(i, 3) * 330);
-      if (reach < 8) continue;
-      ctx.strokeStyle = '#FFE3F2';
-      ctx.lineWidth = 2 + 5 * c;
-      ctx.lineJoin = 'miter';
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      for (let j = 1; j <= 5; j += 1) {
-        const r = (reach * j) / 5, b = a + (rnd(i * 9 + j, 4) - 0.5) * 0.34;
-        ctx.lineTo(Math.cos(b) * r, Math.sin(b) * r);
+/** How far down his head is: 0 up, 1 on the keys, more than that and he is on his way through. */
+function dip(t: number): number {
+  const hit = (at: number, back: number) => inCubic(ramp(t, at - 0.24, at)) * (1 - back * smooth(ramp(t, at + 0.35, at + 0.75)));
+  if (t < CUE.crack - 0.26) return 0.16 + 0.84 * hit(CUE.bang, 0.8);
+  if (t < CUE.tear - 0.62) return Math.max(0.33, 0.33 + 0.67 * hit(CUE.crack, 0.7));
+  return mix(0.52, 3.4, inCubic(ramp(t, CUE.tear - 0.62, CUE.tear - 0.2)));
+}
+
+/** Head, meet laptop. The first one lets the light out, the second cracks it, the third goes through. */
+function laptop(ctx: Ctx, t: number, boil: number) {
+  const d = dip(t), leak = [CUE.bang, CUE.crack].reduce((a, b) => a + (t > b ? 0.22 + Math.exp(-(t - b) * 4) * 0.55 : 0), 0) + ramp(t, CUE.tear - 0.6, CUE.tear) * 0.7;
+  room(ctx, 9, boil, () => {
+    glow(ctx, t, leak * 0.6);
+    student(ctx, 800, 612 + d * 165, 1.12, boil, t < CUE.bang - 0.2 ? 'down' : d > 0.9 ? 'down' : 'worried', 1, leak > 0.3 ? 1 : 0);
+    // Feet last.
+    const kick = ramp(t, CUE.tear - 0.28, CUE.tear - 0.1);
+    if (kick > 0) {
+      pen(ctx, 6);
+      for (const s of [-1, 1]) {
+        const x = 800 + s * 52 + Math.sin(t * 38 + s) * 12, y = 372 + (1 - kick) * 170;
+        const shoe = new Path2D(); shoe.ellipse(x + s * 8, y - 18, 40, 24, s * 0.5, 0, TAU);
+        ctx.fillStyle = FILL;
+        ink(ctx, [[x - 20, 520], [x - 18, y]], boil, 700 + s); ink(ctx, [[x + 18, 520], [x + 20, y]], boil, 702 + s);
+        ctx.fill(shoe); hatch(ctx, shoe, x - 50, y - 44, x + 60, y + 10, 9, boil, 704, 0.5); ctx.stroke(shoe);
       }
+    }
+  });
+  glow(ctx, t, leak);
+  // The lid, its back to us.
+  const jump = [CUE.bang, CUE.crack].reduce((a, b) => a + (t > b ? Math.exp(-(t - b) * 12) * Math.sin((t - b) * 50) * 9 : 0), 0);
+  const lid = new Path2D('M642,366 Q644,356 654,356 L946,356 Q956,356 958,366 L974,522 L626,522 Z');
+  ctx.save();
+  ctx.translate(0, jump);
+  ctx.fillStyle = FILL;
+  ctx.fill(lid);
+  hatch(ctx, lid, 840, 356, 976, 522, 12, boil, 600, 0.42);
+  pen(ctx, 6);
+  ink(ctx, [[626, 522], [644, 360], [660, 355], [940, 356], [957, 362], [974, 522]], boil, 601);
+  ink(ctx, [[600, 524], [800, 528], [1000, 524]], boil, 602);
+  // The maker's mark: a small spark.
+  ink(ctx, [[800, 410], [808, 432], [830, 440], [808, 448], [800, 470], [792, 448], [770, 440], [792, 432], [800, 410]], boil, 603);
+  // Cracks, with the other side showing through.
+  const c = Math.max(ramp(t, CUE.crack, CUE.crack + 0.12) * 0.5, ramp(t, CUE.tear - 0.7, CUE.tear));
+  if (c > 0) {
+    ctx.strokeStyle = PINK;
+    ctx.lineJoin = 'miter';
+    for (let i = 0; i < 10; i += 1) {
+      const a = (i / 10) * TAU + rnd(i, 1) * 0.5, reach = c * (70 + rnd(i, 3) * 130);
+      ctx.lineWidth = 3 + 5 * c;
+      ctx.beginPath();
+      ctx.moveTo(LID.x, LID.y);
+      for (let j = 1; j <= 4; j += 1) { const r = (reach * j) / 4, b = a + (rnd(i * 9 + j, 4) - 0.5) * 0.4; ctx.lineTo(LID.x + Math.cos(b) * r, LID.y + Math.sin(b) * r); }
       ctx.stroke();
     }
-    ctx.restore();
   }
+  ctx.restore();
+  // Impact.
+  for (const b of [CUE.bang, CUE.crack]) {
+    const s = t - b;
+    if (s < 0 || s > 0.4) continue;
+    pen(ctx, 7);
+    ctx.globalAlpha = 1 - s / 0.4;
+    for (let i = 0; i < 9; i += 1) {
+      const a = -Math.PI * (0.08 + (i / 8) * 0.84), r0 = 205 + s * 260, r1 = r0 + 60 + rnd(i, 2) * 50;
+      ink(ctx, [[800 + Math.cos(a) * r0, 440 + Math.sin(a) * r0 * 0.8], [800 + Math.cos(a) * r1, 440 + Math.sin(a) * r1 * 0.8]], boil, 620 + i);
+    }
+    ctx.globalAlpha = 1;
+  }
+}
+
+/** Pink, the way it soaks into paper. */
+function glow(ctx: Ctx, t: number, k: number) {
+  if (k <= 0) return;
+  ctx.save();
+  ctx.globalCompositeOperation = 'multiply';
+  for (let i = 0; i < 9; i += 1) {
+    const a = -Math.PI + ((i + 0.5) / 9) * Math.PI + Math.sin(t * 0.9 + i) * 0.05, l = (260 + rnd(i, 9) * 330) * Math.min(1.3, 0.4 + k);
+    ctx.fillStyle = `rgba(246,120,178,${0.26 * Math.min(1, k)})`;
+    ctx.beginPath();
+    ctx.moveTo(800 + (i - 4) * 32, 400);
+    ctx.lineTo(800 + (i - 4) * 32 + Math.cos(a - 0.1) * l, 390 + Math.sin(a - 0.1) * l);
+    ctx.lineTo(800 + (i - 4) * 32 + Math.cos(a + 0.1) * l, 390 + Math.sin(a + 0.1) * l);
+    ctx.fill();
+  }
+  const far = 240 + k * 330, g = ctx.createRadialGradient(800, 400, 20, 800, 400, far);
+  g.addColorStop(0, `rgba(240,87,159,${0.62 * Math.min(1, k)})`);
+  g.addColorStop(0.55, `rgba(250,150,196,${0.36 * Math.min(1, k)})`);
+  g.addColorStop(0.82, `rgba(244,120,180,${0.26 * Math.min(1, k)})`);
+  g.addColorStop(0.9, 'rgba(255,190,220,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(800 - far, 400 - far, far * 2, far * 2);
+  ctx.restore();
+}
+
+let grain: HTMLCanvasElement | null = null;
+/** The tooth of the paper: one small tile, made once. */
+function tooth(): HTMLCanvasElement {
+  if (grain) return grain;
+  grain = document.createElement('canvas');
+  grain.width = 256; grain.height = 256;
+  const x = grain.getContext('2d')!, d = x.createImageData(256, 256);
+  for (let i = 0; i < 65536; i += 1) {
+    const v = rnd(i, 1);
+    d.data[i * 4] = d.data[i * 4 + 1] = d.data[i * 4 + 2] = v > 0.5 ? 255 : 90;
+    d.data[i * 4 + 3] = Math.abs(v - 0.5) * 34;
+  }
+  x.putImageData(d, 0, 0);
+  return grain;
 }
 
 /** Paint the flat world at time `t` over the whole canvas. */
@@ -405,7 +502,7 @@ export function paintFlat(ctx: Ctx, W: number, H: number, t: number, quest: stri
   const s = scaleOf(v, W, H);
   ctx.setTransform(s, 0, 0, s, W / 2 - v.x * s, H / 2 - v.y * s);
   // Ruled paper, so the page itself is seen to move.
-  ctx.strokeStyle = 'rgba(140,125,210,0.07)';
+  ctx.strokeStyle = 'rgba(96,120,170,0.16)';
   ctx.lineWidth = 2;
   const y0 = Math.floor((v.y - H / s / 2) / 58) * 58;
   for (let y = y0; y < v.y + H / s / 2 + 58; y += 58) {
@@ -414,19 +511,26 @@ export function paintFlat(ctx: Ctx, W: number, H: number, t: number, quest: stri
     ctx.stroke();
   }
   if (t < CUE.planner) desk(ctx, t, boil, quest === SAMPLE_QUEST ? 'Reply to that email' : quest);
-  else tower(ctx, t, boil);
-  crystal(ctx, t);
+  else if (t < CUE.laptop) tower(ctx, t, boil);
+  else laptop(ctx, t, boil);
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   // The edges of the page fall into shadow, more so once the day has fallen over.
-  const dark = 0.55 + 0.3 * ramp(t, CUE.rubble, CUE.rubble + 1);
+  ctx.fillStyle = ctx.createPattern(tooth(), 'repeat')!;
+  ctx.fillRect(0, 0, W, H);
+  const dark = 0.2 + 0.16 * ramp(t, CUE.rubble, CUE.rubble + 1);
   const g = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.35, W / 2, H / 2, Math.hypot(W, H) * 0.56);
-  g.addColorStop(0, 'rgba(5,3,14,0)');
-  g.addColorStop(1, `rgba(5,3,14,${dark})`);
+  g.addColorStop(0, 'rgba(96,64,70,0)');
+  g.addColorStop(1, `rgba(96,64,70,${dark})`);
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, W, H);
-  const black = Math.max(1 - ramp(t, 0, 0.7), ramp(t, CUE.planner - 0.18, CUE.planner) * (1 - ramp(t, CUE.planner, CUE.planner + 0.2)), ramp(t, CUE.rubble - 0.12, CUE.rubble) * (1 - ramp(t, CUE.rubble, CUE.rubble + 0.5)));
+  const black = 1 - ramp(t, 0, 0.7);
   if (black > 0) {
     ctx.fillStyle = `rgba(5,3,14,${black})`;
     ctx.fillRect(0, 0, W, H);
+  }
+  // A fresh page between one drawing and the next.
+  for (const at of [CUE.planner, CUE.rubble, CUE.laptop]) {
+    const k = ramp(t, at - 0.16, at) * (1 - ramp(t, at, at + 0.24));
+    if (k > 0) { ctx.globalAlpha = k; ctx.fillStyle = PAPER; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; }
   }
 }

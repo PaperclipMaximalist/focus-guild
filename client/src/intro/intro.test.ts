@@ -38,14 +38,14 @@ describe('the timeline', () => {
   it('knows whose words are on screen', () => {
     expect(lineAt(0)).toBeNull();
     expect(lineAt(LINES[0]!.at + 0.1)?.id).toBe('a1');
-    expect(lineAt(CUE.float + 0.5)).toBeNull();
+    expect(lineAt(CUE.crack + 0.9)).toBeNull();
   });
   it('has a still picture for every line, and none in the middle of a flash', () => {
     for (const l of LINES) expect(stillAt(l.at)).toBeCloseTo(l.at + l.dur);
     for (let t = 0; t < DURATION; t += 0.1) {
       const s = stillAt(t);
       expect(s >= CUE.tear && s < CUE.vista + 1).toBe(false);
-      expect(s >= CUE.shatter && s < CUE.shatter + 1).toBe(false);
+      expect(s >= CUE.room - 0.3 && s < CUE.room + 0.5).toBe(false);
     }
   });
 });

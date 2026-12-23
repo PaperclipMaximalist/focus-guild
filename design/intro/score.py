@@ -19,7 +19,7 @@ import soundfile as sf
 from scipy.signal import butter, fftconvolve, lfilter, sosfilt
 
 SR = 48000
-DUR = 139.2
+DUR = 178.8
 BEAT = 0.6
 BAR = 2.4
 N = int((DUR + 0.4) * SR)
@@ -279,10 +279,10 @@ for t in np.arange(CUE['planner'], CUE['topple'] - 0.1, BEAT):
 put(piano(note('D2'), 5.0), CUE['rubble'], 0.4, 0, 0.6)
 put(piano(note('A3'), 4.0), CUE['rubble'] + 1.2, 0.16, 0.2, 0.6)
 put(piano(note('E4'), 4.0), CUE['rubble'] + 2.4, 0.16, -0.2, 0.6)
-# Something under the rubble is glowing.
-put(pad(ch('D3', 'A3', 'E4', 'B4'), 4.4, 1100, 2.6, 0.1), CUE['glow'] - 1.7, 0.42, 0, 0.5)
+# The laptop. He puts his head down on it, and something in there answers.
+put(pad(ch('D3', 'A3', 'E4', 'B4'), CUE['tear'] - CUE['bang'] + 0.1, 1100, 1.4, 0.1), CUE['bang'], 0.42, 0, 0.5)
 for i, n in enumerate(('B4', 'E5', 'F#5', 'B5', 'E6', 'F#6', 'B6')):
-    put(bell(note(n)), CUE['glow'] + 0.2 + i * 0.32, 0.12 + 0.02 * i, -0.5 + i * 0.16, 0.7)
+    put(bell(note(n)), CUE['crack'] + 0.05 + i * 0.16, 0.12 + 0.02 * i, -0.5 + i * 0.16, 0.7)
 
 # Two: through. Everything rises into the first big chord.
 put(sweep(CUE['vista'] - CUE['tear'], 180, 9000), CUE['tear'], 0.62, 0, 0.3)
@@ -292,7 +292,7 @@ for i in range(32):
 for i, t in enumerate(np.arange(CUE['tear'], CUE['vista'] - 0.05, BEAT / 4)):
     n = ch('B3', 'D4', 'F#4', 'A4', 'B4', 'D5', 'F#5', 'A5')[(i * 3) % 8] + (12 if i > 16 else 0)
     put(pluck(n, 0.4, 1200 + i * 130), t, 0.13 + i * 0.004, np.sin(i) * 0.7, 0.3)
-put(pad(ch('B2', 'F#3', 'B3', 'D4', 'A4'), 4.8, 2600, 3.6, 0.05), CUE['tear'], 0.5, 0, 0.3)
+put(pad(ch('B2', 'F#3', 'B3', 'D4', 'A4'), CUE['vista'] - CUE['tear'], 2600, 2.6, 0.05), CUE['tear'], 0.5, 0, 0.3)
 
 THEME = [('F#5', 0, 1.5), ('E5', 1.5, 0.5), ('D5', 2, 1), ('A5', 3, 1), ('B5', 4, 2.5), ('A5', 6.5, 0.5), ('F#5', 7, 1),
          ('E5', 8, 1.5), ('F#5', 9.5, 0.5), ('D5', 10, 1), ('B4', 11, 1), ('C#5', 12, 1.5), ('D5', 13.5, 0.5), ('E5', 14, 2)]
@@ -341,34 +341,76 @@ for i, t in enumerate(np.arange(CUE['buried'] + 0.15, CUE['door'] - 0.2, 1.0)):
     put(kick(), t + 0.26, 0.26, 0, 0.3)
 put(pad(ch('B1', 'F#2'), 3.4, 260, 0.3, 0.8), CUE['buried'], 0.6, 0, 0.3)
 
-# Four: a door.
-put(boom(), CUE['door'], 0.36, 0, 0.5)
-DOOR = [ch('G2', 'D3', 'A3', 'B3', 'F#4'), ch('A2', 'E3', 'A3', 'D4', 'E4')]
-put(pad(DOOR[0], 2.6, 1700, 0.25, 0.5), CUE['door'], 0.5, 0, 0.5)
-put(pad(DOOR[1], 2.1, 2600, 0.3, 0.2), CUE['door'] + 2.1, 0.55, 0, 0.5)
-for i, n in enumerate(('D5', 'F#5', 'A5', 'B5', 'D6', 'E6', 'F#6', 'A6')):
-    put(bell(note(n)), CUE['door'] + 0.3 + i * 0.3, 0.11, -0.6 + i * 0.17, 0.7)
-put(sweep(2.0, 300, 7000), CUE['hall'] - 2.0, 0.42, 0, 0.3)
+# Four: a little door, and the colour coming out of it.
+for i, n in enumerate(('D5', 'A5', 'F#5', 'B5')):
+    put(bell(note(n)), CUE['door'] + 0.35 + i * BEAT, 0.12, -0.4 + i * 0.25, 0.8)
+put(pad(ch('B2', 'F#3', 'A3', 'D4'), 2.6, 700, 0.6, 0.4), CUE['door'], 0.34, 0, 0.5)
+put(boom(), CUE['open'], 0.3, 0, 0.5)
+put(pad(ch('G2', 'D3', 'A3', 'B3', 'F#4'), 2.6, 1900, 0.5, 0.5), CUE['open'], 0.5, 0, 0.5)
+put(pad(ch('A2', 'E3', 'A3', 'D4', 'E4'), 1.9, 3000, 0.3, 0.1), CUE['open'] + 2.4, 0.56, 0, 0.5)
+put(choir(ch('D4', 'F#4', 'A4'), 4.2, 2.2, 0.2), CUE['open'], 0.5, 0, 0.6)
+for i, n in enumerate(('D5', 'E5', 'F#5', 'A5', 'B5', 'D6', 'E6', 'F#6', 'A6', 'B6')):
+    put(bell(note(n)), CUE['open'] + 0.15 + i * 0.36, 0.08 + 0.008 * i, -0.6 + i * 0.13, 0.7)
+put(sweep(2.4, 300, 8000), CUE['room'] - 2.42, 0.45, 0, 0.3)
 
-# Five: the hall. The theme again, with everyone singing.
-HALL = [ch('D2', 'A3', 'D4', 'F#4', 'A4'), ch('G2', 'B3', 'D4', 'G4', 'B4'), ch('A2', 'A3', 'C#4', 'E4', 'A4')]
-put(boom(), CUE['hall'], 0.55, 0, 0.4)
-put(crash(3.5), CUE['hall'], 0.5, 0, 0.3)
-for i, t in enumerate((72.0, 74.4, 76.8)):
-    d = 2.9 if i < 2 else 1.9
-    g = (1, 0.62, 0.55)[i]
-    put(choir(HALL[i][1:], d, 0.1, 0.6), t, 0.95 * g, 0, 0.6)
-    put(pad(HALL[i], d, 2800, 0.06, 0.6), t, 0.5 * g, 0, 0.45)
-    put(timp(HALL[i][0] + 12), t, 0.4 * g, 0, 0.4)
-    for s in range(8 if i < 2 else 6):
-        put(bell(HALL[i][1 + s % 4] + 24, 1.4), t + s * BEAT / 2, 0.07, np.cos(s) * 0.8, 0.7)
+# Five: the guild. Somebody in the corner has a lute.
+ROOM = [ch('D2', 'A3', 'D4', 'F#4', 'A4'), ch('G2', 'B3', 'D4', 'G4', 'B4'), ch('B1', 'B3', 'D4', 'F#4', 'A4'), ch('A2', 'A3', 'C#4', 'E4', 'A4'), ch('G2', 'B3', 'D4', 'F#4', 'A4')]
+TUNE = [('D5', 0, 0.75), ('E5', 0.75, 0.25), ('F#5', 1, 0.5), ('A5', 1.5, 0.5), ('B5', 2, 1), ('A5', 3, 0.5), ('F#5', 3.5, 0.5),
+        ('G5', 4, 0.75), ('F#5', 4.75, 0.25), ('E5', 5, 0.5), ('D5', 5.5, 0.5), ('E5', 6, 1.5), ('A4', 7.5, 0.5)]
+put(boom(), CUE['room'], 0.5, 0, 0.4)
+put(crash(3.5), CUE['room'], 0.42, 0, 0.3)
+put(choir(ROOM[0][1:], 3.0, 0.1, 1.2), CUE['room'], 0.85, 0, 0.6)
+for i, t in enumerate(bars(CUE['room'], CUE['touch'])):
+    c = ROOM[i % 5]
+    g = 1 if i == 0 else 0.6
+    put(pad(c, BAR + 0.3, 2400 if i == 0 else 1000, 0.06, 0.4), t, 0.42 * g, 0, 0.4)
+    for b in (0, 2):
+        put(timp(c[0] + 12), t + b * BEAT, 0.26 * g, 0, 0.3)
+    for s in range(8):
+        put(pizz(c[1 + (0, 2, 1, 3, 2, 1, 3, 2)[s]] + 12, 0.4), t + s * BEAT / 2, (0.36 if s % 2 == 0 else 0.22) * (0.7 + 0.3 * g), -0.35, 0.3)
+        if s % 2:
+            put(hat(0.03), t + s * BEAT / 2, 0.3, 0.3, 0.1)
+for rep in range(2):
+    for n, b, d in TUNE:
+        put(pluck(note(n), 0.7, 3600), CUE['room'] + (rep * 8 + b) * BEAT, 0.34 if rep == 0 else 0.2, 0.3, 0.4)
+# Into the crystal.
+put(pad(ch('A2', 'E3', 'B3', 'D4', 'E4'), CUE['ball'] - CUE['touch'], 2600, 1.6, 0.05), CUE['touch'], 0.5, 0, 0.5)
+put(sweep(2.4, 240, 10000), CUE['ball'] - 2.42, 0.55, 0, 0.3)
 
-# Six: the robots sort it out. Light on its feet, so the voices sit on top.
+# Six: inside. The big chord again, then a floor for the voices to stand on.
+put(boom(), CUE['ball'], 0.55, 0, 0.4)
+put(crash(3.5), CUE['ball'], 0.45, 0, 0.3)
+for i, t in enumerate(bars(CUE['ball'], CUE['graph'])):
+    c = AWE[i % 4]
+    g = 1 if i < 1 else 0.5
+    put(pad(c, BAR + 0.7, 2800 if i < 1 else 1100, 0.1, 0.7), t, 0.46 * g, 0, 0.45)
+    if i < 2:
+        put(choir(c[2:], BAR + 0.7, 0.15, 0.8), t, 0.7 * g, 0, 0.6)
+    for s in range(8):
+        put(bell(c[1 + (s * 3) % 4] + 24, 1.4), t + s * BEAT / 2, 0.05, np.sin(s * 2) * 0.8, 0.7)
+    if i > 1:
+        put(bass(c[0] + 12, BAR * 0.9), t, 0.2, 0, 0.05)
+# Out among them: a note for each, going up.
+GR = [ch('B1', 'F#3', 'B3', 'D4', 'F#4'), ch('G2', 'G3', 'B3', 'D4', 'A4'), ch('D2', 'F#3', 'A3', 'D4', 'E4'), ch('A2', 'E3', 'A3', 'C#4', 'E4')]
+for i, t in enumerate(bars(CUE['graph'], CUE['engine'])):
+    c = GR[i % 4]
+    put(pad(c, BAR + 0.3, 1200 + 700 * i, 0.1, 0.3), t, 0.34 + 0.04 * i, 0, 0.45)
+    put(bass(c[0] + 12, BAR * 0.9), t, 0.24, 0, 0.05)
+    for s in range(16):
+        put(pluck(c[1 + (s * 3) % 4] + 12 * (1 + (s % 8 > 5)), 0.4, 1200 + 500 * i), t + s * BEAT / 4, 0.08 + 0.02 * i, 0.7 * np.sin(s * 1.3), 0.4)
+    if i > 1:
+        for s in range(4):
+            put(kick(), t + s * BEAT, 0.2 + 0.08 * (i - 2), 0, 0.05)
+for i, n in enumerate(('D5', 'E5', 'F#5', 'A5', 'B5', 'D6', 'F#6')):
+    put(bell(note(n), 2.6), CUE['graph'] + 1.5 + i * 0.9, 0.3, -0.5 + i * 0.16, 0.6)
+put(sweep(1.6, 300, 9000), CUE['engine'] - 1.62, 0.45, 0, 0.3)
+
+# The machine, and then the planning. Light on its feet, so the voice sits on top.
 G6 = [ch('D2', 'D4', 'F#4', 'A4', 'E5'), ch('B1', 'D4', 'F#4', 'B4', 'C#5'), ch('G2', 'D4', 'G4', 'B4', 'F#5'), ch('A2', 'E4', 'A4', 'B4', 'E5')]
-g0 = 79.2  # the first bar line after the cut
-for i, t in enumerate(bars(g0, 97.1)):
+put(boom(2.0), CUE['engine'], 0.4, 0, 0.3)
+for i, t in enumerate(bars(CUE['engine'], CUE['first'])):
     c = G6[i % 4]
-    full = min(1, 0.55 + i * 0.09)
+    full = 1 if i < 2 else min(0.95, 0.55 + i * 0.05)
     b = c[0] + 12
     for s, o in ((0, 0), (0.75, 0), (1.5, 12), (2, 0), (2.75, 7), (3.5, 12)):
         if t + s * BEAT < CUE['first'] - 0.05:
@@ -382,7 +424,7 @@ for i, t in enumerate(bars(g0, 97.1)):
         if s in (0, 5):
             put(kick(), tm, 0.42 * full, 0, 0.04)
         if s in (2, 6) and i > 0:
-            put(clap(), tm, 0.32 * full, -0.1, 0.2)
+            put(clap(), tm, 0.3 * full, -0.1, 0.2)
     put(pad(c[1:], min(BAR, CUE['first'] - t) + 0.2, 900, 0.1, 0.3), t, 0.16, 0, 0.3)
 # The one you keep putting off: nearly nothing, then a breath in.
 put(pad(ch('B2', 'F#3', 'A3', 'D4', 'E4'), 3.4, 1000, 0.5, 0.8), CUE['first'], 0.42, 0, 0.5)
@@ -423,48 +465,50 @@ def go(t0, t1, first=0, power=1.0):
 
 put(boom(2.0), CUE['start'], 0.42, 0, 0.3)
 put(crash(3), CUE['start'], 0.6, 0, 0.2)
-go(CUE['start'], CUE['dragon'])
+go(CUE['start'], CUE['late'])
 for n, b, d in THEME:
-    if CUE['start'] + b * BEAT < CUE['dragon'] - 0.05:
+    if CUE['start'] + b * BEAT < CUE['late'] - 0.05:
         put(lead(note(n), d * BEAT), CUE['start'] + b * BEAT, 0.52, -0.05, 0.4)
-for i, n in enumerate(('D5', 'F#5', 'A5', 'D6', 'F#6')):
-    put(bell(note(n)), CUE['level'] + i * 0.09, 0.26, -0.4 + i * 0.2, 0.5)
 
-# Eight: ah… ah…
-for i, t in enumerate(np.arange(CUE['dragon'], CUE['shatter'] - 0.1, BEAT / 2)):
-    put(pizz(ch('D3', 'Eb3', 'D3', 'F3', 'E3', 'Eb3', 'E3', 'F3', 'F#3', 'G3')[min(i, 9)], 0.4), t, 0.42 + i * 0.02, 0, 0.3)
-k = tt(CUE['shatter'] - 113.4)
-trem = pad(ch('A4', 'Bb4', 'E5'), len(k) / SR, 2600, 1.2, 0.02) * (0.6 + 0.4 * np.sin(2 * np.pi * 12 * k))[:, None][:int(len(k) / SR * SR)]
-put(trem, 113.4, 0.36, 0, 0.3)
-put(boom(3.4), CUE['shatter'], 0.8, 0, 0.4)
-put(crash(3), CUE['shatter'], 0.62, 0, 0.3)
-put(piano(note('D3'), 3.0), 116.4, 0.3, -0.1, 0.6)
-put(piano(note('F4'), 3.0), 117.0, 0.2, 0.1, 0.6)
-put(piano(note('E4'), 3.0), 117.6, 0.2, 0.1, 0.6)
+# Eight: the meeting that would not end.
+for i, t in enumerate(np.arange(CUE['late'], CUE['replan'] - 1.5, BEAT / 2)):
+    put(pizz(ch('D3', 'Eb3', 'D3', 'F3', 'E3', 'Eb3', 'E3', 'F3', 'F#3', 'G3')[i % 10] + (i // 10) * 2, 0.4), t, 0.4 - 0.012 * i, 0, 0.3)
+put(pad(ch('D2', 'A2', 'Eb3'), 4.6, 480, 1.4, 0.8), CUE['late'] + 0.8, 0.5, 0, 0.3)
 put(sweep(1.4, 300, 9000), CUE['replan'] - 1.42, 0.55, 0, 0.3)
 
 # Nine: again, and it was easy.
 put(boom(1.8), CUE['replan'], 0.42, 0, 0.3)
 put(crash(3), CUE['replan'], 0.55, 0, 0.2)
-go(CUE['replan'], 121.8, 0, 0.95)
-go(121.8, 125.4, 1, 0.5)
+go(CUE['replan'], CUE['replan'] + BAR, 0, 0.85)
+go(CUE['replan'] + BAR, CUE['desk'] - 0.6, 1, 0.42)
 for n, b, d in THEME[:4]:
-    put(lead(note(n), d * BEAT), CUE['replan'] + b * BEAT, 0.42, 0, 0.4)
+    put(lead(note(n), d * BEAT), CUE['replan'] + b * BEAT, 0.4, 0, 0.4)
 
-# Ten: the name.
-put(pad(ch('G2', 'D3', 'B3', 'D4', 'A4'), 2.3, 1800, 0.2, 0.3), CUE['screen'], 0.42, 0, 0.4)
-put(pad(ch('A2', 'E3', 'A3', 'C#4', 'E4'), 2.0, 3200, 0.2, 0.05), CUE['screen'] + 2.2, 0.46, 0, 0.4)
-for s in range(14):
-    put(pluck(ch('D5', 'B4', 'A4', 'D5', 'E5', 'A4', 'C#5')[s % 7], 0.45), CUE['screen'] + s * BEAT / 2, 0.14, np.sin(s) * 0.6, 0.4)
+# Ten: his desk, the same piano, and this time it knows where it is going.
+HOME = [ch('G2', 'D3', 'B3', 'D4', 'A4'), ch('D3', 'A3', 'D4', 'F#4', 'A4'), ch('G2', 'D3', 'B3', 'D4', 'F#4'), ch('B2', 'F#3', 'B3', 'D4', 'A4'), ch('A2', 'E3', 'A3', 'C#4', 'E4')]
+for i, t in enumerate(bars(CUE['desk'], CUE['title'])):
+    c = HOME[i]
+    put(pad(c, BAR + 0.3, 700 + 380 * i, 0.3, 0.4), t, 0.24 + 0.05 * i, 0, 0.4)
+    put(piano(c[0], 3.0), t, 0.3, -0.2, 0.4)
+    for s in range(1, 8):
+        put(piano(c[1 + (s * 3) % 4] + 12, 1.6, 0.6), t + s * BEAT / 2, 0.15 + 0.02 * (s % 2 == 0), 0.25, 0.4)
+    if i > 1:
+        for s in range(8):
+            put(pluck(c[1 + (s * 3) % 4] + 12, 0.45, 1400 + 500 * i), t + s * BEAT / 2, 0.05 + 0.03 * (i - 1), np.sin(s) * 0.6, 0.4)
+    if i > 2:
+        for s in range(4):
+            put(kick(), t + s * BEAT, 0.24 + 0.08 * (i - 3), 0, 0.05)
 put(sweep(2.4, 260, 11000), CUE['title'] - 2.44, 0.55, 0, 0.3)
+
+# Eleven: the name.
 put(boom(4.0), CUE['title'], 0.62, 0, 0.4)
 put(crash(4), CUE['title'], 0.62, 0, 0.3)
-END = [(129.6, 2.6, DROP[0]), (132.0, 2.6, DROP[2]), (134.4, 4.6, ch('D2', 'A3', 'D4', 'F#4', 'E5'))]
+END = [(CUE['title'], 2.6, DROP[0]), (CUE['title'] + BAR, 2.6, DROP[2]), (CUE['title'] + 2 * BAR, 3.6, ch('D2', 'A3', 'D4', 'F#4', 'E5'))]
 for i, (t, d, c) in enumerate(END):
-    put(choir(c[1:], d, 0.06, 0.9 if i < 2 else 3.4), t, (1.0, 0.66, 0.55)[i], 0, 0.6)
-    put(pad(c, d, (4200, 2600, 1700)[i], 0.03, 0.8 if i < 2 else 3.6), t, (0.55, 0.42, 0.36)[i], 0, 0.45)
+    put(choir(c[1:], d, 0.06, 0.9 if i < 2 else 2.8), t, (1.0, 0.66, 0.55)[i], 0, 0.6)
+    put(pad(c, d, (4200, 2600, 1700)[i], 0.03, 0.8 if i < 2 else 3.0), t, (0.55, 0.42, 0.36)[i], 0, 0.45)
     put(timp(c[0] + 12), t, (0.5, 0.36, 0.3)[i], 0, 0.4)
-    for s in range(8):
+    for s in range(8 if i < 2 else 4):
         put(bell(c[1 + (s * 3) % 4] + 24, 1.6), t + s * BEAT / 2, 0.08, np.cos(s * 1.4) * 0.8, 0.7)
 for n, b, d in THEME[:7]:
     put(lead(note(n), d * BEAT), CUE['title'] + b * BEAT, 0.5 if b < 4 else 0.34, 0, 0.55)
@@ -548,6 +592,11 @@ for i in range(9):
 f_put(sweep(1.0, 900, 200, True), CUE['topple'] - 0.9, 0.2)
 for i in range(14):
     f_put(thud(0.25, 60 + rng.uniform(0, 80)), CUE['topple'] + 0.45 + abs(rng.normal(0, 0.28)), 0.42, rng.uniform(-0.5, 0.7), 0.2)
+# His head, on the laptop. Twice.
+for at, g in ((CUE['bang'], 0.9), (CUE['crack'], 1.1)):
+    f_put(thud(0.35, 70), at, g, 0, 0.3)
+    f_put(bp(rng.standard_normal(int(0.2 * SR)), 900, 3800) * np.exp(-tt(0.2) * 45), at, 0.5 * g, 0.1, 0.2)
+f_put(glass(1.0, 26), CUE['crack'], 0.4, 0, 0.4)
 # The tear.
 t = tt(1.3)
 rip = bp(rng.standard_normal((len(t), 2)), 700, 7000) * (np.exp(-((t * 9) % 1) * 5) * np.exp(-t * 1.4) * 0.9)[:, None]
@@ -565,7 +614,7 @@ for i in range(52):
     at = CUE['pile'] + 0.9 + (CUE['buried'] - CUE['pile'] - 1.1) * (i / 52) ** 0.55
     f_put(pop(62 + i * 0.45, 0.09), at, 0.2 + 0.003 * i, 0.8 * np.sin(i * 2.4), 0.15)
 t = tt(0.5)
-for at in (52.7, 53.0, 53.35, 109.0):
+for at in (52.7, 53.0, 53.35, CUE['title'] + 1.9):
     sq = np.sin(2 * np.pi * np.cumsum(180 + 240 * np.abs(np.sin(2 * np.pi * 2.4 * t))) / SR) * np.exp(-t * 7) * env(len(t), 0.01, 0.1)
     f_put(sq, at, 0.13, 0.4 * np.sin(at * 9))
 for at in (47.62, 48.42):
@@ -574,55 +623,101 @@ f_put(pop(57, 0.3), AT['b6'] - 0.05, 0.4, 0, 0.5)
 f_put(whoosh(0.9, 300, 5000), CUE['door'] - 0.15, 0.9, 0, 0.4)
 for i in range(18):
     f_put(pop(84 - i, 0.08), CUE['door'] + i * 0.035, 0.14, 0.7 * np.sin(i * 3), 0.3)
-for t0 in np.arange(CUE['door'] + 1.3, CUE['hall'] - 0.3, 0.42):
+f_put(pop(60, 0.3), CUE['door'] + 0.3, 0.45, 0.2, 0.5)
+# A door that has not been opened in a while.
+t = tt(0.9)
+f_put(np.sin(2 * np.pi * np.cumsum(150 + 90 * t + 26 * np.sin(2 * np.pi * 13 * t)) / SR) * (0.5 + 0.5 * np.sin(2 * np.pi * 31 * t)) * env(len(t), 0.05, 0.4), CUE['open'], 0.1, 0.2, 0.4)
+f_put(thud(0.2, 160), CUE['open'] - 0.04, 0.5, 0.2, 0.3)
+for t0 in np.arange(CUE['open'] + 1.1, CUE['room'] - 0.5, 0.42):
     f_put(thud(0.12, 120), t0, 0.16, -0.1, 0.4)
-# Robots arrive.
-for k in ('d1', 'k1', 'e1', 'd2', 't3', 't4', 't5'):
-    f_put(whoosh(0.4), AT[k] - 0.42, 0.42, -0.4)
-f_put(whoosh(0.5), CUE['sort'] - 0.05, 0.5, 0.4)
+for t0 in np.arange(CUE['room'] + 0.3, CUE['room'] + 2.9, 0.42):
+    f_put(thud(0.12, 140), t0, 0.2, -0.2, 0.2)
+# The guild going about its evening: gears, a murmur.
+w = bp(rng.standard_normal((int(12 * SR), 2)), 200, 700, 1) * env(int(12 * SR), 0.6, 1.5)[:, None]
+f_put(w * (0.6 + 0.4 * np.sin(2 * np.pi * 0.9 * tt(12)) * np.sin(2 * np.pi * 0.37 * tt(12)))[:, None], CUE['room'], 0.07)
+
+
+def tick(d=0.06, f=2400):
+    t = tt(d)
+    return (np.sin(2 * np.pi * f * t) * 0.4 + bp(rng.standard_normal(len(t)), 1500, 6000)) * np.exp(-t * 110) * 0.5
+
+
+for i, t0 in enumerate(np.arange(CUE['room'] + 0.6, CUE['touch'], BEAT / 2)):
+    f_put(tick(0.06, 2400 if i % 2 else 1900), t0, 0.16, 0.3, 0.3)
+# One quest after another, into the crystal.
+for i in range(14):
+    at = CUE['touch'] + 0.3 + i * 0.09
+    f_put(pop(64 + i * 1.5, 0.1), at, 0.3, -0.5 + i * 0.05, 0.4)
+    f_put(whoosh(0.22, 600, 5000), at - 0.18, 0.22, -0.3)
+f_put(glass(1.4, 34), CUE['ball'] - 0.1, 0.3, 0, 0.6)
+# Tock flies in.
+f_put(whoosh(0.7), CUE['ball'] + 0.45, 0.55, 0.5)
+f_put(coin((86, 91)), CUE['ball'] + 0.95, 0.24, 0.4, 0.4)
 for i in range(5):
-    f_put(pop(74 + i * 2), CUE['sort'] + 0.28 + i * 0.12, 0.3, 0.3)
-f_put(sweep(2.0, 500, 3500), 81.3, 0.16, 0.2)
-f_put(coin((79, 86)), 83.4, 0.34, 0.2, 0.3)
-for i, at in enumerate((86.6, 90.5, 90.75, 93.5, 95.0, 101.9)):
-    f_put(snap((69, 71, 73, 74, 76, 78)[i]), at, 0.55, 0.3, 0.25)
-for at in (90.95, 91.1, 95.6):
-    f_put(pop(70), at, 0.25, 0.4)
-f_put(hp(rng.standard_normal(int(0.16 * SR)), 2500) * np.exp(-tt(0.16) * 30), 89.5, 0.4, 0.3, 0.3)
+    f_put(whoosh(0.3), CUE['labels'] - 0.25 + i * 0.1, 0.25, 0.1 * i)
+for k, off in enumerate((0.35, 1.35, 2.6, 3.6)):
+    for i in range(5):
+        f_put(snap((69, 72, 76, 81)[k]) if k < 3 else stamp(), AT['t2'] + off + i * 0.09 + (0.12 if k == 3 else 0), (0.24, 0.26, 0.28, 0.32)[k], -0.2 + i * 0.15, 0.25)
+f_put(whoosh(0.5), CUE['forward'] - 0.1, 0.5)
+f_put(pop(66), AT['b7'], 0.4)
+for i in range(3):
+    f_put(pop(78 + i * 3), AT['t3'] + 0.1 + i * 0.75, 0.22, 0.2)
+f_put(whoosh(0.8, 300, 6000), CUE['graph'] - 0.35, 0.6, 0, 0.4)
+# The machine: everything ticks, some of it thumps.
+for i, t0 in enumerate(np.arange(CUE['engine'], CUE['board'], BEAT / 4)):
+    f_put(tick(0.06, (2600, 1700, 2100, 1700)[i % 4]), t0, 0.34 if i % 4 == 0 else 0.2, 0.6 * np.sin(i), 0.2)
+    if i % 4 == 2:
+        f_put(thud(0.2, 75), t0, 0.3, -0.4, 0.2)
+        f_put(whoosh(0.3, 1500, 7000), t0, 0.16, 0.5)
+f_put(whoosh(0.6), CUE['board'] - 0.1, 0.6, 0.4)
+for i in range(4):
+    f_put(pop(72 + i * 2), CUE['board'] + 0.45 + i * 0.12, 0.26, 0.3)
+f_put(sweep(1.5, 500, 3500), AT['t6'] + 1.0, 0.18, 0.2)
+f_put(coin((79, 86)), AT['t6'] + 2.5, 0.32, 0.2, 0.3)
+f_put(stamp(), 121.9, 0.4, 0.3, 0.2)
+for i, at in enumerate((122.9, 123.5, 124.1, 127.4, 127.7, 134.5)):
+    f_put(whoosh(0.3), at - 0.35, 0.22, 0.3)
+    f_put(snap((69, 71, 73, 74, 76, 81)[i]), at, 0.55, 0.3, 0.25)
+f_put(hp(rng.standard_normal(int(0.16 * SR)), 2500) * np.exp(-tt(0.16) * 30), CUE['split'] + 1.55, 0.5, 0.3, 0.3)
+for i in range(3):
+    f_put(pop(68 + 3 * i), CUE['split'] + 1.7 + i * 0.07, 0.3, 0.2 * i)
+f_put(whoosh(0.4), AT['t8'] + 4.3, 0.3, 0.5)
 f_put(whoosh(0.7, 300, 2500), CUE['first'] - 0.3, 0.6)
 for at in (CUE['start'] - 0.05, CUE['replan'] - 0.05):
     f_put(snap(81), at, 0.6)
 # Done.
-for i, at in enumerate((103.8, 107.35, 109.75)):
+for i, at in enumerate((CUE['start'] + 2.6, CUE['exam'] + 1.75, CUE['book'] + 1.75)):
     f_put(stamp(), at, 0.85, 0.2, 0.25)
     f_put(coin((83 + 2 * i, 88 + 2 * i, 95 + 2 * i)), at + 0.09, 0.36, 0.2, 0.4)
-f_put(sweep(1.9, 300, 3000), CUE['float'], 0.3)
-for i in range(14):
-    f_put(pop(67 + i, 0.08), CUE['slimes'] + 0.2 + i * 0.1, 0.26, 0.7 * np.sin(i), 0.1)
-f_put(coin((74, 78, 81, 86, 90, 93)), CUE['level'] + 0.02, 0.45, 0, 0.5)
-f_put(coin((86, 90, 93, 98)), CUE['level'] + 0.9, 0.35, 0, 0.5)
-# The dragon breathes in, twice.
-for at, d, g in ((113.3, 0.5, 0.3), (114.0, 1.15, 0.6)):
-    s = sweep(d, 350, 2600)
-    f_put(s * env(len(s), 0.02, 0.04)[:, None], at, g, 0.5)
-t = tt(1.0)
-sneeze = bp(rng.standard_normal((len(t), 2)), 400, 6500) * (np.exp(-t * 5.5))[:, None] * 1.5
-sneeze += (np.sin(2 * np.pi * np.cumsum(420 * np.exp(-t * 3.5) + 90) / SR) * np.exp(-t * 7) * 0.7)[:, None]
-f_put(np.tanh(sneeze), CUE['shatter'] - 0.02, 0.85, 0.3, 0.3)
-f_put(glass(2.0, 90), CUE['shatter'] + 0.04, 0.7, 0, 0.35)
-for i in range(7):
-    f_put(thud(0.25, 80), CUE['shatter'] + 0.7 + i * 0.09 + rng.uniform(0, 0.05), 0.4, rng.uniform(-0.5, 0.5), 0.25)
+for i in range(6):  # a letter with wings
+    f_put(whoosh(0.16, 700, 3000), CUE['start'] + 1.7 + i * 0.15, 0.3 - 0.03 * i, 0.1 * i)
+f_put(sweep(1.6, 300, 3000), CUE['exam'], 0.3)
+for at in (0.35, 0.75, 1.1):  # a book with teeth
+    f_put(snap(57), CUE['book'] + at, 0.5, 0.1)
+# The meeting runs over. The machine loses its place.
+f_put(whoosh(0.5), CUE['late'] - 0.05, 0.5, 0.4)
+for i in range(16):
+    f_put(tick(0.06, 2300 - i * 70), CUE['late'] + 0.3 + 0.09 * i + 0.014 * i * i, 0.36, 0.2, 0.2)
+t = tt(1.7)
+f_put(np.sin(2 * np.pi * np.cumsum(170 * np.exp(-t * 1.1) + 34) / SR) * env(len(t), 0.05, 0.9), CUE['late'] + 1.2, 0.22, 0, 0.3)
+for i in range(3):
+    f_put(thud(0.25, 80), CUE['late'] + 1.7 + i * 0.4, 0.4, 0.3 + 0.1 * i, 0.25)
+f_put(pop(57, 0.3), AT['b8'] - 0.05, 0.4, -0.3, 0.3)
+f_put(whoosh(0.5), AT['t10'] - 0.5, 0.45, -0.4)
 # And back.
 for i in range(7):
     f_put(snap(69 + 2 * i), CUE['replan'] + 0.12 + i * 0.075, 0.42, -0.4 + i * 0.13, 0.25)
-f_put(coin((86, 90, 93, 98)), CUE['replan'] + 0.65, 0.34, 0, 0.4)
-f_put(pop(68), AT['b7'], 0.4)
-f_put(pop(72), AT['b8'], 0.4)
-f_put(whoosh(0.6), CUE['screen'] - 0.1, 0.6)
+f_put(coin((86, 90, 93, 98)), CUE['replan'] + 0.7, 0.34, 0, 0.4)
+f_put(pop(68), AT['b9'], 0.4)
+# Rain on the window. Keys.
+f_put(hp(rng.standard_normal((int(12 * SR), 2)), 2500) * env(int(12 * SR), 0.8, 1.5)[:, None], CUE['desk'], 0.013)
+f_put(pop(70), AT['b10'], 0.4)
+for t0 in np.arange(CUE['screen'] + 0.35, CUE['screen'] + 2.95, 0.085):
+    f_put(tick(0.05, 900 + rng.uniform(0, 500)), t0 + rng.uniform(-0.02, 0.02), 0.26, rng.uniform(-0.3, 0.3), 0.1)
+f_put(whoosh(0.6), CUE['screen'] - 0.1, 0.5)
+f_put(snap(78), CUE['route'] - 0.1, 0.5, 0.2)
+f_put(coin((83, 88)), CUE['route'] + 0.75, 0.26, 0.2, 0.4)
 f_put(glass(1.8, 50), CUE['title'], 0.4, 0, 0.5)
-for i in range(5):
-    f_put(pop(70 + i * 2), CUE['title'] + 0.9 + i * 0.14, 0.3, -0.6 + i * 0.3)
-f_put(pop(76), AT['t6'] - 0.05, 0.4)
 
 
 # ── The hall, the voices, the mix ──────────────────────────────────────────

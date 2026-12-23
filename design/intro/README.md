@@ -1,23 +1,39 @@
 # The intro film
 
-A two-minute-nineteen story that is both the pitch and the front door of the
+A story of two minutes fifty-nine that is both the pitch and the front door of the
 website. A student with ADHD makes a list, plans the day by hand, watches it fall
-over, and goes through a portal into the Guild, where the robots sort out groceries,
-a levitation exam and a slime farm. Whatever the visitor typed first ("What have
-you been putting off?") is in the film, and becomes its first quest.
+over, puts his head down on his laptop and falls through it. New world, same
+problem; then a little door, a guild room, and somebody who says "put them in the
+crystal". Inside it, Tock labels every quest, works out what comes first, and the
+focus machine lays the day out. Then he wakes up and does the same with his real
+list. Whatever the visitor typed first ("What have you been putting off?") is in
+the film, and becomes its first quest.
 
-The look is two of the app's own lines together: **Star Guild** (the robots, the
-panels, rose to peach) and **Ring** (the magenta crystals). The three robots beside
-Tock are designs that were already in `design/mascots/tock/alternatives/`.
+**How it is drawn.** Until the door opens, everything is pencil on paper: first flat
+drawings (`flat.ts`), then the 3D world itself put through a pencil pass
+(`inkpass.ts`), stepped at twelve drawings a second. Colour comes in through the
+open door, and going through it is where the pencil ends. In the guild it is one
+painted 3D style (`toon.ts`). The first cut, with the crystal castle and four flat
+robots, is commit `c42db78`.
+
+**The plan in it is real.** The times, the order and the reasons on the board, before
+and after the meeting runs over, are what the app's planner answered for those
+quests; the numbers and the setup are noted above `plan()` in `overlay.ts`. The XP is
+`computeXP`'s. The screens near the end are the real app (Night line) with a real
+plan. If the planner changes its mind, change the film.
 
 ## Where things are
 
 | | |
 |---|---|
 | `client/src/intro/timeline.ts` | Every cue and every line, with its time. Start here. |
-| `client/src/intro/flat.ts` | The ink world: the desk, the list, the day that topples |
-| `client/src/intro/world.ts`, `materials.ts`, `sprites.ts` | The crystal world and the guild hall (three.js), and the characters standing in it |
-| `client/src/intro/overlay.ts`, `icons.ts` | Bubbles, the robots talking, the plan, the dragon, the title |
+| `client/src/intro/flat.ts` | The paper world: the desk, the list, the day that topples, the laptop |
+| `client/src/intro/world.ts` | The camera, shot by shot, and which set is showing |
+| `client/src/intro/set-{vista,room,ball,desk}.ts` | The four sets: the ledge and the door, the guild room, inside the crystal, his desk at night |
+| `client/src/intro/{hall,engine,graph}.ts` | The room itself, the focus machine, the graph of quests |
+| `client/src/intro/people.ts`, `tock3d.ts` | The people, and Tock (`art/tock.glb`, the model from the mascot redesign: replace the file to change him) |
+| `client/src/intro/inkpass.ts`, `toon.ts`, `light.ts`, `parts.ts` | The pencil, the paint, the light, and the box of shapes everything is built from |
+| `client/src/intro/overlay.ts`, `icons.ts` | Bubbles, what people say, the labels, the organizer, the app's screens, the title |
 | `client/src/intro/film.ts` | Draws the film at any time `t`. The website and the video file both use it. |
 | `client/src/intro/Intro.tsx`, `Player.tsx`, `sound.ts`, `seen.ts` | The website: the question, the player, when it opens by itself |
 | `design/intro/voices.py`, `score.py` | The voices, then the music, effects and mix |
@@ -46,6 +62,8 @@ Tock are designs that were already in `design/mascots/tock/alternatives/`.
 3. Look at the words on a laptop and a phone:
    `node scripts/render-intro.mjs --check --size 640x360` and `--size 390x844`.
 4. The video: `node scripts/render-intro.mjs --audio <out>/film.wav --out intro.mp4`.
+5. The organizer on its own is 1:52.8 to 2:38.4 of the film: it starts and ends on a
+   bar line, so it can be cut out of the video as it is.
 
 The voices are made by a program (Kokoro, open licence), the music and effects by
 arithmetic in `score.py`. Nothing in the film is sampled or licensed from anyone.

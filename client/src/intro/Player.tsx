@@ -17,7 +17,7 @@ interface Props {
 }
 
 /** From here the last picture holds, and what to do next is offered. */
-const ENDING = 136.9;
+const ENDING = 176.4;
 const LAST = DURATION - 0.1;
 
 export default function Player({ sound, quest, own, onClose, failed }: Props) {

@@ -20,8 +20,9 @@ from scipy.signal import butter, resample_poly, sosfilt
 PACE = {
     'a1': 0.92, 'a2': 0.95, 'a3': 0.95, 'a4': 0.92, 'a5': 0.86, 'b1': 0.9, 'b2': 0.98, 'b3': 0.98,
     'b4': 1.0, 'b5': 1.0, 'c1': 1.12, 'c2': 1.12, 'c3': 1.12, 'c4': 1.12, 'c5': 1.12, 'c6': 1.12,
-    'b6': 0.8, 't1': 0.9, 't2': 0.95, 'd1': 0.98, 'k1': 0.98, 'e1': 1.0, 'd2': 0.98, 't3': 0.9,
-    'b7': 0.9, 't4': 0.92, 'b8': 0.9, 't5': 0.92, 'f1': 0.9, 'f2': 0.88, 't6': 0.92,
+    'b6': 0.8, 'r0': 0.98, 'r1': 0.96, 'r2': 0.94, 'r3': 0.92, 't1': 0.95, 't2': 0.95, 'b7': 0.9, 't3': 0.92,
+    't4': 0.94, 't5': 0.96, 't6': 0.95, 't7': 0.96, 't8': 0.96, 't9': 0.92, 'b8': 0.9, 't10': 0.92, 'b9': 0.9,
+    't11': 0.92, 'b10': 0.86, 'f1': 0.9, 'f2': 0.88,
 }
 
 
@@ -35,9 +36,7 @@ def main():
     cast = {
         'me': (v('am_michael') * 0.7 + v('am_fenrir') * 0.3, 'en-us', 0, False),
         'tock': (v('af_heart') * 0.6 + v('af_bella') * 0.4, 'en-us', 2.2, True),
-        'conductor': (v('bm_george'), 'en-gb', 0.6, True),
-        'knight': (v('bf_emma'), 'en-gb', -0.6, True),
-        'engineer': (v('am_puck'), 'en-us', 1.8, True),
+        'guild': (v('af_heart'), 'en-us', 0, False),
     }
     source = (Path(__file__).resolve().parents[2] / 'client/src/intro/timeline.ts').read_text(encoding='utf-8')
     for line, who, words in re.findall(r"id: '(\w+)', who: '(\w+)', text: '([^']+)'", source):

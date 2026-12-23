@@ -5,10 +5,13 @@ state and how to run everything: `FocusGuildInstructions.md` → "Current
 Build Phase". History with hours: `WORKLOG.md`.
 
 **Status 2026-12-23, the intro film:** built on branch `claude/project-thread-awzylp`
-(draft pull request, not merged, not deployed). A two-minute film that is the pitch and
+(draft pull request, not merged, not deployed). A film of 2:59 that is the pitch and
 the website's first screen for a signed-out visitor; their own words become its first
-quest. No server, database or deploy-setting change. Open: Alex's verdict on the look and
-on the computer-made voices (replacing one is a WAV file and one command). Everything
+quest. This is the second cut, after Alex's notes on the first: pencil on paper until a
+little door opens, then one guild room, Tock's new model, labels, a clockwork focus
+machine, and a plan the app's own planner made. No server, database or deploy-setting
+change. Open: Alex's verdict on it and on the computer-made voices (replacing one is a
+WAV file and one command), and a try on a real phone. Everything
 about it: `design/intro/README.md`.
 
 **Status 2026-12-05:** `main` moved again, at the owner's word ("you need to deploy
