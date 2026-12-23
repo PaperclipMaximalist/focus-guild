@@ -7,7 +7,9 @@
 
 import * as THREE from 'three';
 import { clamp, inCubic, inOut, mix, outCubic, ramp, rnd, smooth, TAU, window01 } from './ease';
+import { ESCAPE, PRESS } from './engine';
 import { graphRide } from './graph';
+import { HALL } from './hall';
 import { bakeSky, crystalMaterial, lamp, light, skyDome } from './materials';
 import { crystalGeometry, many, place, type V3 } from './parts';
 import { CLOAKS, Hero } from './people';
@@ -27,6 +29,9 @@ export interface WorldFrame { set: Set3; flash: number; haze: number; /** 1 is a
 
 interface Shot { from: number; set: Set3; pos: (k: number, t: number) => V3; look: (k: number, t: number) => V3; fov: number; roll?: (t: number) => number; /** On an upright frame, how far the aim moves across. */ tall?: number; /** And how much further off it stands. */ back?: number; /** What is sharp, if it is not what is aimed at, and how open the lens is. */ sharp?: (k: number, t: number) => V3; open?: number; keep?: number }
 
+/** Tock comes and stands beside him once the day fits again. */
+const inMachine = (p: V3, x: number, y: number, z: number): V3 => [HALL.engine[0] + p[0] + x, HALL.engine[1] + p[1] + y, HALL.engine[2] + p[2] + z];
+const BESIDE = CUE.replan + 2.2;
 const lerp3 = (a: V3, b: V3, k: number): V3 => [mix(a[0], b[0], k), mix(a[1], b[1], k), mix(a[2], b[2], k)];
 const through: V3 = [DOOR[0], DOOR[1] + 1.55, DOOR[2] + 0.5];
 
@@ -47,13 +52,16 @@ const SHOTS: readonly Shot[] = [
   { from: CUE.ball, keep: 7.6, set: 'ball', back: 0.75, pos: (k) => lerp3([2.2, 6.4, 18.4], [-1.0, 9.8, 16.6], outCubic(k)), look: (k) => lerp3([0, 4.8, 0], [0, 2.7, 0], smooth(k)), fov: 52 },
   { from: CUE.labels, open: 1.0, keep: 7.6, sharp: () => [0, 4, 0], set: 'ball', pos: (k, t) => { const a = 0.5 + (t - CUE.labels) * 0.045; return [Math.sin(a) * 13, 4.6 - k * 0.8, Math.cos(a) * 13]; }, look: () => [0, 5.0, 0], fov: 50 },
   { from: CUE.graph, set: 'ball', pos: (_k, t) => graphRide(t, tallView).pos, look: (_k, t) => graphRide(t).look, fov: 54, back: 0.75 },
-  { from: CUE.engine, open: 1.0, sharp: (k) => [k * 2, 5, -12], set: 'room', pos: (k) => lerp3([-5.4, 7.2, -4.6], [3.4, 5.4, -4.0], inOut(k)), look: (k) => lerp3([-5.4, 5.3, -14.8], [2.4, 4.1, -14.8], inOut(clamp(k * 1.05))), fov: 54 },
+  // The machine, three looks: what keeps time, what gives each quest its place, and then all of it.
+  { from: CUE.engine, open: 1.5, sharp: () => inMachine(ESCAPE, 0, 0.6, 0.2), set: 'room', pos: (k) => lerp3(inMachine(ESCAPE, 2.6, -0.5, 3.4), inMachine(ESCAPE, 0.9, 0.4, 3.9), smooth(k)), look: (k) => lerp3(inMachine(ESCAPE, 0.5, 0.0, 0), inMachine(ESCAPE, 0.35, 0.7, 0), smooth(k)), fov: 42 },
+  { from: CUE.engine + 2.4, open: 1.3, sharp: () => inMachine(PRESS, 0, 0.6, 0.3), set: 'room', pos: (k) => lerp3(inMachine(PRESS, -3.4, 1.3, 3.6), inMachine(PRESS, 1.5, 1.7, 4.3), smooth(k)), look: (k) => lerp3(inMachine(PRESS, -1.3, 0.75, 0), inMachine(PRESS, -0.2, 0.85, 0), smooth(k)), fov: 46 },
+  { from: CUE.engine + 4.8, open: 0.5, sharp: () => [0, 6, -12], set: 'room', pos: (k) => lerp3([2.6, 5.0, -6.6], [0.2, 5.6, -1.4], outCubic(k)), look: (k) => lerp3([2.4, 6.6, -14.0], [0, 6.0, -14.0], smooth(k)), fov: 56 },
   { from: CUE.board, open: 0.8, keep: 7.6, set: 'room', pos: (k) => lerp3([0.6, 4.4, -2.6], [0, 4.6, -3.2], k), look: () => [0, 5.4, -14], fov: 56 },
   { from: CUE.start, open: 1.5, sharp: () => [-2.7, 1.5, -5.6], set: 'room', pos: (k) => lerp3([-5.6, 2.1, -1.7], [-5.0, 2.0, -2.2], k), look: (k) => lerp3([-2.6, 1.4, -5.4], [-2.2, 1.9, -5.4], smooth(k)), fov: 42 },
   { from: CUE.exam, open: 1.4, sharp: () => [0, 1.5, 0], set: 'room', pos: (k) => lerp3([1.2, 1.0, 5.4], [0.6, 0.8, 5.0], k), look: (k) => [0, mix(1.3, 2.9, smooth(k)), 0], fov: 46 },
   { from: CUE.book, open: 1.1, sharp: () => [0.72, 1.5, -6.5], set: 'room', pos: (k) => lerp3([1.7, 2.5, -4.1], [1.45, 2.45, -4.5], k), look: () => [0.75, 1.85, -8.0], fov: 44, tall: -0.75 },
   { from: CUE.late, open: 0.8, keep: 7.6, set: 'room', pos: (k) => lerp3([0, 4.6, -3.2], [0.4, 4.4, -2.9], k), look: () => [0, 5.4, -14], fov: 56 },
-  { from: 153.4, open: 1.25, sharp: () => [-0.5, 1.5, -4.85], set: 'room', pos: (k) => lerp3([1.4, 1.9, 0.2], [1.0, 1.85, -0.3], k), look: () => [-0.5, 1.75, -4.8], fov: 40 },
+  { from: BESIDE, open: 1.25, sharp: () => [-0.5, 1.5, -4.85], set: 'room', pos: (k) => lerp3([1.4, 1.9, 0.2], [1.0, 1.85, -0.3], k), look: () => [-0.5, 1.75, -4.8], fov: 40 },
   { from: CUE.desk, open: 0.9, sharp: () => [0, 1.8, 0.8], set: 'desk', pos: (k) => lerp3([0, 2.9, 6.4], [0, 3.1, 8.6], outCubic(k)), look: () => [0, 2.75, 0], fov: 44 },
   { from: CUE.screen, open: 1.0, sharp: () => [0, 1.8, 0.8], set: 'desk', pos: (k) => lerp3([2.0, 3.0, 7.2], [1.4, 3.0, 6.9], k), look: () => [0.6, 2.7, 0], fov: 44 },
   { from: CUE.title, open: 1.2, sharp: () => [0, 1.8, 0.8], set: 'desk', pos: (k) => lerp3([0, 3.5, 8.2], [0, 3.9, 9.4], outCubic(k)), look: () => [0, 4.0, 0], fov: 44 },
@@ -84,7 +92,7 @@ export class World {
     this.sky = bakeSky(renderer, quality === 'high' ? 4096 : 2048);
     this.tock = new Tock(tockModel);
     const dome = () => skyDome(this.sky.texture);
-    const fall = buildFall(), tunnel = this.buildTunnel(quality), vista = buildVista(dome(), quality), room = buildRoom(quality, this.tock), ball = buildBall(dome(), this.tock, quality), desk = buildDesk(quality);
+    const fall = buildFall(), tunnel = this.buildTunnel(quality), vista = buildVista(dome(), quality), room = buildRoom(quality, this.tock), ball = buildBall(renderer, dome(), this.tock, quality), desk = buildDesk(quality);
     this.hero = room.hero;
     this.setQuest = ball.setQuest;
     this.sets = { fall: fall.scene, tunnel: tunnel.scene, vista: vista.scene, room: room.scene, ball: ball.scene, desk: desk.scene };
@@ -133,7 +141,7 @@ export class World {
       ramp(t, CUE.desk - 0.5, CUE.desk) * (1 - ramp(t, CUE.desk, CUE.desk + 0.9)),
     );
     const haze = window01(t, 57.5, CUE.door - 0.1, 7, 0.3) * 0.4 + window01(t, CUE.labels - 0.2, CUE.graph + 0.1, 0.8, 0.4) * 0.4
-      + window01(t, CUE.board - 0.1, CUE.start, 0.6, 0.05) * 0.62 + window01(t, CUE.late, 153.4, 0.3, 0.05) * 0.62 + window01(t, CUE.screen, CUE.title, 0.4, 0.2) * 0.5 + window01(t, CUE.title, DURATION + 9, 0.6, 1) * 0.12;
+      + window01(t, CUE.board - 0.1, CUE.start, 0.6, 0.05) * 0.62 + window01(t, CUE.late, BESIDE, 0.3, 0.05) * 0.62 + window01(t, CUE.screen, CUE.title, 0.4, 0.2) * 0.5 + window01(t, CUE.title, DURATION + 9, 0.6, 1) * 0.12;
     const [sx, sy, sz] = shot.sharp ? shot.sharp(k, t) : [ax, ay, az];
     const ahead = cam.getWorldDirection(new THREE.Vector3());
     const focus = Math.max(0.5, new THREE.Vector3(sx, sy, sz).sub(cam.position).dot(ahead));
@@ -144,7 +152,7 @@ export class World {
   private guide(t: number, aspect: number) {
     const talk = ['t1', 't2', 't3', 't4', 't5', 't6', 't7', 't8', 't9', 't10', 't11'].map(line).find((l) => t >= l.at && t < l.at + l.dur);
     const v = talk ? Math.abs(Math.sin((t - talk.at) * 11.3)) * (0.6 + 0.4 * Math.sin((t - talk.at) * 4.1)) : 0;
-    const on = window01(t, CUE.ball + 0.5, CUE.engine - 0.05, 0.5, 0.05) + window01(t, CUE.board - 0.02, CUE.start, 0.5, 0.25) + window01(t, line('t10').at - 0.5, 153.38, 0.35, 0.02);
+    const on = window01(t, CUE.ball + 0.5, CUE.engine - 0.05, 0.5, 0.05) + window01(t, CUE.board - 0.02, CUE.start, 0.5, 0.25) + window01(t, line('t10').at - 0.5, BESIDE - 0.02, 0.35, 0.02);
     const cam = this.camera;
     if (on > 0.001) {
       const wide = aspect >= 1, d = 6;
@@ -167,7 +175,7 @@ export class World {
       this.hero.pose({ at: [p.x, p.y, p.z], turn: Math.atan2(cam.position.x - p.x, cam.position.z - p.z) + 0.35, scale: (wide ? 0.4 : 0.24) * h, squash: Math.sin(t * 17) * 0.006 + 0.04, left: [1.9, 0.3], right: [1.9, 0.3], look: 0.2 });
     }
     // Beside him, when it has worked.
-    if (t >= 153.4 && t < CUE.desk) this.tock.pose(t, { at: [aspect < 1 ? -0.2 : 0.62, 0.72, -4.9], turn: 0.05 - 0.3 * (1 - v), scale: 0.72, face: 'happy', talk: v, show: 0.3, wave: window01(t, 157.0, 158.6, 0.2, 0.2) });
+    if (t >= BESIDE && t < CUE.desk) this.tock.pose(t, { at: [aspect < 1 ? -0.2 : 0.62, 0.72, -4.9], turn: 0.05 - 0.3 * (1 - v), scale: 0.72, face: 'happy', talk: v, show: 0.3, wave: window01(t, CUE.desk - 1.4, CUE.desk + 0.2, 0.2, 0.2) });
   }
 
   scene(set: string): THREE.Scene {

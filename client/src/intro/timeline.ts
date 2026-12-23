@@ -18,7 +18,7 @@ export interface Line {
   dur: number;
 }
 
-export const DURATION = 178.8;
+export const DURATION = 180;
 
 export const CUE = {
   list: 5.0,
@@ -49,22 +49,22 @@ export const CUE = {
   forward: 98.4,
   graph: 103.2,
   engine: 112.8,
-  board: 117.6,
-  split: 124.8,
-  first: 130.8,
-  start: 136.8,
+  board: 120.0,
+  split: 127.2,
+  first: 133.2,
+  start: 139.2,
   /** Doing it: the letter, the exam, the book. */
-  exam: 140.4,
-  book: 142.8,
+  exam: 142.8,
+  book: 145.2,
   /** The council runs over. */
-  late: 145.2,
-  replan: 151.2,
+  late: 147.6,
+  replan: 153.6,
   /** Back at the desk, awake. */
-  desk: 158.4,
-  screen: 162.0,
-  route: 165.6,
-  title: 170.4,
-  credit: 174.0,
+  desk: 160.8,
+  screen: 164.4,
+  route: 168.0,
+  title: 172.8,
+  credit: 176.4,
 } as const;
 
 export { MAX_QUEST_LENGTH, SAMPLE_QUEST, cleanQuest } from './quest';
@@ -97,17 +97,17 @@ export const LINES: readonly Line[] = [
   { id: 't3', who: 'tock', text: 'Ten minutes. Due today. High priority.', at: 100.7, dur: 2.66 },
   { id: 't4', who: 'tock', text: 'Now, what has to come first?', at: 103.8, dur: 1.72 },
   { id: 't5', who: 'tock', text: 'The focus machine fits it all into the time you have.', at: 113.4, dur: 3.09 },
-  { id: 't6', who: 'tock', text: 'You have four hours. So we plan four hours.', at: 118.0, dur: 2.65 },
-  { id: 't7', who: 'tock', text: 'Your meeting stays put. Everything else fits around it.', at: 121.4, dur: 2.99 },
-  { id: 't8', who: 'tock', text: 'The slime farm is too big. So it comes in steps. What can wait, waits until tomorrow.', at: 125.1, dur: 5.46 },
-  { id: 't9', who: 'tock', text: 'And the one you keep putting off? Ten minutes. It goes first.', at: 131.4, dur: 3.43 },
-  { id: 'b8', who: 'me', text: 'Oh no. Not again.', at: 147.6, dur: 1.21 },
-  { id: 't10', who: 'tock', text: 'Day went sideways? Watch.', at: 149.2, dur: 1.94 },
-  { id: 'b9', who: 'me', text: 'That’s it?', at: 153.8, dur: 0.83 },
-  { id: 't11', who: 'tock', text: 'That’s it. What’s done stays done.', at: 155.0, dur: 1.98 },
-  { id: 'b10', who: 'me', text: 'Okay. For real this time.', at: 160.0, dur: 1.82 },
-  { id: 'f1', who: 'me', text: 'A to-do list tells you what you owe.', at: 167.8, dur: 1.92 },
-  { id: 'f2', who: 'me', text: 'Focus Guild tells you what to do now.', at: 170.9, dur: 2.37 },
+  { id: 't6', who: 'tock', text: 'You have four hours. So we plan four hours.', at: 120.4, dur: 2.65 },
+  { id: 't7', who: 'tock', text: 'Your meeting stays put. Everything else fits around it.', at: 123.8, dur: 2.99 },
+  { id: 't8', who: 'tock', text: 'The slime farm is too big. So it comes in steps. What can wait, waits until tomorrow.', at: 127.5, dur: 5.46 },
+  { id: 't9', who: 'tock', text: 'And the one you keep putting off? Ten minutes. It goes first.', at: 133.8, dur: 3.43 },
+  { id: 'b8', who: 'me', text: 'Oh no. Not again.', at: 150.0, dur: 1.21 },
+  { id: 't10', who: 'tock', text: 'Day went sideways? Watch.', at: 151.6, dur: 1.94 },
+  { id: 'b9', who: 'me', text: 'That’s it?', at: 156.2, dur: 0.83 },
+  { id: 't11', who: 'tock', text: 'That’s it. What’s done stays done.', at: 157.4, dur: 1.98 },
+  { id: 'b10', who: 'me', text: 'Okay. For real this time.', at: 162.4, dur: 1.82 },
+  { id: 'f1', who: 'me', text: 'A to-do list tells you what you owe.', at: 170.2, dur: 1.92 },
+  { id: 'f2', who: 'me', text: 'Focus Guild tells you what to do now.', at: 173.3, dur: 2.37 },
 ];
 
 const HOLD = 0.7;
@@ -142,15 +142,15 @@ const STILLS: readonly { from: number; show: number }[] = [
   { from: CUE.room, show: 76.4 },
   { from: CUE.ball, show: 89.7 },
   { from: 106.8, show: 111.3 },
-  { from: CUE.start, show: 139.2 },
-  { from: CUE.exam, show: 142.2 },
-  { from: CUE.book, show: 144.6 },
-  { from: CUE.late, show: 146.8 },
-  { from: CUE.replan, show: 153 },
-  { from: CUE.desk, show: 159.8 },
-  { from: CUE.screen, show: 164.8 },
-  { from: CUE.route, show: 167.4 },
-  { from: CUE.credit, show: 175.8 },
+  { from: CUE.start, show: 141.6 },
+  { from: CUE.exam, show: 144.6 },
+  { from: CUE.book, show: 147.0 },
+  { from: CUE.late, show: 149.2 },
+  { from: CUE.replan, show: 155.4 },
+  { from: CUE.desk, show: 162.2 },
+  { from: CUE.screen, show: 167.2 },
+  { from: CUE.route, show: 169.8 },
+  { from: CUE.credit, show: 178.2 },
 ].sort((a, b) => a.from - b.from);
 
 export function stillAt(t: number): number {

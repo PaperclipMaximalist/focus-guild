@@ -108,14 +108,14 @@ export class Orbit {
       f.quaternion.copy(Q);
       f.rotateZ(Math.sin(t * 1.3 + i * 2) * 0.06);
       f.scale.setScalar(s);
-      w.position.copy(f.position).addScaledVector(down, s * 0.78).addScaledVector(near, 1.4);
+      w.position.copy(f.position).addScaledVector(down, s * 0.78).addScaledVector(near, 3.2);
       // In front of the ring it rides on, so no line goes through a face or a name.
-      f.position.addScaledVector(near, 0.5);
+      f.position.addScaledVector(near, 1.9 - 1.5 * out);
       w.quaternion.copy(Q);
       // The cards say the names next, and out in the graph the path does (overlay.ts).
-      const read = Math.max(0.001, s * (1 - away)) * 2.7;
+      const low = ramp(w.position.clone().project(cam).y, -0.66, -0.5), read = Math.max(0.001, s * (1 - away) * low) * 2.45;
       w.scale.set(read, read, 1);
-      w.visible = away < 1;
+      w.visible = away < 1 && low > 0;
       tie(this.threads, i, [0, MIDDLE - 0.4, 0], at, born * (1 - out), 1 + rnd(i, 3) * 0.4);
     });
     this.threads.instanceMatrix.needsUpdate = true;

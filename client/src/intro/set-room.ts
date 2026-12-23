@@ -6,6 +6,7 @@ import { Engine } from './engine';
 import { buildHall, HALL, noticeCloth } from './hall';
 import { setLamp, setMood, shadowLight, type Mood } from './light';
 import { crystalMaterial, lamp } from './materials';
+import { guildRoom } from './metal';
 import { COUNTER_LAMPS, dressRoom } from './dressing';
 import type { V3 } from './parts';
 import { blinks, CLOAKS, Hero, Receptionist, talking } from './people';
@@ -46,7 +47,7 @@ export function buildRoom(quality: 'high' | 'low', tock: Tock) {
   scene.background = new THREE.Color('#1A1244');
   const paint = toon(), crystal = crystalMaterial(1.15);
   scene.add(buildHall(paint, crystal));
-  const engine = new Engine(paint, crystal);
+  const engine = new Engine(paint, HALL.engine[2]);
   engine.group.position.set(...(HALL.engine as [number, number, number]));
   scene.add(engine.group);
   shadowLight(scene, WARM, [0, 0, -5], 20, quality === 'high' ? 4096 : 2048);
@@ -102,19 +103,21 @@ export function buildRoom(quality: 'high' | 'low', tock: Tock) {
   const things = dressRoom(paint, toon({ sway: 1, side: THREE.DoubleSide }), quality);
   scene.add(things.group);
 
+  const lights = guildRoom();
   const said = ['r1', 'r2', 'r3'].map(line);
 
   const update = (t: number) => {
     const wake = t >= CUE.engine ? 1 : 0;
     const jam = window01(t, CUE.late + 1.4, CUE.replan, 0.6, 0.3);
-    setMood(WARM);
+    setMood(WARM, 0, lights);
     scene.add(tock.root);
     // The machine idles; it runs when it is given a day; it stops dead with a slime in it.
-    const idle = Math.min(t, CUE.engine) * 0.22;
-    const ran = wake ? (Math.min(t, CUE.late + 1.7) - CUE.engine) * 0.85 + ramp(t, CUE.engine, CUE.engine + 2.2) * 1.4 : 0;
+    // Awake, it keeps time with the music: a stamp on every other beat, from the bar it starts on.
+    const idle = wake ? 48 : Math.min(t, CUE.engine) * 0.22;
+    const ran = wake ? Math.min(t, CUE.late + 1.7) - CUE.engine : 0;
     const shudder = jam * Math.sin(t * 46) * 0.03;
-    const again = t > CUE.replan ? (t - CUE.replan) * 1.0 + outCubic(ramp(t, CUE.replan, CUE.replan + 1)) * 2 : 0;
-    const power = (0.22 + wake * 0.78 * ramp(t, CUE.engine, CUE.engine + 1.2)) * (1 - jam * 0.92);
+    const again = t > CUE.replan ? t - CUE.replan + outCubic(ramp(t, CUE.replan, CUE.replan + 1.2)) * 4.8 : 0;
+    const power = (0.4 + wake * 0.6 * ramp(t, CUE.engine, CUE.engine + 1.2)) * (1 - jam * 0.92);
     engine.set(idle + ran + shudder + again, power, t);
     const touch = window01(t, CUE.touch - 0.2, CUE.ball + 0.4, 2.2, 0.3);
     glassM.uniforms.uTime!.value = t;
@@ -123,13 +126,13 @@ export function buildRoom(quality: 'high' | 'low', tock: Tock) {
     const flicker = 1 + Math.sin(t * 9) * 0.03 + Math.sin(t * 5.3) * 0.04, dim = 1 - jam * 0.45;
     setLamp(0, [-6.4, 8.2, -1], '#FFA04A', 0.85 * dim);
     setLamp(1, [6.4, 8.2, -1], '#FFA04A', 0.85 * dim);
-    setLamp(2, [5.3, 6.6, -12.2], '#FF6FC0', 0.3 + 0.9 * power);
+    setLamp(2, [3.5, 7.7, -12.2], '#FF5CB4', 0.35 + 1.5 * power);
     setLamp(3, [0, 2.6, -6.2], '#FF7AD0', 0.3 + touch * 2.6);
     setLamp(4, [COUNTER_LAMPS[0]![0], COUNTER_LAMPS[0]![1], COUNTER_LAMPS[0]![2] + 0.3], '#FFA850', 0.55 * flicker * dim);
     setLamp(5, [COUNTER_LAMPS[1]![0], COUNTER_LAMPS[1]![1], COUNTER_LAMPS[1]![2] + 0.3], '#FFA850', 0.42 * flicker * dim);
     // The furnace, low down on the left of the machine, and the works lit from inside.
-    setLamp(6, [-5.2, 3.0, -11.2], '#FF8A3A', (0.5 + 0.75 * power) * (1 + Math.sin(t * 7) * 0.08));
-    setLamp(7, [-1.5, 9.2, -11.6], '#FF9A48', 0.4 + 0.5 * power);
+    setLamp(6, [-4.6, 2.2, -11.0], '#FF8A3A', (0.5 + 0.75 * power) * (1 + Math.sin(t * 7) * 0.08));
+    setLamp(7, [-7.4, 10.6, -10.8], '#FFB060', 0.4 + 0.8 * power);
     lamp.uMist.value.set('#C98AA8');
     lamp.uMistK.value = 0.004;
     things.set(t);
@@ -166,8 +169,8 @@ export function buildRoom(quality: 'high' | 'low', tock: Tock) {
         hero.pose({ at: [Math.sin(t * 2.3) * 0.12, up * 1.75 + Math.sin(t * 3) * 0.06 * up, 0], turn: 0.1 + Math.sin(t * 1.4) * 0.16, scale: 1.15, squash: breathe - 0.05 * up, tilt: Math.sin(t * 2.6) * 0.06, left: [0.3, 0.5 + up * 1.5 + Math.sin(t * 7) * 0.1], right: [0.3, 0.5 + up * 1.5 + Math.cos(t * 7) * 0.1] });
       } else if (t >= CUE.book && t < CUE.late) {
         hero.pose({ at: [-0.55, 0, -5.5], turn: Math.PI - 0.55, scale: 1.1, squash: breathe, right: [1.1, 0.1], left: [0.2, 0.2] });
-      } else if (t >= 153.4) {
-        const cheer = ramp(t, 156.9, 157.2);
+      } else if (t >= CUE.replan + 2.2) {
+        const cheer = ramp(t, CUE.desk - 1.5, CUE.desk - 1.2);
         hero.pose({ at: [-1.6, Math.abs(Math.sin(t * 5.2)) * 0.22 * cheer, -4.8], turn: 0.5, scale: 1.1, squash: breathe, tilt: 0.08 * window01(t, line('b9').at, line('t11').at + 0.4, 0.2, 0.3), look: 0.35 * (1 - cheer), left: [0.3 + cheer * 2, 0.25], right: [0.3 + cheer * 2, 0.25] });
       } else hero.pose({ at: [-1.5, 0, -4.7], turn: Math.PI - 0.35, scale: 1.1, nod: -0.22, squash: breathe });
     }

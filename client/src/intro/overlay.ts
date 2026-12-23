@@ -420,13 +420,13 @@ interface Row { id: string; icon: IconName; title: string; note: string; time: s
 
 const wizard = 'wizard';
 const plan = (quest: string): Row[] => [
-  { id: wizard, icon: 'letter', title: quest, note: 'Due today · high priority', time: '2:00', mins: 10, in: 134.5, done: true },
-  { id: 'exam', icon: 'exam', title: 'Levitation exam', note: 'Due tomorrow · high priority', time: '2:15', mins: 60, in: 122.9, done: true },
-  { id: 'library', icon: 'book', title: 'Library book', note: 'Due tomorrow', time: '3:20', mins: 20, in: 123.5, done: true },
-  { id: 'council', icon: 'star', title: 'Guild council', note: 'From your calendar', time: '3:45', mins: 30, fixed: true, in: 121.9 },
-  { id: 'groceries', icon: 'groceries', title: 'Groceries', note: 'Due tomorrow', time: '4:15', mins: 30, in: 124.1, again: { time: '5:15', to: 5 } },
-  { id: 'count', icon: 'slime', title: 'Count the slimes', note: 'Slime farm · step 1', time: '4:50', mins: 25, in: 127.4, again: { time: '4:45', to: 4 } },
-  { id: 'feed', icon: 'slime', title: 'Feed the slimes', note: 'Slime farm · step 2', time: '5:20', mins: 25, in: 127.7, again: { time: '9:00', to: 6 } },
+  { id: wizard, icon: 'letter', title: quest, note: 'Due today · high priority', time: '2:00', mins: 10, in: 136.9, done: true },
+  { id: 'exam', icon: 'exam', title: 'Levitation exam', note: 'Due tomorrow · high priority', time: '2:15', mins: 60, in: 125.3, done: true },
+  { id: 'library', icon: 'book', title: 'Library book', note: 'Due tomorrow', time: '3:20', mins: 20, in: 125.9, done: true },
+  { id: 'council', icon: 'star', title: 'Guild council', note: 'From your calendar', time: '3:45', mins: 30, fixed: true, in: 124.3 },
+  { id: 'groceries', icon: 'groceries', title: 'Groceries', note: 'Due tomorrow', time: '4:15', mins: 30, in: 126.5, again: { time: '5:15', to: 5 } },
+  { id: 'count', icon: 'slime', title: 'Count the slimes', note: 'Slime farm · step 1', time: '4:50', mins: 25, in: 129.8, again: { time: '4:45', to: 4 } },
+  { id: 'feed', icon: 'slime', title: 'Feed the slimes', note: 'Slime farm · step 2', time: '5:20', mins: 25, in: 130.1, again: { time: '9:00', to: 6 } },
 ];
 
 interface Tag { due: string; heavy: number; time: string; first: 'HIGH' | 'MEDIUM' | 'LOW' }
@@ -842,7 +842,7 @@ function slipped(f: Frame) {
   const { ctx, t, u, W, H, s, tall } = f;
   if (t < CUE.late || t >= CUE.desk) return;
   const b = boardAt(f), rows = plan(s.quest);
-  const come = outBack(ramp(t, CUE.late, CUE.late + 0.4), 1.1), away = inOut(ramp(t, 153.1, 153.4));
+  const come = outBack(ramp(t, CUE.late, CUE.late + 0.4), 1.1), away = inOut(ramp(t, CUE.replan + 1.9, CUE.replan + 2.2));
   const over = smooth(ramp(t, CUE.late + 0.9, CUE.late + 2.5)), back = ramp(t, CUE.replan, CUE.replan + 0.75), home = inOut(back);
   if (away < 1) {
     ctx.save();
@@ -903,8 +903,8 @@ function slipped(f: Frame) {
   }
   if (t > CUE.replan) burst(f, b.x + b.w / 2, tall ? H * 0.42 : H * 0.6, ramp(t, CUE.replan, CUE.replan + 1.1), 44, 1100);
 
-  if (t >= 153.4) {
-    const [hx, hy] = s.project([-1.6, 2.3, -4.8]), k = outBack(ramp(t, b9.at - 0.05, b9.at + 0.22)) * (1 - ramp(t, 156.8, 157.1));
+  if (t >= CUE.replan + 2.2) {
+    const [hx, hy] = s.project([-1.6, 2.3, -4.8]), k = outBack(ramp(t, b9.at - 0.05, b9.at + 0.22)) * (1 - ramp(t, CUE.desk - 1.6, CUE.desk - 1.4));
     bubble(f, hx * W + (tall ? 60 : -40) * u, Math.max(110 * u, hy * H - 250 * u), 420 * u, k, -0.02, 'That’s it?', undefined, 'question', 1.35, [hx * W, hy * H]);
   }
 }

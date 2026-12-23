@@ -28,6 +28,9 @@ export const day = {
   uHoleN: { value: new THREE.Vector3(0, 1, 0) },
 };
 
+/** What shiny things reflect: each set hangs its own (metal.ts). At 0 there is nothing to see in them. */
+export const mirror = { uEnv: { value: null as THREE.Texture | null }, uEnvPow: { value: 0 } };
+
 /** How much sun reaches a place through the four tall windows on the left wall. */
 export const PANES = /* glsl */ `
 float panes(vec3 p){ float s=(-13.-p.x)/min(uSun.x,-.01); if(s<0.) return 0.; vec2 q=vec2(p.y+uSun.y*s,p.z+uSun.z*s); float e=.10+s*.012;
@@ -89,7 +92,7 @@ const FRAG = /* glsl */ `
 ${NOISE}
 varying vec3 vPos; varying vec3 vNor; varying vec3 vCol; varying float vKind;
 uniform vec3 uSun,uSunCol,uShade,uSky,uHaze,uEmit; uniform float uHazeK,uTime,uDark,uRim;
-uniform float uGobo,uStain; uniform vec3 uLampPos[8]; uniform vec3 uLampCol[8]; uniform float uLampPow[8];
+uniform float uGobo,uStain,uEnvPow; uniform sampler2D uEnv; uniform vec3 uLampPos[8]; uniform vec3 uLampCol[8]; uniform float uLampPow[8];
 ${PANES}
 ${HOLE}
 void main(){
@@ -125,7 +128,8 @@ void main(){
   float up=n.y*.5+.5;
   vec3 dark=c*uShade*(.80+.32*up)+c*uSky*.10*up; vec3 bright=c*uSunCol*(.97+.09*smoothstep(.55,1.,l));
   if(k==11){ dark=c*vec3(.93,.75,.78); lit=mix(lit,smoothstep(-.25,-.1,l),.35); edge=0.; } vec3 o=mix(dark,bright,lit); o=mix(o,o*vec3(1.16,.92,.80),edge*.5);
-  if(k==10){ float s=pow(max(dot(reflect(-v,n),uSun),0.),10.); o+=vec3(1.,.9,.65)*(step(.5,s)*.35+step(.2,s)*.12); }
+  if(k==10){ float s=pow(max(dot(reflect(-v,n),uSun),0.),10.); o+=vec3(1.,.9,.65)*(step(.5,s)*.35+step(.2,s)*.12);
+    if(uEnvPow>.01){ vec3 r=reflect(-v,n); vec3 e=textureLod(uEnv,vec2(atan(r.x,-r.z)/6.28318+1.,asin(clamp(r.y,-1.,1.))/3.14159+.5),1.8).rgb; o=mix(o,o*.42+c*e*1.75+e*pow(1.-max(dot(n,v),0.),4.)*.5,min(.8,.8*uEnvPow)); } }
   float soft=k==11?.62:1.; float gloss=k==10?1.:k==4?(n.y>.95?.55:.16):k==9||k==7?0.:.12; vec3 rv=reflect(-v,n);
   for(int i=0;i<8;i++){ if(uLampPow[i]<.004) continue; vec3 d=uLampPos[i]-vPos; float r2=dot(d,d); vec3 dn=normalize(d); float dl=dot(n,dn); float wrap=smoothstep(-.35,.9,dl); float s=soft*uLampPow[i]*(wrap*.55+step(.12,dl)*.3+.08)/(1.+r2*.16); o+=c*uLampCol[i]*s;
     float sp=max(dot(rv,dn),0.); o+=uLampCol[i]*uLampPow[i]*gloss*(pow(sp,26.)*.8+pow(sp,5.)*.10)/(1.+r2*.035); }
@@ -148,7 +152,7 @@ export function toon({ rim = 0.3, sway = 0, tinted = true, side = THREE.FrontSid
     uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.lights), uRim: { value: rim }, uSway: { value: sway }, uEmit: { value: new THREE.Color(0) }, uStain: { value: stain }, uWay: { value: way } },
     vertexShader: VERT, fragmentShader: FRAG,
   });
-  Object.assign(m.uniforms, day, lamps);
+  Object.assign(m.uniforms, day, lamps, mirror);
   return m;
 }
 

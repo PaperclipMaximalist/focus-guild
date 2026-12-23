@@ -21,7 +21,7 @@ import soundfile as sf
 from scipy.signal import butter, fftconvolve, lfilter, sosfilt
 
 SR = 48000
-DUR = 178.8
+DUR = 180.0
 BEAT = 0.6
 BAR = 2.4
 N = int((DUR + 0.4) * SR)
@@ -690,8 +690,8 @@ for i in range(4):
     f_put(pop(72 + i * 2), CUE['board'] + 0.45 + i * 0.12, 0.26, 0.3)
 f_put(sweep(1.5, 500, 3500), AT['t6'] + 1.0, 0.18, 0.2)
 f_put(coin((79, 86)), AT['t6'] + 2.5, 0.32, 0.2, 0.3)
-f_put(stamp(), 121.9, 0.4, 0.3, 0.2)
-for i, at in enumerate((122.9, 123.5, 124.1, 127.4, 127.7, 134.5)):
+f_put(stamp(), 124.3, 0.4, 0.3, 0.2)
+for i, at in enumerate((125.3, 125.9, 126.5, 129.8, 130.1, 136.9)):
     f_put(whoosh(0.3), at - 0.35, 0.22, 0.3)
     f_put(snap((69, 71, 73, 74, 76, 81)[i]), at, 0.55, 0.3, 0.25)
 f_put(hp(rng.standard_normal(int(0.16 * SR)), 2500) * np.exp(-tt(0.16) * 30), CUE['split'] + 1.55, 0.5, 0.3, 0.3)

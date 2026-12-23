@@ -1,14 +1,16 @@
 /** The one lamp that throws shadows in a set, and the colours of its light and shade. */
 
 import * as THREE from 'three';
-import { day, lamps } from './toon';
+import { day, lamps, mirror } from './toon';
 import type { V3 } from './parts';
 
 export interface Mood { sun: V3; sunCol: string; shade: string; sky: string; haze: string; hazeK: number; /** The sun only comes in by the guild's windows. */ indoors?: boolean }
 
 const c = new THREE.Color();
 
-export function setMood(m: Mood, dark = 0) {
+export function setMood(m: Mood, dark = 0, room: THREE.Texture | null = null) {
+  mirror.uEnv.value = room;
+  mirror.uEnvPow.value = room ? 1 : 0;
   day.uSun.value.set(m.sun[0], m.sun[1], m.sun[2]).normalize();
   day.uSunCol.value.set(m.sunCol);
   day.uShade.value.set(m.shade);

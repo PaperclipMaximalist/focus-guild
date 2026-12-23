@@ -4,7 +4,7 @@
  *
  *   node scripts/render-intro.mjs --out intro.mp4 --audio ../design/intro/out/film.wav
  *     --size 1920x1080   --fps 30   --tabs 3   --quest "Reply to the wizard"
- *     --from 0 --to 178.8   only a part
+ *     --from 0 --to 180   only a part
  *     --parts dir           keep the pieces there, and carry on from them if stopped
  *     --check               no video: look at the words every fifth of a second and
  *                           report any that are cut off, covered or too quick to read
@@ -34,7 +34,7 @@ const [width, height] = arg('size', '1920x1080').split('x').map(Number);
 const fps = check ? 5 : Number(arg('fps', 30));
 const tabs = Number(arg('tabs', 3));
 const from = Number(arg('from', 0));
-const to = Number(arg('to', 178.8));
+const to = Number(arg('to', 180));
 const quest = arg('quest', 'Reply to the wizard');
 const crf = arg('crf', '24');
 const out = resolve(arg('out', 'intro.mp4'));
