@@ -13,6 +13,7 @@ import { paintOverlay, type TextBox } from './overlay';
 import { loadCast, type Cast } from './sprites';
 import { World } from './world';
 import { inkPass } from './inkpass';
+import { airOver, airPass, lensPass } from './lens';
 import { loadTock } from './tock3d';
 
 /** Flat drawings change eight times a second, on the beat of the pen. */
@@ -64,6 +65,10 @@ export async function createFilm({ stage, words, quest, quality = 'high', onText
   const blurB = blurA.clone();
   const wideA = blurA.clone();
   const wideB = blurA.clone();
+  const lit = drawnOver.clone();
+  const airA = blurA.clone(), airB = blurA.clone(), lensed = blurA.clone();
+  const fine = quality === 'high';
+  const air = airPass(fine), over = airOver(), lens = lensPass(fine);
 
   const flat = document.createElement('canvas');
   const flatCtx = flat.getContext('2d')!;
@@ -91,24 +96,24 @@ export async function createFilm({ stage, words, quest, quality = 'high', onText
   const blur = new THREE.ShaderMaterial({
     depthTest: false, depthWrite: false, uniforms: { uMap: { value: null }, uDir: { value: new THREE.Vector2() } }, vertexShader: FULL,
     fragmentShader: `varying vec2 vUv; uniform sampler2D uMap; uniform vec2 uDir;
-      void main(){ vec3 c=texture2D(uMap,vUv).rgb*.1964; vec2 a=uDir*1.4118,b=uDir*3.2941,d=uDir*5.1765;
-        c+=(texture2D(uMap,vUv+a).rgb+texture2D(uMap,vUv-a).rgb)*.2969; c+=(texture2D(uMap,vUv+b).rgb+texture2D(uMap,vUv-b).rgb)*.0945; c+=(texture2D(uMap,vUv+d).rgb+texture2D(uMap,vUv-d).rgb)*.0104; gl_FragColor=vec4(c,1.); }`,
+      void main(){ vec4 c=texture2D(uMap,vUv)*.1964; vec2 a=uDir*1.4118,b=uDir*3.2941,d=uDir*5.1765;
+        c+=(texture2D(uMap,vUv+a)+texture2D(uMap,vUv-a))*.2969; c+=(texture2D(uMap,vUv+b)+texture2D(uMap,vUv-b))*.0945; c+=(texture2D(uMap,vUv+d)+texture2D(uMap,vUv-d))*.0104; gl_FragColor=c; }`,
   });
   const finish = new THREE.ShaderMaterial({
     depthTest: false, depthWrite: false, vertexShader: FULL,
     uniforms: {
       uMap: { value: null }, uGlow: { value: null }, uWide: { value: null }, uFlat: { value: flatTexture }, uTear: { value: 0 }, uAt: { value: new THREE.Vector2(0.5, 0.5) },
-      uAspect: { value: 1 }, uFlash: { value: 0 }, uHaze: { value: 0 }, uFringe: { value: 0 }, uDrawn: { value: 0 }, uSeed: { value: 0 }, uDepth: { value: null }, uNear: { value: 0.2 }, uFar: { value: 1500 }, uKeep: { value: 0 },
+      uAspect: { value: 1 }, uFlash: { value: 0 }, uHaze: { value: 0 }, uFringe: { value: 0 }, uDrawn: { value: 0 }, uSeed: { value: 0 }, uDepth: { value: null }, uNear: { value: 0.2 }, uFar: { value: 1500 }, uKeep: { value: 0 }, uLens: { value: null }, uOpen: { value: 0 },
     },
     fragmentShader: `
-      varying vec2 vUv; uniform sampler2D uMap,uGlow,uWide,uFlat,uDepth; uniform float uNear,uFar,uKeep,uTear,uAspect,uFlash,uHaze,uFringe,uDrawn,uSeed; uniform vec2 uAt;
+      varying vec2 vUv; uniform sampler2D uMap,uGlow,uWide,uFlat,uDepth,uLens; uniform float uOpen,uNear,uFar,uKeep,uTear,uAspect,uFlash,uHaze,uFringe,uDrawn,uSeed; uniform vec2 uAt;
       float hash(vec2 p){ vec3 q=fract(vec3(p.xyx)*.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
       vec3 world(vec2 uv){
-        vec2 d=(uv-.5)*uFringe; vec3 c=vec3(texture2D(uMap,uv+d).r,texture2D(uMap,uv).g,texture2D(uMap,uv-d).b);
+        vec2 d=(uv-.5)*uFringe; vec3 c=vec3(texture2D(uMap,uv+d).r,texture2D(uMap,uv).g,texture2D(uMap,uv-d).b); if(uOpen>.001){ vec4 b=texture2D(uLens,uv); c=mix(c,b.rgb,b.a); }
         vec3 g=texture2D(uGlow,uv).rgb, w=texture2D(uWide,uv).rgb;
         // Out of focus and darker behind the cards; whoever is talking stands in front of that.
-        float far=uNear*uFar/(uFar-(uFar-uNear)*texture2D(uDepth,uv).x), haze=uHaze*mix(1.,smoothstep(7.2,8.6,far),uKeep);
-        c=mix(c, mix(w*.46+c*.16, mix(w,c,.35), uDrawn), haze); c+=(g*.75*(1.-haze*.6)+w*.55*(1.-uHaze*.8))*(1.-uDrawn);
+        float far=uNear*uFar/(uFar-(uFar-uNear)*texture2D(uDepth,uv).x), away=mix(1.,smoothstep(7.2,8.6,far),uKeep), haze=uHaze*away;
+        c=mix(c, mix(w*.46+c*.16, mix(w,c,.35), uDrawn), haze); c+=(g*.75*(1.-haze*.6)+w*.55*(1.-uHaze*.8)*(.2+.8*away))*(1.-uDrawn);
         return c;
       }
       void main(){
@@ -154,7 +159,9 @@ export async function createFilm({ stage, words, quest, quality = 'high', onText
       words.width = Math.round(W * sharp);
       words.height = Math.round(H * sharp);
       main.setSize(W, H);
-      drawnOver.setSize(W, H);
+      drawnOver.setSize(W, H); lit.setSize(W, H);
+      const h = [Math.ceil(W / 2), Math.ceil(H / 2)] as const;
+      airA.setSize(...h); airB.setSize(...h); lensed.setSize(...h);
       const q = [Math.ceil(W / 4), Math.ceil(H / 4)] as const, e = [Math.ceil(W / 16), Math.ceil(H / 16)] as const;
       blurA.setSize(...q); blurB.setSize(...q); wideA.setSize(...e); wideB.setSize(...e);
       flat.width = W;
@@ -194,7 +201,36 @@ export async function createFilm({ stage, words, quest, quality = 'high', onText
         p.uLine!.value = f.set === 'ball' ? 0.75 : 1;
         pass(pencil, drawnOver);
         u.uDrawn!.value = f.drawn;
-        bright.uniforms.uMap.value = drawnOver.texture;
+        const colour = 1 - f.drawn, tan = Math.tan(THREE.MathUtils.degToRad(world.camera.fov / 2));
+        let picture = drawnOver;
+        const half = [1 / airA.width, 1 / airA.height] as const;
+        for (const m of [air, lens]) { m.uniforms.uDepth!.value = main.depthTexture; m.uniforms.uNear!.value = world.camera.near; m.uniforms.uFar!.value = world.camera.far; m.uniforms.uPx!.value.set(half[0], half[1]); }
+        if (colour > 0.001 && f.set !== 'tunnel') {
+          air.uniforms.uTan!.value.set(tan * world.camera.aspect, tan);
+          air.uniforms.uCam!.value.copy(world.camera.matrixWorld);
+          air.uniforms.uBeam!.value.set(f.beam);
+          air.uniforms.uSeed!.value = Math.floor(t * 24) % 61;
+          pass(air, airA);
+          for (const [from, to, x, y] of [[airA, airB, 1, 0], [airB, airA, 0, 1]] as const) { blur.uniforms.uMap.value = from.texture; blur.uniforms.uDir.value.set(x * half[0], y * half[1]); pass(blur, to); }
+          over.uniforms.uMap!.value = drawnOver.texture;
+          over.uniforms.uAir!.value = airA.texture;
+          over.uniforms.uMix!.value = colour;
+          over.uniforms.uWarm!.value = f.set === 'room' || f.set === 'desk' ? 1 : 0;
+          pass(over, lit);
+          picture = lit;
+        }
+        const open = f.open * colour;
+        if (open > 0.001) {
+          lens.uniforms.uMap!.value = picture.texture;
+          lens.uniforms.uFocus!.value = f.focus;
+          lens.uniforms.uOpen!.value = open;
+          lens.uniforms.uKeep!.value = f.keep;
+          lens.uniforms.uMax!.value = Math.min(W, H) * 0.5 * 0.026;
+          pass(lens, lensed);
+        }
+        u.uOpen.value = open;
+        u.uLens.value = lensed.texture;
+        bright.uniforms.uMap.value = picture.texture;
         bright.uniforms.uPx.value.set(1 / W, 1 / H);
         pass(bright, blurA);
         const soften = (src: THREE.WebGLRenderTarget, a: THREE.WebGLRenderTarget, b: THREE.WebGLRenderTarget, times: number) => {
@@ -210,8 +246,8 @@ export async function createFilm({ stage, words, quest, quality = 'high', onText
           }
         };
         soften(blurA, blurA, blurB, 2);
-        soften(f.haze > 0.02 ? drawnOver : blurA, wideA, wideB, 2);
-        u.uMap.value = drawnOver.texture;
+        soften(f.haze > 0.02 ? picture : blurA, wideA, wideB, 2);
+        u.uMap.value = picture.texture;
         u.uGlow.value = blurA.texture;
         u.uWide.value = wideA.texture;
         u.uHaze.value = f.haze;
@@ -233,8 +269,8 @@ export async function createFilm({ stage, words, quest, quality = 'high', onText
     dispose() {
       world.dispose();
       main.depthTexture?.dispose();
-      for (const r of [main, drawnOver, blurA, blurB, wideA, wideB]) r.dispose();
-      for (const m of [bright, blur, finish, pencil]) m.dispose();
+      for (const r of [main, drawnOver, blurA, blurB, wideA, wideB, lit, airA, airB, lensed]) r.dispose();
+      for (const m of [bright, blur, finish, pencil, air, over, lens]) m.dispose();
       flatTexture.dispose();
       quad.geometry.dispose();
       renderer.dispose();

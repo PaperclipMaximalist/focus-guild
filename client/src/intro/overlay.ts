@@ -634,7 +634,7 @@ function drawRow(f: Frame, r: Row, b: Board, x: number, y: number, w: number, h:
   ctx.restore();
   if (done) seal(f, x + w - 62 * u, mid, Math.min(33 * u, line1 * 0.38), 1);
   else if (r.fixed && !status) lock(f, x + w - 54 * u, mid, 24 * u);
-  else put(f, status, x + w - 28 * u, mid, Math.min(27 * u, line1 * 0.33), { font: SIGN, weight: 700, align: 'right', color: status.startsWith('+') ? T.peach : lit ? '#FFB3D3' : T.green, spacing: 0.04 });
+  else put(f, status, x + w - 28 * u, mid, Math.min(27 * u, line1 * 0.33), { font: SIGN, weight: 700, align: 'right', color: status.startsWith('+') || status.startsWith('WON') ? T.peach : lit ? '#FFB3D3' : T.green, spacing: 0.04 });
 }
 
 function lock(f: Frame, x: number, y: number, r: number) {

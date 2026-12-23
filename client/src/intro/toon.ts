@@ -21,7 +21,16 @@ export const day = {
   uHazeK: { value: 0.0032 },
   uTime: { value: 0 },
   uDark: { value: 0 },
+  /** 1 where the sun only comes in by the guild's windows. */
+  uGobo: { value: 0 },
 };
+
+/** How much sun reaches a place through the four tall windows on the left wall. */
+export const PANES = /* glsl */ `
+float panes(vec3 p){ float s=(-13.-p.x)/min(uSun.x,-.01); if(s<0.) return 0.; vec2 q=vec2(p.y+uSun.y*s,p.z+uSun.z*s); float e=.10+s*.012;
+  float dz=abs(mod(q.y-4.5+3.1,6.2)-3.1); float w=(1.-smoothstep(1.35-e,1.35+e,dz))*smoothstep(-16.,-15.6,q.y)*(1.-smoothstep(5.9,6.1,q.y));
+  float h=smoothstep(7.6-e,7.6+e,q.x)*(1.-smoothstep(12.8-e,12.8+e,q.x)); float bar=1.-.75*(1.-smoothstep(.03,.05+e,dz)); bar*=1.-.75*(1.-smoothstep(.03,.05+e,abs(mod(q.x-7.6+.87,1.73)-.87))); return w*h*bar; }
+`;
 
 export const NOISE = /* glsl */ `
 float hash(vec2 p){ vec3 q=fract(vec3(p.xyx)*.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
@@ -66,7 +75,8 @@ const FRAG = /* glsl */ `
 ${NOISE}
 varying vec3 vPos; varying vec3 vNor; varying vec3 vCol; varying float vKind;
 uniform vec3 uSun,uSunCol,uShade,uSky,uHaze,uEmit; uniform float uHazeK,uTime,uDark,uRim;
-uniform vec3 uLampPos[4]; uniform vec3 uLampCol[4]; uniform float uLampPow[4];
+uniform float uGobo; uniform vec3 uLampPos[8]; uniform vec3 uLampCol[8]; uniform float uLampPow[8];
+${PANES}
 void main(){
   vec3 n=normalize(vNor); vec3 v=normalize(cameraPosition-vPos); if(!gl_FrontFacing) n=-n;
   vec3 c=vCol; float far=length(cameraPosition-vPos); float fine=1.-smoothstep(26.,90.,far); float bump=0.; float glow=0.;
@@ -94,13 +104,15 @@ void main(){
     glow=1.; c*=.92+.16*smoothstep(-.6,.6,sin((a+b)*1.6+1.))*step(abs(n.y),.5);
   } else if(k==9){ c*=.94+.1*brush(vec2(a*2.,b*.7)); }
   else { c*=.97+.06*brush(vec2(a,b)*1.3); }
-  float shadow=getShadowMask();
+  float shadow=getShadowMask(); if(uGobo>.01) shadow*=mix(1.,panes(vPos),uGobo);
   float l=dot(n,uSun)+bump*.55; float lit=smoothstep(.02,.11,l)*shadow; float edge=smoothstep(.0,.06,l)*(1.-smoothstep(.10,.24,l))*shadow;
   float up=n.y*.5+.5;
   vec3 dark=c*uShade*(.80+.32*up)+c*uSky*.10*up; vec3 bright=c*uSunCol*(.97+.09*smoothstep(.55,1.,l));
   if(k==11){ dark=c*vec3(.93,.75,.78); lit=mix(lit,smoothstep(-.25,-.1,l),.35); edge=0.; } vec3 o=mix(dark,bright,lit); o=mix(o,o*vec3(1.16,.92,.80),edge*.5);
   if(k==10){ float s=pow(max(dot(reflect(-v,n),uSun),0.),10.); o+=vec3(1.,.9,.65)*(step(.5,s)*.35+step(.2,s)*.12); }
-  for(int i=0;i<4;i++){ vec3 d=uLampPos[i]-vPos; float r2=dot(d,d); float s=uLampPow[i]*(max(dot(n,normalize(d)),0.)*.8+.2)/(1.+r2*.09);  o+=c*uLampCol[i]*s; }
+  float soft=k==11?.62:1.; float gloss=k==10?1.:k==4?(n.y>.95?.55:.16):k==9||k==7?0.:.12; vec3 rv=reflect(-v,n);
+  for(int i=0;i<8;i++){ if(uLampPow[i]<.004) continue; vec3 d=uLampPos[i]-vPos; float r2=dot(d,d); vec3 dn=normalize(d); float dl=dot(n,dn); float wrap=smoothstep(-.35,.9,dl); float s=soft*uLampPow[i]*(wrap*.55+step(.12,dl)*.3+.08)/(1.+r2*.16); o+=c*uLampCol[i]*s;
+    float sp=max(dot(rv,dn),0.); o+=uLampCol[i]*uLampPow[i]*gloss*(pow(sp,26.)*.8+pow(sp,5.)*.10)/(1.+r2*.035); }
   float rim=pow(1.-max(dot(n,v),0.),4.); o+=(uSky*.5+uSunCol*.25*lit)*smoothstep(.35,.6,rim)*uRim;
   o=mix(o,c*1.08,glow)+uEmit;
   float f=1.-exp(-max(0.,far-14.)*uHazeK); f*=mix(1.,.62,smoothstep(0.,90.,vPos.y)); o=mix(o,uHaze,f*(1.-glow*.4));
@@ -108,9 +120,9 @@ void main(){
 }`;
 
 export const lamps = {
-  uLampPos: { value: [0, 1, 2, 3].map(() => new THREE.Vector3()) },
-  uLampCol: { value: [0, 1, 2, 3].map(() => new THREE.Color('#FFB46A')) },
-  uLampPow: { value: [0, 0, 0, 0] },
+  uLampPos: { value: [0, 1, 2, 3, 4, 5, 6, 7].map(() => new THREE.Vector3()) },
+  uLampCol: { value: [0, 1, 2, 3, 4, 5, 6, 7].map(() => new THREE.Color('#FFB46A')) },
+  uLampPow: { value: [0, 0, 0, 0, 0, 0, 0, 0] },
 };
 
 export function toon({ rim = 0.3, sway = 0, tinted = true, side = THREE.FrontSide }: { rim?: number; sway?: number; tinted?: boolean; side?: THREE.Side } = {}): THREE.ShaderMaterial {

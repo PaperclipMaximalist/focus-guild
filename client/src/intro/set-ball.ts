@@ -22,10 +22,12 @@ export function buildBall(dome: THREE.Mesh, tock: Tock, quality: 'high' | 'low')
   scene.add(floor);
   const geo = crystalGeometry();
   const spots = Array.from({ length: 12 }, (_, i): [number, number, number, number] => { const a = ((i + 0.5) / 12) * TAU; return [Math.sin(a) * 15.4, -0.2, Math.cos(a) * 15.4, 1.2 + rnd(i, 1) * 1.6]; });
+  // Behind them more, and behind those more again, until it is only a glitter on the edge of things.
+  for (let i = 0; i < 74; i += 1) { const a = rnd(i, 11) * TAU, r = 17 + rnd(i, 12) * 26; spots.push([Math.sin(a) * r, -0.6 - rnd(i, 13) * 1.4, Math.cos(a) * r, 0.7 + rnd(i, 14) * (r > 28 ? 4.2 : 2)]); }
   scene.add(clusters(geo, crystalMaterial(1.05), spots));
   const heart = many(geo, crystalMaterial(1.2), 1);
-  const shards = many(geo, crystalMaterial(1.35), 26);
-  for (let i = 0; i < 26; i += 1) shards.setColorAt(i, C.set(PINKS[i % PINKS.length]!));
+  const shards = many(geo, crystalMaterial(1.35), 110);
+  for (let i = 0; i < 110; i += 1) shards.setColorAt(i, C.set(PINKS[i % PINKS.length]!));
   const orbit = ['#79E4FF', '#FF6FB1', '#A68DFF', '#FFB27A'].map((c, i) => {
     const m = new THREE.Mesh(new THREE.TorusGeometry(3.5 + i * 0.95, 0.045 + (i === 1 ? 0.03 : 0), 6, 110), light(c, 1.9));
     scene.add(m);
@@ -62,8 +64,8 @@ export function buildBall(dome: THREE.Mesh, tock: Tock, quality: 'high' | 'low')
     const pull = inOut(ramp(t, CUE.engine - 1.3, CUE.engine));
     place(heart, 0, [0, 5.0 + Math.sin(t * 0.9) * 0.22, 0], [0, t * 0.4 + pull * 5, 0], [3.1 + pull, 3.7 + pull * 1.4, 3.1 + pull]);
     heart.instanceMatrix.needsUpdate = true;
-    for (let i = 0; i < 26; i += 1) {
-      const a = i * 2.4 + t * (0.22 + rnd(i, 1) * 0.2), r = 2.6 + rnd(i, 2) * 2.2, s = 0.25 + rnd(i, 5) * 0.4;
+    for (let i = 0; i < 110; i += 1) {
+      const big = i < 26, a = i * 2.4 + t * (big ? 0.22 + rnd(i, 1) * 0.2 : 0.06 + rnd(i, 1) * 0.12), r = big ? 2.6 + rnd(i, 2) * 2.2 : 5 + rnd(i, 2) * 9, s = big ? 0.25 + rnd(i, 5) * 0.4 : 0.07 + rnd(i, 5) * 0.16;
       place(shards, i, [Math.sin(a) * r, 4.2 + rnd(i, 3) * 5 + Math.sin(t + i) * 0.3, Math.cos(a) * r], [t * 0.5 + i, t * 0.7, 0], [s, s * 1.5, s]);
     }
     shards.instanceMatrix.needsUpdate = true;

@@ -5,7 +5,7 @@ import { rnd, TAU } from './ease';
 import { Kit } from './toon';
 
 type V3 = readonly [number, number, number];
-const WOOD = '#8A5238', DARK = '#5E3630', PALE = '#C98F5E', GOLD = '#F2B84B', PANE = '#FFD79A';
+const WOOD = '#7A4630', DARK = '#4A2A2A', PALE = '#A86E44', GOLD = '#F2B84B', PANE = '#FFD79A';
 
 export const HALL = { counter: [0, 0, -7.4] as V3, engine: [0, 0, -14.8] as V3, ball: [0, 1.18, -7.3] as V3, board: [-11.2, 0, -7] as V3, high: 17 };
 
@@ -79,13 +79,13 @@ export function buildHall(material: THREE.Material, crystal: THREE.Material): TH
   const g = new THREE.Group(), shell = new Kit(), k = new Kit(shell), gems = new Kit(shell);
   const W = 13, Z0 = 9, Z1 = -16.5, LEN = Z0 - Z1, mid = (Z0 + Z1) / 2, H = HALL.high;
   // Floor: boards, with a long carpet to the ring.
-  for (let i = 0; i < 26; i += 1) k.box(0.98, 0.3, LEN, i % 3 === 0 ? '#B9805A' : i % 3 === 1 ? '#C48B62' : '#AE7852', 'wood', [-12.5 + i, -0.15, mid]);
-  k.box(4.4, 0.06, LEN - 6, '#C2386E', 'cloth', [0, 0.02, mid + 1]);
+  for (let i = 0; i < 26; i += 1) k.box(0.98, 0.3, LEN, i % 3 === 0 ? '#8A5638' : i % 3 === 1 ? '#96603F' : '#7E4C34', 'wood', [-12.5 + i, -0.15, mid]);
+  k.box(4.4, 0.06, LEN - 6, '#8E2650', 'cloth', [0, 0.02, mid + 1]);
   for (const s of [-1, 1]) k.box(0.22, 0.07, LEN - 6, GOLD, 'cloth', [s * 1.95, 0.025, mid + 1]);
   // Walls: stone to the shoulder, plaster and timber above.
   for (const s of [-1, 1]) {
-    shell.box(0.8, 4.4, LEN, '#C4AFA8', 'stone', [s * (W + 0.4), 2.2, mid]);
-    shell.box(0.6, H - 4.4, LEN, '#FBE6C8', 'plaster', [s * (W + 0.4), 4.4 + (H - 4.4) / 2, mid]);
+    shell.box(0.8, 4.4, LEN, '#8E7F8C', 'stone', [s * (W + 0.4), 2.2, mid]);
+    shell.box(0.6, H - 4.4, LEN, '#C9A884', 'plaster', [s * (W + 0.4), 4.4 + (H - 4.4) / 2, mid]);
     k.box(0.5, 0.4, LEN, WOOD, 'wood', [s * (W - 0.05), 4.5, mid]);
     // The gallery, its rail, and what holds it up.
     shell.box(3.2, 0.3, LEN, PALE, 'wood', [s * (W - 1.6), 6.4, mid]);
@@ -109,8 +109,8 @@ export function buildHall(material: THREE.Material, crystal: THREE.Material): TH
   }
   for (let i = 0; i < 12; i += 1) for (const s of [-1, 1]) shell.box(14.6, 0.36, 0.3, DARK, 'wood', [s * 6.5, H + 3.1, Z0 - 1.4 - i * 3.1], [0, 0, -s * 0.5]);
   // The end wall, with the round window over the ring.
-  shell.box(W * 2 + 1.6, H + 8, 0.8, '#FBE6C8', 'plaster', [0, (H + 8) / 2, Z1]);
-  shell.box(W * 2, 3, 1.0, '#C4AFA8', 'stone', [0, 1.5, Z1]);
+  shell.box(W * 2 + 1.6, H + 8, 0.8, '#C9A884', 'plaster', [0, (H + 8) / 2, Z1]);
+  shell.box(W * 2, 3, 1.0, '#8E7F8C', 'stone', [0, 1.5, Z1]);
   // The counter.
   shell.at(HALL.counter, 0, () => {
     k.box(8.4, 1.05, 1.3, WOOD, 'wood', [0, 0.52, 0]);

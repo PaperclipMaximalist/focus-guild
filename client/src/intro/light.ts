@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { day, lamps } from './toon';
 import type { V3 } from './parts';
 
-export interface Mood { sun: V3; sunCol: string; shade: string; sky: string; haze: string; hazeK: number }
+export interface Mood { sun: V3; sunCol: string; shade: string; sky: string; haze: string; hazeK: number; /** The sun only comes in by the guild's windows. */ indoors?: boolean }
 
 const c = new THREE.Color();
 
@@ -16,7 +16,8 @@ export function setMood(m: Mood, dark = 0) {
   day.uHaze.value.set(m.haze);
   day.uHazeK.value = m.hazeK;
   day.uDark.value = dark;
-  lamps.uLampPow.value = [0, 0, 0, 0];
+  day.uGobo.value = m.indoors ? 1 : 0;
+  lamps.uLampPow.value = [0, 0, 0, 0, 0, 0, 0, 0];
 }
 
 export function setLamp(i: number, at: V3, color: string, power: number) {

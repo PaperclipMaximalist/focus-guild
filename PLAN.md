@@ -9,7 +9,8 @@ Build Phase". History with hours: `WORKLOG.md`.
 the website's first screen for a signed-out visitor; their own words become its first
 quest. This is the second cut, after Alex's notes on the first: pencil on paper until a
 little door opens, then one guild room, Tock's new model, labels, a clockwork focus
-machine, and a plan the app's own planner made. No server, database or deploy-setting
+machine, and a plan the app's own planner made. Its light, focus and detail were then redone
+to match a film Alex sent as the quality to aim for. No server, database or deploy-setting
 change. Open: Alex's verdict on it and on the computer-made voices (replacing one is a
 WAV file and one command), and a try on a real phone. Everything
 about it: `design/intro/README.md`.

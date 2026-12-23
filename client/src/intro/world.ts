@@ -14,7 +14,7 @@ import { CLOAKS, Hero } from './people';
 import { buildBall } from './set-ball';
 import { buildDesk } from './set-desk';
 import { BALL, buildRoom, SHE } from './set-room';
-import { buildVista, DOOR } from './set-vista';
+import { buildVista, walkerAt, DOOR } from './set-vista';
 import { setMood } from './light';
 import { CUE, DURATION, line } from './timeline';
 import { Tock } from './tock3d';
@@ -22,9 +22,9 @@ import { day } from './toon';
 
 type Set3 = 'tunnel' | 'vista' | 'room' | 'ball' | 'desk';
 
-export interface WorldFrame { set: Set3; flash: number; haze: number; /** 1 is a pencil drawing, 0 full colour. */ drawn: number; /** Where the colour comes in from, as a share of the frame from the top left. */ from: [number, number] }
+export interface WorldFrame { set: Set3; flash: number; haze: number; /** 1 is a pencil drawing, 0 full colour. */ drawn: number; /** Where the colour comes in from, as a share of the frame from the top left. */ from: [number, number]; /** How far off things are sharp, and how quickly they stop being so. */ focus: number; open: number; /** Whoever is nearer than this is talking to us, and stays sharp. */ keep: number; beam: string }
 
-interface Shot { from: number; set: Set3; pos: (k: number, t: number) => V3; look: (k: number, t: number) => V3; fov: number; roll?: (t: number) => number; /** On an upright frame, how far the aim moves across. */ tall?: number; /** And how much further off it stands. */ back?: number }
+interface Shot { from: number; set: Set3; pos: (k: number, t: number) => V3; look: (k: number, t: number) => V3; fov: number; roll?: (t: number) => number; /** On an upright frame, how far the aim moves across. */ tall?: number; /** And how much further off it stands. */ back?: number; /** What is sharp, if it is not what is aimed at, and how open the lens is. */ sharp?: (k: number, t: number) => V3; open?: number; keep?: number }
 
 const lerp3 = (a: V3, b: V3, k: number): V3 => [mix(a[0], b[0], k), mix(a[1], b[1], k), mix(a[2], b[2], k)];
 const through: V3 = [DOOR[0], DOOR[1] + 1.55, DOOR[2] + 0.5];
@@ -35,26 +35,26 @@ let tallView = false;
 const SHOTS: readonly Shot[] = [
   { from: 0, set: 'tunnel', pos: (_k, t) => [Math.sin(t * 1.3) * 0.7, Math.cos(t * 1.1) * 0.7, 6 - tunnelRun(t)], look: (_k, t) => [Math.sin(t * 0.9) * 1.2, Math.cos(t * 1.2), -30 - tunnelRun(t)], fov: 62, roll: (t) => (t - CUE.tear) * 0.32 },
   { from: CUE.vista, set: 'vista', pos: (k) => lerp3([1.1, 1.3, 4.2], [3.2, 4.4, 13.5], inOut(clamp(k * 1.12))), look: (k) => lerp3([0, 1.4, -10], [-1.5, 7.5, -60], smooth(k)), fov: 46 },
-  { from: 37.2, set: 'vista', pos: (k) => lerp3([-3.4, 1.5, 4.6], [-2.6, 1.6, 4.1], k), look: () => [1.6, 2.2, -14], fov: 40, tall: 5.2 },
-  { from: CUE.face, set: 'vista', pos: (k) => lerp3([0.9, 1.7, -7.4], [0.1, 1.25, -4.0], smooth(k)), look: (k) => lerp3([0, 1.75, 0], [0, 1.35, 0], k), fov: 40 },
-  { from: CUE.door, set: 'vista', back: 0.55, pos: (k) => (k < 0.6 ? lerp3([0.7, 1.9, 8.2], [0.4, 1.7, 6.9], smooth(k / 0.6)) : lerp3([0.4, 1.7, 6.9], through, inCubic((k - 0.6) / 0.4))), look: (k) => lerp3([-0.75, 1.55, -1.0], [DOOR[0], DOOR[1] + 1.55, DOOR[2] - 3], smooth(clamp((k - 0.5) / 0.3))), fov: 44 },
-  { from: CUE.room, set: 'room', pos: (k) => lerp3([0, 1.5, 8.4], [1.6, 3.0, 5.6], outCubic(k)), look: (k) => lerp3([0, 3.0, -8], [0, 4.6, -12], smooth(k)), fov: 58 },
-  { from: 77.4, set: 'room', pos: (k) => lerp3([-0.5, 2.5, -4.6], [-0.2, 2.45, -5.0], k), look: () => [SHE[0] - 0.35, 2.4, SHE[2]], fov: 40 },
-  { from: 80.7, set: 'room', pos: (k) => lerp3([4.6, 3.0, -2.6], [4.0, 2.8, -3.0], smooth(k)), look: () => [-0.35, 2.55, -6.5], fov: 48, back: 0.7, tall: -1.2 },
-  { from: 85.2, set: 'room', pos: (k) => lerp3([2.9, 2.7, -3.5], [0, BALL[1], BALL[2] + 0.72], inCubic(k)), look: (k) => lerp3([-0.25, 2.2, -6.6], BALL, smooth(clamp(k * 1.6))), fov: 44 },
-  { from: CUE.ball, set: 'ball', pos: (k) => lerp3([1.0, 6.4, 15.8], [1.4, 2.6, 14.2], outCubic(k)), look: (k) => lerp3([0, 5.6, 0], [-0.2, 4.3, 0], smooth(k)), fov: 52 },
-  { from: CUE.labels, set: 'ball', pos: (k, t) => { const a = 0.5 + (t - CUE.labels) * 0.045; return [Math.sin(a) * 13, 4.6 - k * 0.8, Math.cos(a) * 13]; }, look: () => [0, 5.0, 0], fov: 50 },
+  { from: 37.2, open: 1.1, sharp: (_k, t) => walkerAt(t), set: 'vista', pos: (k) => lerp3([-3.4, 1.5, 4.6], [-2.6, 1.6, 4.1], k), look: () => [1.6, 2.2, -14], fov: 40, tall: 5.2 },
+  { from: CUE.face, open: 1.4, sharp: () => [0, 1.5, 0], set: 'vista', pos: (k) => lerp3([0.9, 1.7, -7.4], [0.1, 1.25, -4.0], smooth(k)), look: (k) => lerp3([0, 1.75, 0], [0, 1.35, 0], k), fov: 40 },
+  { from: CUE.door, open: 1.2, sharp: (_k, t) => walkerAt(t), set: 'vista', back: 0.55, pos: (k) => (k < 0.6 ? lerp3([0.7, 1.9, 8.2], [0.4, 1.7, 6.9], smooth(k / 0.6)) : lerp3([0.4, 1.7, 6.9], through, inCubic((k - 0.6) / 0.4))), look: (k) => lerp3([-0.75, 1.55, -1.0], [DOOR[0], DOOR[1] + 1.55, DOOR[2] - 3], smooth(clamp((k - 0.5) / 0.3))), fov: 44 },
+  { from: CUE.room, open: 1.0, sharp: () => [0, 2, -7], set: 'room', pos: (k) => lerp3([0, 1.5, 8.4], [1.6, 3.0, 5.6], outCubic(k)), look: (k) => lerp3([0, 3.0, -8], [0, 4.6, -12], smooth(k)), fov: 58 },
+  { from: 77.4, open: 2.0, sharp: () => SHE, set: 'room', pos: (k) => lerp3([-0.5, 2.5, -4.6], [-0.2, 2.45, -5.0], k), look: () => [SHE[0] - 0.35, 2.4, SHE[2]], fov: 40 },
+  { from: 80.7, open: 1.1, sharp: () => [0.6, 2, -7.6], set: 'room', pos: (k) => lerp3([4.6, 3.0, -2.6], [4.0, 2.8, -3.0], smooth(k)), look: () => [-0.35, 2.55, -6.5], fov: 48, back: 0.7, tall: -1.2 },
+  { from: 85.2, open: 1.4, sharp: () => [0, 2, -6.7], set: 'room', pos: (k) => lerp3([2.9, 2.7, -3.5], [0, BALL[1], BALL[2] + 0.72], inCubic(k)), look: (k) => lerp3([-0.25, 2.2, -6.6], BALL, smooth(clamp(k * 1.6))), fov: 44 },
+  { from: CUE.ball, open: 0.9, keep: 7.6, sharp: () => [0, 4, 0], set: 'ball', pos: (k) => lerp3([1.0, 6.4, 15.8], [1.4, 2.6, 14.2], outCubic(k)), look: (k) => lerp3([0, 5.6, 0], [-0.2, 4.3, 0], smooth(k)), fov: 52 },
+  { from: CUE.labels, open: 1.0, keep: 7.6, sharp: () => [0, 4, 0], set: 'ball', pos: (k, t) => { const a = 0.5 + (t - CUE.labels) * 0.045; return [Math.sin(a) * 13, 4.6 - k * 0.8, Math.cos(a) * 13]; }, look: () => [0, 5.0, 0], fov: 50 },
   { from: CUE.graph, set: 'ball', pos: (_k, t) => graphRide(t, tallView).pos, look: (_k, t) => graphRide(t).look, fov: 54, back: 0.75 },
-  { from: CUE.engine, set: 'room', pos: (k) => lerp3([-5.4, 7.2, -4.6], [3.4, 5.4, -4.0], inOut(k)), look: (k) => lerp3([-5.4, 6.4, -14.8], [2.4, 5.2, -14.8], inOut(clamp(k * 1.05))), fov: 54 },
-  { from: CUE.board, set: 'room', pos: (k) => lerp3([0.6, 4.4, -2.6], [0, 4.6, -3.2], k), look: () => [0, 5.4, -14], fov: 56 },
-  { from: CUE.start, set: 'room', pos: (k) => lerp3([-5.6, 2.1, -1.7], [-5.0, 2.0, -2.2], k), look: (k) => lerp3([-2.6, 1.4, -5.4], [-2.2, 1.9, -5.4], smooth(k)), fov: 42 },
-  { from: CUE.exam, set: 'room', pos: (k) => lerp3([1.2, 1.0, 5.4], [0.6, 0.8, 5.0], k), look: (k) => [0, mix(1.3, 2.9, smooth(k)), 0], fov: 46 },
-  { from: CUE.book, set: 'room', pos: (k) => lerp3([-0.7, 2.7, -4.7], [-0.4, 2.6, -5.1], k), look: () => [1.0, 1.95, -8.3], fov: 42 },
-  { from: CUE.late, set: 'room', pos: (k) => lerp3([0, 4.6, -3.2], [0.4, 4.4, -2.9], k), look: () => [0, 5.4, -14], fov: 56 },
-  { from: 153.4, set: 'room', pos: (k) => lerp3([1.4, 1.9, 0.2], [1.0, 1.85, -0.3], k), look: () => [-0.5, 1.75, -4.8], fov: 40 },
-  { from: CUE.desk, set: 'desk', pos: (k) => lerp3([0, 2.9, 6.4], [0, 3.1, 8.6], outCubic(k)), look: () => [0, 2.75, 0], fov: 44 },
-  { from: CUE.screen, set: 'desk', pos: (k) => lerp3([2.0, 3.0, 7.2], [1.4, 3.0, 6.9], k), look: () => [0.6, 2.7, 0], fov: 44 },
-  { from: CUE.title, set: 'desk', pos: (k) => lerp3([0, 3.5, 8.2], [0, 3.9, 9.4], outCubic(k)), look: () => [0, 4.0, 0], fov: 44 },
+  { from: CUE.engine, open: 1.0, sharp: (k) => [k * 2, 5, -12], set: 'room', pos: (k) => lerp3([-5.4, 7.2, -4.6], [3.4, 5.4, -4.0], inOut(k)), look: (k) => lerp3([-5.4, 5.3, -14.8], [2.4, 4.1, -14.8], inOut(clamp(k * 1.05))), fov: 54 },
+  { from: CUE.board, open: 0.8, keep: 7.6, set: 'room', pos: (k) => lerp3([0.6, 4.4, -2.6], [0, 4.6, -3.2], k), look: () => [0, 5.4, -14], fov: 56 },
+  { from: CUE.start, open: 1.5, sharp: () => [-2.7, 1.5, -5.6], set: 'room', pos: (k) => lerp3([-5.6, 2.1, -1.7], [-5.0, 2.0, -2.2], k), look: (k) => lerp3([-2.6, 1.4, -5.4], [-2.2, 1.9, -5.4], smooth(k)), fov: 42 },
+  { from: CUE.exam, open: 1.4, sharp: () => [0, 1.5, 0], set: 'room', pos: (k) => lerp3([1.2, 1.0, 5.4], [0.6, 0.8, 5.0], k), look: (k) => [0, mix(1.3, 2.9, smooth(k)), 0], fov: 46 },
+  { from: CUE.book, open: 1.1, sharp: () => [0.72, 1.5, -6.5], set: 'room', pos: (k) => lerp3([1.7, 2.5, -4.1], [1.45, 2.45, -4.5], k), look: () => [0.75, 1.85, -8.0], fov: 44, tall: -0.75 },
+  { from: CUE.late, open: 0.8, keep: 7.6, set: 'room', pos: (k) => lerp3([0, 4.6, -3.2], [0.4, 4.4, -2.9], k), look: () => [0, 5.4, -14], fov: 56 },
+  { from: 153.4, open: 1.25, sharp: () => [-0.5, 1.5, -4.85], set: 'room', pos: (k) => lerp3([1.4, 1.9, 0.2], [1.0, 1.85, -0.3], k), look: () => [-0.5, 1.75, -4.8], fov: 40 },
+  { from: CUE.desk, open: 0.9, sharp: () => [0, 1.8, 0.8], set: 'desk', pos: (k) => lerp3([0, 2.9, 6.4], [0, 3.1, 8.6], outCubic(k)), look: () => [0, 2.75, 0], fov: 44 },
+  { from: CUE.screen, open: 1.0, sharp: () => [0, 1.8, 0.8], set: 'desk', pos: (k) => lerp3([2.0, 3.0, 7.2], [1.4, 3.0, 6.9], k), look: () => [0.6, 2.7, 0], fov: 44 },
+  { from: CUE.title, open: 1.2, sharp: () => [0, 1.8, 0.8], set: 'desk', pos: (k) => lerp3([0, 3.5, 8.2], [0, 3.9, 9.4], outCubic(k)), look: () => [0, 4.0, 0], fov: 44 },
 ];
 
 function tunnelRun(t: number): number {
@@ -127,7 +127,10 @@ export class World {
     );
     const haze = window01(t, 57.5, CUE.door - 0.1, 7, 0.3) * 0.4 + window01(t, CUE.labels - 0.2, CUE.graph + 0.1, 0.8, 0.4) * 0.4
       + window01(t, CUE.board - 0.1, CUE.start, 0.6, 0.05) * 0.62 + window01(t, CUE.late, 153.4, 0.3, 0.05) * 0.62 + window01(t, CUE.screen, CUE.title, 0.4, 0.2) * 0.5 + window01(t, CUE.title, DURATION + 9, 0.6, 1) * 0.12;
-    return { set: shot.set, flash: flash * flash, haze, drawn: drawnAt(t), from: this.project([DOOR[0], DOOR[1] + 1.4, DOOR[2]]) };
+    const [sx, sy, sz] = shot.sharp ? shot.sharp(k, t) : [ax, ay, az];
+    const ahead = cam.getWorldDirection(new THREE.Vector3());
+    const focus = Math.max(0.5, new THREE.Vector3(sx, sy, sz).sub(cam.position).dot(ahead));
+    return { focus, open: shot.open ?? 0, keep: shot.keep ?? 0, beam: '#FFC98A', set: shot.set, flash: flash * flash, haze, drawn: drawnAt(t), from: this.project([DOOR[0], DOOR[1] + 1.4, DOOR[2]]) };
   }
 
   /** Tock keeps his place beside the words, whatever the camera does. */
@@ -157,7 +160,7 @@ export class World {
       this.hero.pose({ at: [p.x, p.y, p.z], turn: Math.atan2(cam.position.x - p.x, cam.position.z - p.z) + 0.35, scale: (wide ? 0.4 : 0.24) * h, squash: Math.sin(t * 17) * 0.006 + 0.04, left: [1.9, 0.3], right: [1.9, 0.3], look: 0.2 });
     }
     // Beside him, when it has worked.
-    if (t >= 153.4 && t < CUE.desk) this.tock.pose(t, { at: [0.2, 0.85, -4.9], turn: 0.1 - 0.5 * (1 - v), scale: 0.72, face: 'happy', talk: v, show: 0.3, wave: window01(t, 157.0, 158.6, 0.2, 0.2) });
+    if (t >= 153.4 && t < CUE.desk) this.tock.pose(t, { at: [aspect < 1 ? -0.2 : 0.62, 0.72, -4.9], turn: 0.05 - 0.3 * (1 - v), scale: 0.72, face: 'happy', talk: v, show: 0.3, wave: window01(t, 157.0, 158.6, 0.2, 0.2) });
   }
 
   scene(set: string): THREE.Scene {

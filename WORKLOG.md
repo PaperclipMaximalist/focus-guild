@@ -385,6 +385,7 @@ Rebuilt from file timestamps; the phase log lists Phases 2–6 as done this day.
 - What looking caught: flashes that read as grey fog, a visitor's quest buried under the pile a moment after it appeared, controls sitting on the plan's header, words going soft when a slow device lowers the picture's size (they are now drawn apart from it).
 - Not done by a person yet: nobody has listened to the voices critically, and it has only run on software graphics, not on a real phone.
 - Second cut, same day, from Alex's notes on the first ("the last 25 seconds ish is just plain goofy", no castle, no town, one Tock, "just a little magical door", "a 2d hand sketched artstyle can be cool"): the first 1:10 kept and redrawn in pencil, the nine seconds after it grown to twenty-one, everything from there new. A whole town was modelled and thrown away on the way. The plan, the re-plan and the XP on screen were run through the real planner and `computeXP` instead of being written by hand.
+- **Later on Dec 23:** Alex sent a film made in code as the quality to aim for ("comparable quality", not its realism). The solid half was relit and dressed to match: window beams and lamps, shade where things touch, one thing in focus per shot, thousands of small things, and the machine rebuilt darker and denser. Tock's glass-dome model went in.
 
 
 ## Phases, as named in the project's own log

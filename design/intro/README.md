@@ -32,6 +32,8 @@ plan. If the planner changes its mind, change the film.
 | `client/src/intro/set-{vista,room,ball,desk}.ts` | The four sets: the ledge and the door, the guild room, inside the crystal, his desk at night |
 | `client/src/intro/{hall,engine,graph}.ts` | The room itself, the focus machine, the graph of quests |
 | `client/src/intro/people.ts`, `tock3d.ts` | The people, and Tock (`art/tock.glb`, the model from the mascot redesign: replace the file to change him) |
+| `client/src/intro/lens.ts` | The air and the glass in front of the set: window beams, lamp glow, shade where things touch, and a lens that is sharp at one distance |
+| `client/src/intro/dressing.ts` | What fills the room: lanterns, pennants, ivy, the counter's clutter. All stamped out many at a time |
 | `client/src/intro/inkpass.ts`, `toon.ts`, `light.ts`, `parts.ts` | The pencil, the paint, the light, and the box of shapes everything is built from |
 | `client/src/intro/overlay.ts`, `icons.ts` | Bubbles, what people say, the labels, the organizer, the app's screens, the title |
 | `client/src/intro/film.ts` | Draws the film at any time `t`. The website and the video file both use it. |
@@ -67,3 +69,17 @@ plan. If the planner changes its mind, change the film.
 
 The voices are made by a program (Kokoro, open licence), the music and effects by
 arithmetic in `score.py`. Nothing in the film is sampled or licensed from anyone.
+
+## What makes a shot look finished
+
+Learned on 2026-12-23 from a film Alex sent (an oak tree, also made in code). The
+second cut was well built and still looked clunky, because every surface was lit the
+same, everything was in focus, and big shapes were bare. What fixed it, in order:
+
+1. **One reason for the light.** The room is dark; light comes from four windows and
+   from lamps you can see. `Mood.indoors` lets the sun in by the windows only.
+2. **Few colours.** Honey where it is lit, plum where it is not, one accent.
+3. **One thing in focus.** Every shot in `world.ts` names what is `sharp` and how
+   `open` the lens is. Words on screen are drawn afterwards, so they never blur.
+4. **Small things, many times.** Instanced: a thousand of something costs one draw.
+5. **Close and low.** If a shot looks empty, move in before adding anything.

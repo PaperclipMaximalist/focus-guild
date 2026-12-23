@@ -7,6 +7,7 @@ import { crystalMaterial, lamp, light, planet, solid } from './materials';
 import { clusters, crystalGeometry, many, motes, place, rock, Slimes, stone, type V3 } from './parts';
 import { Hero } from './people';
 import { CUE } from './timeline';
+import { ivy, shape } from './dressing';
 import { Kit, toon } from './toon';
 
 const DUSK: Mood = { sun: [-0.6, 0.5, 0.62], sunCol: '#FFC9D6', shade: '#6A60BE', sky: '#9A6AE0', haze: '#6A3AA0', hazeK: 0.0030 };
@@ -55,12 +56,20 @@ export function buildVista(dome: THREE.Mesh, quality: 'high' | 'low') {
   const door = new THREE.Group();
   const frame = new Kit(), gems = new Kit(frame);
   const W2 = 1.02, H2 = 2.35;
-  for (const sx of [-1, 1]) { frame.box(0.34, H2 + 0.1, 0.5, '#7A4A34', 'wood', [sx * (W2 + 0.17), H2 / 2, 0]); frame.box(0.5, 0.3, 0.66, '#9A92B8', 'stone', [sx * (W2 + 0.17), 0.15, 0]); }
+  for (const sx of [-1, 1]) { frame.box(0.34, H2 + 0.1, 0.5, '#7A4A34', 'wood', [sx * (W2 + 0.17), H2 / 2, 0]); frame.box(0.5, 0.3, 0.66, '#9A92B8', 'stone', [sx * (W2 + 0.17), 0.15, 0]);
+    // Stones stacked outside the timber, no two alike.
+    for (let i = 0; i < 9; i += 1) frame.box(0.34 + rnd(i, sx + 3) * 0.22, 0.27, 0.5 + rnd(i, sx + 5) * 0.2, ['#8C82A8', '#9A92B8', '#7A7096', '#A79CBE'][Math.floor(rnd(i, sx + 7) * 4)]!, 'plain', [sx * (W2 + 0.52), 0.14 + i * 0.285, 0], [0, (rnd(i, sx + 9) - 0.5) * 0.16, (rnd(i, sx + 11) - 0.5) * 0.05]); }
+  for (let i = 0; i < 15; i += 1) { const a = ((i + 0.5) / 15) * Math.PI, r = W2 + 0.5 + rnd(i, 15) * 0.06; frame.box(0.32 + rnd(i, 16) * 0.12, 0.35, 0.5 + rnd(i, 17) * 0.18, ['#8C82A8', '#9A92B8', '#7A7096', '#A79CBE'][Math.floor(rnd(i, 18) * 4)]!, 'plain', [Math.cos(a) * r, H2 + Math.sin(a) * r, 0], [0, 0, a]); }
   for (let i = 0; i < 9; i += 1) { const a = ((i + 0.5) / 9) * Math.PI; frame.box(0.4, 0.36, 0.54, i === 4 ? '#F2B84B' : i % 2 ? '#8A5640' : '#7A4A34', 'wood', [Math.cos(a) * (W2 + 0.17), H2 + Math.sin(a) * (W2 + 0.17), 0], [0, 0, a]); }
   frame.box(2.9, 0.16, 1.1, '#9A92B8', 'stone', [0, -0.03, 0.2]);
+  // A path that comes from nowhere: flat stones, larger towards the step.
+  for (let i = 0; i < 26; i += 1) { const q = i / 26, z = 0.95 + q * 6.4, x = Math.sin(q * 3.1) * -1.3 + ((i % 3) - 1) * 0.62 + (rnd(i, 21) - 0.5) * 0.3, r = 0.34 - q * 0.1 + rnd(i, 22) * 0.1; frame.add(new THREE.CylinderGeometry(r, r * 1.08, 0.09, 6 + (i % 3)), ['#8C82A8', '#A79CBE', '#7A7096'][i % 3]!, 'plain', [x, 0.0, z], [0, rnd(i, 23) * 3, 0], [1.15, 1, 0.85]); }
+  // Pots by the step, a mat, a milk bottle: somebody lives here.
+  for (const [x, z, s] of [[-1.75, 0.55, 1], [-2.15, 0.85, 0.7], [1.85, 0.5, 0.85]] as const) { frame.add(new THREE.CylinderGeometry(0.24 * s, 0.17 * s, 0.36 * s, 12), '#A8573E', 'plain', [x, 0.18 * s, z], [0, 0, 0], [1, 1, 1], true); frame.add(new THREE.TorusGeometry(0.24 * s, 0.035, 6, 16), '#BC6A4A', 'plain', [x, 0.36 * s, z], [Math.PI / 2, 0, 0], [1, 1, 1], true); }
+  frame.box(1.3, 0.04, 0.62, '#8E2650', 'cloth', [0, 0.07, 0.95]); frame.box(1.1, 0.045, 0.42, '#C2773A', 'cloth', [0, 0.072, 0.95]);
   gems.add(new THREE.OctahedronGeometry(0.2), '#FFFFFF', 'glow', [0, H2 + W2 + 0.62, 0], [0, 0.4, 0], [0.8, 1.5, 0.8]);
   // A lantern on a bracket, and the guild's sign.
-  frame.box(0.7, 0.08, 0.08, '#4A3A52', 'metal', [W2 + 0.65, 2.5, 0.1]); frame.box(0.3, 0.42, 0.3, '#FFCF8A', 'glow', [W2 + 0.95, 2.18, 0.1]); frame.add(new THREE.ConeGeometry(0.28, 0.22, 4), '#4A3A52', 'metal', [W2 + 0.95, 2.5, 0.1], [0, Math.PI / 4, 0]);
+  frame.box(0.7, 0.08, 0.08, '#4A3A52', 'metal', [W2 + 0.65, 2.5, 0.1]); frame.box(0.26, 0.4, 0.26, '#FFDCA0', 'glow', [W2 + 0.95, 2.18, 0.1]); for (const lx of [-1, 1]) for (const lz of [-1, 1]) frame.box(0.035, 0.46, 0.035, '#4A3A52', 'metal', [W2 + 0.95 + lx * 0.15, 2.18, 0.1 + lz * 0.15]); frame.box(0.38, 0.05, 0.38, '#4A3A52', 'metal', [W2 + 0.95, 1.95, 0.1]); frame.add(new THREE.ConeGeometry(0.28, 0.22, 4), '#4A3A52', 'metal', [W2 + 0.95, 2.5, 0.1], [0, Math.PI / 4, 0]);
   const cut = gems.mesh(crystalMaterial(1.3));
   cut.castShadow = false;
   door.add(frame.mesh(paint), cut);
@@ -81,6 +90,24 @@ export function buildVista(dome: THREE.Mesh, quality: 'high' | 'low') {
   leaf.add(lk.mesh(paint));
   leaf.position.set(-W2, 0, 0.05);
   door.add(beyond, leaf);
+  const leafy = toon({ sway: 1, side: THREE.DoubleSide });
+  door.add(ivy(paint, leafy, [
+    [[-1.62, 0.1, 0.32], [-1.7, 1.3, 0.36], [-1.55, 2.5, 0.34], [-0.9, 3.55, 0.34], [0.05, 3.95, 0.34]], [[-1.75, 0.1, 0.2], [-1.85, 1.0, 0.3], [-1.75, 1.9, 0.32]],
+    [[0.05, 3.95, 0.34], [0.7, 3.8, 0.36], [1.2, 3.3, 0.38], [1.35, 2.75, 0.36]], [[-1.75, 0.35, 0.55], [-1.8, 0.75, 0.6], [-1.6, 1.0, 0.62]], [[1.85, 0.3, 0.5], [1.9, 0.7, 0.55], [1.75, 0.95, 0.5]],
+  ], quality === 'high' ? 80 : 46, 0.95));
+  // Grass comes up round it as the colour does.
+  const bladeN = quality === 'high' ? 1500 : 700;
+  const blade = many(shape(paint, (k) => { const b = new THREE.BufferGeometry(); b.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-0.03, 0, 0, 0.03, 0, 0, 0.05, 0.42, 0.06]), 3)); k.add(b, '#FFFFFF', 'leaf'); }), leafy, bladeN);
+  const roots: { at: V3; far: number; s: number; a: number }[] = [];
+  for (let i = 0; roots.length < bladeN; i += 1) {
+    const clump = Math.floor(rnd(i, 31) * 90), a = rnd(clump, 32) * 6.283, r = 1.2 + rnd(clump, 33) ** 0.7 * 7.5, x = Math.sin(a) * r + (rnd(i, 34) - 0.5) * 0.7, z = Math.cos(a) * r * 0.9 + 1.5 + (rnd(i, 35) - 0.5) * 0.7;
+    // Not on the path, and not through the step.
+    if (z > 0.3 && Math.abs(x - Math.sin(clamp((z - 0.95) / 6.4) * 3.1) * -1.3) < 1.05) { if (i > 40000) break; continue; }
+    roots.push({ at: [x, -0.04, z], far: Math.hypot(x, z), s: 0.5 + rnd(i, 36) * 0.9, a: rnd(i, 37) * 6.283 });
+  }
+  roots.forEach((_r, i) => blade.setColorAt(i, new THREE.Color(['#5E4FA8', '#7A5AC0', '#A85AA8', '#4A6A9A', '#D070B0'][Math.floor(rnd(i, 38) * 5)]!)));
+  const buds = many(new THREE.SphereGeometry(0.05, 8, 6), light('#FFC0DC', 1.7), 60);
+  door.add(blade, buds);
   door.position.set(...(DOOR as [number, number, number]));
   door.rotation.y = -0.16;
   scene.add(door);
@@ -100,7 +127,7 @@ export function buildVista(dome: THREE.Mesh, quality: 'high' | 'low') {
     const walking = t >= CUE.door;
     setMood(DUSK);
     const open = inOut(ramp(t, CUE.open, CUE.open + 0.9));
-    setLamp(0, [DOOR[0], DOOR[1] + 1.6, DOOR[2] + 1.2], '#FFB46A', open * 2.4);
+    setLamp(0, [DOOR[0], DOOR[1] + 1.6, DOOR[2] + 1.2], '#FFB46A', open * 1.6);
     setLamp(1, [2.5, 3, 4], '#FF7ABF', 0.35);
     lamp.uMist.value.set('#5A3096');
     lamp.uMistK.value = 0.0042;
@@ -137,6 +164,11 @@ export function buildVista(dome: THREE.Mesh, quality: 'high' | 'low') {
     // The adventurer.
     door.visible = walking;
     if (walking) {
+      const grown = (d: number) => outBack(clamp((t - CUE.open - 0.1 - d * 0.13) / 0.5), 1.6);
+      if (t < CUE.open + 3.2) roots.forEach(({ at, far: d, s, a }, i) => { const g = Math.max(0.001, grown(d) * s); place(blade, i, at, [0, a, 0], [1.3, g, 1]); });
+      blade.instanceMatrix.needsUpdate = true;
+      for (let i = 0; i < 60; i += 1) { const { at, far: d } = roots[i * 11]!, s = Math.max(0.001, grown(d + 1)) * (0.6 + rnd(i, 41) * 0.8); place(buds, i, [at[0], 0.3 + rnd(i, 42) * 0.9 + Math.sin(t * 0.9 + i) * 0.15, at[2]], [0, 0, 0], [s, s, s]); }
+      buds.instanceMatrix.needsUpdate = true;
       // It pops up out of the page, creaks open, and he shuffles in under the whole heap of it.
       const born = outBack(ramp(t, CUE.door + 0.25, CUE.door + 0.8), 1.6);
       door.scale.set(Math.max(0.001, born), Math.max(0.001, born), Math.max(0.001, born));

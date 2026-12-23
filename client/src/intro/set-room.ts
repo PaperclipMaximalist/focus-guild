@@ -6,13 +6,14 @@ import { Engine } from './engine';
 import { buildHall, HALL, noticeCloth } from './hall';
 import { setLamp, setMood, shadowLight, type Mood } from './light';
 import { crystalMaterial, lamp } from './materials';
-import { motes, type V3 } from './parts';
+import { COUNTER_LAMPS, dressRoom } from './dressing';
+import type { V3 } from './parts';
 import { blinks, CLOAKS, Hero, Receptionist, talking } from './people';
 import { CUE, line } from './timeline';
 import type { Tock } from './tock3d';
 import { Kit, NOISE, toon } from './toon';
 
-const WARM: Mood = { sun: [-0.5, 0.62, 0.6], sunCol: '#FFE6C4', shade: '#9A84BC', sky: '#FFB98A', haze: '#C98AA8', hazeK: 0.006 };
+const WARM: Mood = { sun: [-0.62, 0.56, 0.42], sunCol: '#FFC27E', shade: '#5A4676', sky: '#7A5AA0', haze: '#4A2C62', hazeK: 0.014, indoors: true };
 export const BALL: V3 = [0, 2.02, HALL.ball[2]];
 export const SHE: V3 = [1.75, 0.42, -8.75];
 
@@ -58,10 +59,19 @@ export function buildRoom(quality: 'high' | 'low', tock: Tock) {
   const glassM = glass();
   const ball = new THREE.Mesh(new THREE.SphereGeometry(0.66, 48, 36), glassM);
   const stand = new THREE.Group();
-  const brass = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.09, 10, 36), new THREE.MeshBasicMaterial({ color: '#E3A244' }));
-  brass.rotation.x = Math.PI / 2; brass.position.y = -0.58;
-  const claw = [0, 1, 2, 3].map((i) => { const m = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.05, 8, 20, 1.3), new THREE.MeshBasicMaterial({ color: '#F2B84B' })); m.rotation.set(0, (i * Math.PI) / 2, -1.45); m.scale.setScalar(1.42); return m; });
-  stand.add(brass, ...claw);
+  // Four brass claws on a turned foot, with a stone in every knuckle.
+  const cast = new Kit(), stones = new Kit(cast);
+  for (const [r, h, y] of [[0.62, 0.07, -0.86], [0.54, 0.06, -0.8], [0.4, 0.1, -0.72]] as const) cast.add(new THREE.CylinderGeometry(r * 0.94, r, h, 28), '#B07A34', 'metal', [0, y, 0], [0, 0, 0], [1, 1, 1], true);
+  cast.add(new THREE.TorusGeometry(0.47, 0.05, 8, 36), '#D9A24A', 'metal', [0, -0.5, 0], [Math.PI / 2, 0, 0], [1, 1, 1], true);
+  for (let i = 0; i < 18; i += 1) cast.add(new THREE.SphereGeometry(0.028, 6, 5), '#F2C470', 'metal', [Math.sin((i / 18) * Math.PI * 2) * 0.58, -0.8, Math.cos((i / 18) * Math.PI * 2) * 0.58], [0, 0, 0], [1, 1, 1], true);
+  for (let i = 0; i < 4; i += 1) cast.at([0, 0, 0], (i / 4) * Math.PI * 2 + Math.PI / 8, () => {
+    const c = new THREE.CatmullRomCurve3([[0.3, -0.76, 0], [0.58, -0.66, 0], [0.7, -0.36, 0], [0.71, -0.02, 0], [0.62, 0.2, 0]].map(([x, y, z]) => new THREE.Vector3(x, y, z)));
+    cast.add(new THREE.TubeGeometry(c, 18, 0.045, 8), '#D9A24A', 'metal', [0, 0, 0], [0, 0, 0], [1, 1, 1], true); cast.add(new THREE.SphereGeometry(0.062, 10, 8), '#F2C470', 'metal', [0.62, 0.2, 0], [0, 0, 0], [1, 1, 1], true); cast.add(new THREE.SphereGeometry(0.075, 10, 8), '#D9A24A', 'metal', [0.71, -0.34, 0], [0, 0, 0], [1, 1, 1], true);
+    stones.add(new THREE.OctahedronGeometry(0.055), '#FFFFFF', 'glow', [0.785, -0.34, 0]);
+  });
+  const jewels = stones.mesh(crystal);
+  jewels.castShadow = false;
+  stand.add(cast.mesh(paint), jewels);
   orb.add(ball, stand);
   orb.position.set(...(BALL as [number, number, number]));
   scene.add(orb);
@@ -89,8 +99,8 @@ export function buildRoom(quality: 'high' | 'low', tock: Tock) {
   jaw.add(upper.mesh(paint));
   book.add(lower.mesh(paint), jaw);
   scene.add(bird, book);
-  const dust = motes(quality === 'high' ? 90 : 50, [20, 12, 20], '#FFE0A8');
-  scene.add(dust.mesh);
+  const things = dressRoom(paint, toon({ sway: 1, side: THREE.DoubleSide }), quality);
+  scene.add(things.group);
 
   const said = ['r1', 'r2', 'r3'].map(line);
 
@@ -110,13 +120,19 @@ export function buildRoom(quality: 'high' | 'low', tock: Tock) {
     glassM.uniforms.uTime!.value = t;
     glassM.uniforms.uPow!.value = 0.35 + touch * 1.6 + (wake ? 0.12 * power : 0) + Math.sin(t * 2.4) * 0.06;
     ball.rotation.y = t * 0.1;
-    setLamp(0, [-6.4, 7.8, -1], '#FFB46A', 0.45 * (1 - jam * 0.6));
-    setLamp(1, [6.4, 7.8, -1], '#FFB46A', 0.45 * (1 - jam * 0.6));
-    setLamp(2, [0, 10.6, -11], '#FF6FC0', 1.1 * power);
-    setLamp(3, [0, 2.6, -6.2], '#FF7AD0', 0.25 + touch * 2.6);
+    const flicker = 1 + Math.sin(t * 9) * 0.03 + Math.sin(t * 5.3) * 0.04, dim = 1 - jam * 0.45;
+    setLamp(0, [-6.4, 8.2, -1], '#FFA04A', 0.85 * dim);
+    setLamp(1, [6.4, 8.2, -1], '#FFA04A', 0.85 * dim);
+    setLamp(2, [5.3, 6.6, -12.2], '#FF6FC0', 0.3 + 0.9 * power);
+    setLamp(3, [0, 2.6, -6.2], '#FF7AD0', 0.3 + touch * 2.6);
+    setLamp(4, [COUNTER_LAMPS[0]![0], COUNTER_LAMPS[0]![1], COUNTER_LAMPS[0]![2] + 0.3], '#FFA850', 0.55 * flicker * dim);
+    setLamp(5, [COUNTER_LAMPS[1]![0], COUNTER_LAMPS[1]![1], COUNTER_LAMPS[1]![2] + 0.3], '#FFA850', 0.42 * flicker * dim);
+    // The furnace, low down on the left of the machine, and the works lit from inside.
+    setLamp(6, [-5.2, 3.0, -11.2], '#FF8A3A', (0.5 + 0.75 * power) * (1 + Math.sin(t * 7) * 0.08));
+    setLamp(7, [-1.5, 9.2, -11.6], '#FF9A48', 0.4 + 0.5 * power);
     lamp.uMist.value.set('#C98AA8');
     lamp.uMistK.value = 0.004;
-    dust.drift(t, [0, 0, -4]);
+    things.set(t);
     others.forEach(({ h, at, turn }, i) => h.pose({ at, turn: turn + Math.sin(t * 0.6 + i * 2) * 0.12, squash: Math.sin(t * 2 + i) * 0.012, look: Math.sin(t * 0.5 + i * 1.7) * 0.3, right: [i % 2 ? 0.9 + Math.sin(t * 3 + i) * 0.25 : 0, 0.2] }));
 
     // She stands behind the counter and does the talking.
@@ -161,7 +177,7 @@ export function buildRoom(quality: 'high' | 'low', tock: Tock) {
     book.visible = t >= CUE.book - 0.1 && t < CUE.late;
     if (book.visible) {
       const s = t - CUE.book, calm = ramp(s, 1.35, 1.5), snap = Math.abs(Math.sin(s * 8)) * (1 - calm);
-      book.position.set(0.55, 1.3 + Math.abs(Math.sin(s * 8 + 0.6)) * 0.2 * (1 - calm), -7.05); book.rotation.y = -0.15 + Math.sin(s * 5) * 0.2 * (1 - calm);
+      book.position.set(0.72, 1.3 + Math.abs(Math.sin(s * 8 + 0.6)) * 0.2 * (1 - calm), -6.82); book.rotation.y = -0.15 + Math.sin(s * 5) * 0.2 * (1 - calm);
       jaw.position.y = 0.3; jaw.rotation.x = -snap * 0.75;
     }
   };
