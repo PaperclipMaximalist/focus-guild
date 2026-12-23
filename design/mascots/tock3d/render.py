@@ -67,7 +67,7 @@ def scene(size, samples):
         o.rotation_euler = (Vector((0, 0, 1.1)) - o.location).to_track_quat("-Z", "Y").to_euler()
 
     light("key", (-3.2, -4.2, 5.2), 420, (1.0, 0.95, 0.90), 2.4, mirror=False)
-    light("spark", (-2.6, -2.6, 6.2), 45, (1, 1, 1), 0.9)
+    light("spark", (-2.6, -2.6, 6.2), 45, (1, 1, 1), 0.9, mirror=False)
     light("fill", (4.0, -4.0, 1.6), 90, (0.72, 0.74, 1.0), 3.5, mirror=False)
     light("rim-pink", (3.4, 3.0, 2.8), 420, (1.0, 0.36, 0.72), 1.6)
     light("rim-cyan", (-3.6, 2.8, 2.2), 330, (0.35, 0.80, 1.0), 1.6)
@@ -116,7 +116,7 @@ def halo(im, colour, radius, strength):
     return out
 
 
-def layers(s, parts, faces, samples, face_size=1.0):
+def layers(s, parts, faces, samples, face_size=1.12):
     """{body, far, near, faces: {name: picture}}, all the size of the frame."""
     c = parts["costume"]
     far, near = family(parts["far"]), family(parts["near"])
@@ -128,9 +128,10 @@ def layers(s, parts, faces, samples, face_size=1.0):
         if not glows:
             return im
         s.cycles.samples = 8
-        for o in glows:
-            colour = tuple(round(255 * v) for v in _display(o))
-            g = shoot(s, [o])
+        for m in {o.data.materials[0].name for o in glows}:
+            same = [o for o in glows if o.data.materials[0].name == m]
+            colour = tuple(round(255 * v) for v in _display(same[0]))
+            g = shoot(s, same)
             base = Image.new("RGBA", im.size)
             base.alpha_composite(halo(g, colour, 16, 0.55))
             base.alpha_composite(im)

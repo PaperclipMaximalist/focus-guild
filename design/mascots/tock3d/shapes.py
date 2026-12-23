@@ -309,3 +309,106 @@ def stroke(name, front, pts, r, material, parent=None, lift=0.012, n=28):
     """A round-ended line drawn on the front through (x, z) points."""
     flat = smooth_path([(p[0], p[1], 0) for p in pts], n)
     return tube(name, [front.at(p.x, p.y, lift) for p in flat], r, material, parent, seg=12, up=(0, 1, 0))
+
+
+# ── Clockwork and glass ──────────────────────────────────────────────────────
+
+
+def gear(name, r_in, r_out, teeth, thick, material, parent=None, at=(0, 0, 0), turn=(0, 0, 0), tooth=0.12, bevel=0.012, wide=0.5):
+    """A hollow toothed wheel, flat in xy. tooth is a tooth's height as a share of r_out."""
+    steps = 8
+    outline = []
+    for i in range(teeth):
+        for j in range(steps):
+            t = j / steps
+            up = 0 if t < (1 - wide) / 2 or t > 1 - (1 - wide) / 2 else 1
+            outline.append((2 * math.pi * (i + t) / teeth, r_out * (1 - tooth * (1 - up))))
+    n = len(outline)
+    verts = []
+    for z in (-thick / 2, thick / 2):
+        verts += [(r * math.cos(a), r * math.sin(a), z) for a, r in outline]
+        verts += [(r_in * math.cos(a), r_in * math.sin(a), z) for a, _ in outline]
+    faces = []
+    for j in range(n):
+        k = (j + 1) % n
+        faces.append((2 * n + j, 2 * n + k, 3 * n + k, 3 * n + j)[::-1])
+        faces.append((j, k, n + k, n + j))
+        faces.append((j, k, 2 * n + k, 2 * n + j)[::-1])
+        faces.append((n + j, n + k, 3 * n + k, 3 * n + j))
+    ob = mesh(name, verts, faces, material, parent)
+    b = ob.modifiers.new("edge", "BEVEL")
+    b.width, b.segments, b.limit_method, b.angle_limit = bevel, 2, "ANGLE", 0.6
+    for p in ob.data.polygons:
+        p.use_smooth = False
+    ob.location = at
+    ob.rotation_euler = [math.radians(a) for a in turn]
+    return ob
+
+
+def spring(name, r, z0, z1, turns, wire, material, parent=None):
+    n = turns * 28
+    pts = [(r * math.cos(2 * math.pi * i / 28), r * math.sin(2 * math.pi * i / 28), z0 + (z1 - z0) * i / n) for i in range(n + 1)]
+    return tube(name, pts, wire, material, parent, seg=10)
+
+
+# The .glb files need a plain see-through material; the pictures get drawn glass.
+FOR_MODEL = False
+
+
+def clear_glass(name, edge):
+    """Clear in the middle, mirror-like and tinted with light toward its edge, the way a cartoon draws a dome."""
+    if name in _mats:
+        return _mats[name]
+    if FOR_MODEL:
+        m = mat(name, edge, rough=0.05, coat=1.0)
+        b = next(n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
+        b.inputs["Alpha"].default_value = 0.16
+        return m
+    m = bpy.data.materials.new(name)
+    t = m.node_tree
+    t.nodes.clear()
+    new = t.nodes.new
+    out, facing = new("ShaderNodeOutputMaterial"), new("ShaderNodeLayerWeight")
+    facing.inputs["Blend"].default_value = 0.5
+    rim = new("ShaderNodeMath")
+    rim.operation, rim.inputs[1].default_value = "POWER", 3.4
+    t.links.new(facing.outputs["Facing"], rim.inputs[0])
+    rim_k = new("ShaderNodeMath")
+    rim_k.operation, rim_k.inputs[1].default_value = "MULTIPLY", 0.8
+    t.links.new(rim.outputs[0], rim_k.inputs[0])
+    clear, shine, light = new("ShaderNodeBsdfTransparent"), new("ShaderNodeBsdfAnisotropic"), new("ShaderNodeEmission")
+    shine.inputs["Roughness"].default_value = 0.05
+    light.inputs["Color"].default_value = srgb(edge)
+    light.inputs["Strength"].default_value = 0.95
+    fres = new("ShaderNodeFresnel")
+    fres.inputs["IOR"].default_value = 1.35
+    a, b = new("ShaderNodeMixShader"), new("ShaderNodeMixShader")
+    t.links.new(fres.outputs[0], a.inputs[0])
+    t.links.new(clear.outputs[0], a.inputs[1])
+    t.links.new(shine.outputs[0], a.inputs[2])
+    t.links.new(rim_k.outputs[0], b.inputs[0])
+    t.links.new(a.outputs[0], b.inputs[1])
+    t.links.new(light.outputs[0], b.inputs[2])
+    t.links.new(b.outputs[0], out.inputs["Surface"])
+    _mats[name] = m
+    return m
+
+
+def dome(name, size, square_z, material, parent=None, at=(0, 0, 0), keep=None, seg=112, rings=48):
+    """The upper half of a superellipsoid. keep(x, y, z) says which of its faces stay."""
+    rx, ry, rz = size
+    e = 2 / square_z
+    verts, faces = [], []
+    for i in range(rings + 1):
+        a = math.pi / 2 * i / rings
+        c, s = _pw(math.cos(a), e), _pw(math.sin(a), e)
+        verts += [(rx * c * math.cos(2 * math.pi * j / seg), ry * c * math.sin(2 * math.pi * j / seg), rz * s) for j in range(seg)]
+    for i in range(rings):
+        for j in range(seg):
+            q = (i * seg + j, i * seg + (j + 1) % seg, (i + 1) * seg + (j + 1) % seg, (i + 1) * seg + j)
+            mid = [sum(verts[v][k] for v in q) / 4 for k in range(3)]
+            if keep is None or keep(*mid):
+                faces.append(q)
+    ob = mesh(name, verts, faces, material, parent)
+    ob.location = at
+    return ob

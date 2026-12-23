@@ -77,11 +77,11 @@ for pose in robots.POSES:
         info["rings"] = rings
 
 s = render.scene(MARK, o.samples * 2)
-s.camera.data.lens = 200
-s.camera.location.z += 0.03
+s.camera.data.lens = 196
+s.camera.location.z += 0.06
 parts = robots.build_mark()
 render.bpy.context.view_layer.update()
-l = render.layers(s, parts, robots.FACES, o.samples * 2, 1.24)
+l = render.layers(s, parts, robots.FACES, o.samples * 2, 1.36)
 save(l["body"], "mark.webp", 88)
 b = box_of(list(l["faces"].values()), 1)
 save(strip(l["faces"], b), "mark-face.webp", 88)

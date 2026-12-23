@@ -5,8 +5,8 @@ state and how to run everything: `FocusGuildInstructions.md` → "Current
 Build Phase". History with hours: `WORKLOG.md`.
 
 **Status 2026-12-23, Tock in 3D (a draft pull request, not merged):** at the owner's
-word ("simplify it and make them semi 3d"), the drawn Tock is replaced by a simple 3D
-one who floats, hands and all. He is a model written as code (`design/mascots/tock3d`,
+word ("simplify it and make them semi 3d"), the drawn Tock is replaced by a 3D one who
+floats: a glass dome with clockwork in it, over a body of hollow rings. He is a model written as code (`design/mascots/tock3d`,
 its README says how to change him); the app shows pictures of it. Same poses, faces,
 rings and stamp as before; no ears anywhere. Three more robots in the same style
 (conductor, engineer, knight) are for the intro film. No server change, no migration.
