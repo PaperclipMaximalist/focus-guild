@@ -4,6 +4,13 @@ The living roadmap: what's done, what's open, in priority order. Current
 state and how to run everything: `FocusGuildInstructions.md` → "Current
 Build Phase". History with hours: `WORKLOG.md`.
 
+**Status 2026-12-23, the intro film:** built on branch `claude/project-thread-awzylp`
+(draft pull request, not merged, not deployed). A two-minute film that is the pitch and
+the website's first screen for a signed-out visitor; their own words become its first
+quest. No server, database or deploy-setting change. Open: Alex's verdict on the look and
+on the computer-made voices (replacing one is a WAV file and one command). Everything
+about it: `design/intro/README.md`.
+
 **Status 2026-12-05:** `main` moved again, at the owner's word ("you need to deploy
 the previous rounds of changes, with the new mascot and major bug fixes into the
 actual website first"). It is the branch `live-fix` (worktree

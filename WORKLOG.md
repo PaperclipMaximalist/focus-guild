@@ -379,6 +379,12 @@ Rebuilt from file timestamps; the phase log lists Phases 2–6 as done this day.
 - The last two sign-in runs (`eecd9d0`, `794c0bb`) failed the same way although the app had signed in each time (server: token traded, one device; end screen: the signed-in Today): Maestro's driver stops during the switch from the browser sheet back to the app. The check is now two flows, and `run.sh` goes on from the signed-in app when the server shows the code was traded, saying so in the summary. Trophy room: the sample member (Level 3) had the Level 5 trophy unlocked; now Chaos Agent, totals unchanged. Store pictures copied from the walk for `794c0bb` (119 of 119 screens).
 - What looking caught: the sign-in run for `eecd9d0` failed although the app had signed in (the end screen is the signed-in Today and the server traded the token): Maestro's driver died while an optional step looked for an "Open" prompt that iOS never shows. The step was removed.
 
+### Tue 2026-12-22 to Wed 2026-12-23: The intro film (one project thread; hours not measured)
+- Alex turned down the slide pitch ("ugly and boring") and asked for something video-like that is both the pitch and the website's intro, for an interview first, and for a small loop with verifiable end goals. The first build was stopped because it began before the interview was finished; the answers then set the story, the look (Star Guild and Ring) and the length.
+- Built on `claude/project-thread-awzylp`: a film drawn live from code (`client/src/intro/`), its voices, music and effects (`design/intro/`), the website's front door around it, and a script that saves it as a video. Eight finish lines decided when to stop.
+- What looking caught: flashes that read as grey fog, a visitor's quest buried under the pile a moment after it appeared, controls sitting on the plan's header, words going soft when a slow device lowers the picture's size (they are now drawn apart from it).
+- Not done by a person yet: nobody has listened to the voices critically, and it has only run on software graphics, not on a real phone.
+
 
 ## Phases, as named in the project's own log
 
