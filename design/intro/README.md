@@ -1,6 +1,6 @@
 # The intro film
 
-A story of two minutes fifty-nine that is both the pitch and the front door of the
+A story of three minutes that is both the pitch and the front door of the
 website. A student with ADHD makes a list, plans the day by hand, watches it fall
 over, puts his head down on his laptop and is pulled through a hole that opens under it. New world, same
 problem; then a little door, a guild room, and somebody who says "put them in the
@@ -17,13 +17,20 @@ much of its own. All of it is the 3D set put through a pencil pass (`inkpass.ts`
 stepped at twelve drawings a second. Colour comes in through the open door, and going
 through it is where the pencil ends. In the guild it is one
 painted 3D style (`toon.ts`). The first cut, with the crystal castle and four flat
-robots, is commit `c42db78`; the second, on cream paper and with voices, is `7a63270`.
+robots, is commit `c42db78`; the second, on cream paper and with voices, is `7a63270`;
+the third, before the machine was one that works, is `f7a7c1c`.
 
 **The plan in it is real.** The times, the order and the reasons on the board, before
 and after the meeting runs over, are what the app's planner answered for those
 quests; the numbers and the setup are noted above `plan()` in `overlay.ts`. The XP is
 `computeXP`'s. The screens near the end are the real app (Night line) with a real
 plan. If the planner changes its mind, change the film.
+
+**The machine in it works.** Every wheel in `engine.ts` turns at the speed its teeth
+give it, off one shaft (`gears.ts`, unit-tested): the escapement lets half a tooth by
+each time the balance swings, a Geneva drive moves the belt one place and rests, and a
+cam lifts the hammer while the belt moves and drops it on the beat. `score.py` puts
+its sounds at the same moments, so change the two together.
 
 ## Where things are
 
@@ -35,6 +42,8 @@ plan. If the planner changes its mind, change the film.
 | `client/src/intro/world.ts` | The camera, shot by shot, and which set is showing |
 | `client/src/intro/set-{vista,room,ball,desk}.ts` | The four sets: the ledge and the door, the guild room, inside the crystal, his desk at night |
 | `client/src/intro/{hall,engine,graph}.ts` | The room itself, the focus machine, the graph of quests |
+| `client/src/intro/gears.ts`, `metal.ts` | How the machine moves; brass, steel and cut stone, which reflect a painted room (`guildRoom`, `crystalRoom`) |
+| `client/src/intro/lake.ts`, `spell.ts` | The mirror floor inside the crystal; the rune circle of the levitation exam |
 | `client/src/intro/orbit.ts` | His quests going round the crystal: the cards are picked off them, then they fly out into the graph |
 | `client/src/intro/people.ts`, `tock3d.ts` | The people, and Tock (`art/tock.glb`, the model from the mascot redesign: replace the file to change him) |
 | `client/src/intro/lens.ts` | The air and the glass in front of the set: window beams, lamp glow, shade where things touch, and a lens that is sharp at one distance |
@@ -67,7 +76,7 @@ plan. If the planner changes its mind, change the film.
 3. Look at the words on a laptop and a phone:
    `node scripts/render-intro.mjs --check --size 640x360` and `--size 390x844`.
 4. The video: `node scripts/render-intro.mjs --audio <out>/film.wav --out intro.mp4`.
-5. The organizer on its own is 1:52.8 to 2:38.4 of the film: it starts and ends on a
+5. The organizer on its own is 1:52.8 to 2:40.8 of the film: it starts and ends on a
    bar line, so it can be cut out of the video as it is.
 
 The film had voices until its third cut. Alex found them "robotic and off" and asked
@@ -88,3 +97,6 @@ same, everything was in focus, and big shapes were bare. What fixed it, in order
    `open` the lens is. Words on screen are drawn afterwards, so they never blur.
 4. **Small things, many times.** Instanced: a thousand of something costs one draw.
 5. **Close and low.** If a shot looks empty, move in before adding anything.
+6. **Metal needs something to reflect.** Painted shading made the brass look like plastic;
+   a small painted room, mirrored in it, is what made it metal (fourth cut).
+7. **Size.** The empty horizon was filled with four very large wheels, not many small things.
