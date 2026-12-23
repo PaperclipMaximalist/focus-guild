@@ -38,6 +38,7 @@ export function lake(renderer: THREE.WebGLRenderer, deep: boolean) {
         gl_FragColor=vec4(c*(1.-uDim),1.);
       }`,
   });
+  material.addEventListener('dispose', () => target.dispose());
   const mesh = new THREE.Mesh(new THREE.CircleGeometry(HORIZON * 3, 96), material);
   mesh.rotation.x = -Math.PI / 2;
   const plane = new THREE.Plane(), q = new THREE.Vector4(), ahead = new THREE.Vector3(), up = new THREE.Vector3();
@@ -70,6 +71,5 @@ export function lake(renderer: THREE.WebGLRenderer, deep: boolean) {
       renderer.setRenderTarget(null);
       mesh.visible = true;
     },
-    dispose: () => target.dispose(),
   };
 }

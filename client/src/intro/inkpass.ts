@@ -50,7 +50,7 @@ export function inkPass(): THREE.ShaderMaterial {
           if(uNight<.5){
             vec3 paper=vec3(.815,.795,.79)*(.955+.07*grain)*(1.-.10*vn(P*.004*k)); vec3 graphite=vec3(.115,.10,.155);
             // Greys everywhere; paint only on what brought its own, and thin.
-            vec3 page=paper*mix(.72,1.04,smoothstep(.05,.75,c0)); vec3 faded=mix(vec3(lum),hue,keep*keep*.8)*mix(.86,.98,keep)*pool+.05;
+            vec3 page=paper*mix(.66,1.10,smoothstep(.05,.75,c0)); vec3 faded=mix(vec3(lum),hue,keep*keep*.8)*mix(.86,.98,keep)*pool+.05;
             pen=mix(page,faded,smoothstep(.12,.5,keep)*.86); pen=mix(pen,graphite,clamp(lead,0.,.94));
           } else {
             float pink=clamp((min(c.r,c.b*1.25)-c.g)*2.4-.16,0.,1.); float hit=smoothstep(.16,.62,c0);

@@ -8,6 +8,7 @@ import { clusters, crystalGeometry, many, motes, place, rock, Slimes, stone, typ
 import { Hero } from './people';
 import { CUE } from './timeline';
 import { ivy, shape } from './dressing';
+import { gear } from './gears';
 import { Kit, toon } from './toon';
 
 const DUSK: Mood = { sun: [-0.6, 0.5, 0.62], sunCol: '#FFC9D6', shade: '#6A60BE', sky: '#9A6AE0', haze: '#6A3AA0', hazeK: 0.0030 };
@@ -51,6 +52,16 @@ export function buildVista(dome: THREE.Mesh, quality: 'high' | 'low') {
     drift.push(g);
     scene.add(g);
   }
+
+  // What is left of a machine as big as the sky, sunk to its axles and still just turning. He meets the small one later.
+  const wreck = ([[-74, -8, -150, 58, 34, 7, 0.32], [40, -26, -128, 44, 26, 6, -0.42], [128, 6, -215, 78, 40, 8, 0.2], [-6, -30, -205, 62, 30, 6, -0.3]] as const).map(([x, y, z, r, teeth, arms, turn], i) => {
+    const hold = new THREE.Group(), wheel = new THREE.Mesh(gear(teeth, (r * 2) / teeth, 7, arms, 5), ground);
+    hold.position.set(x, y, z);
+    hold.rotation.set(-0.08, turn, 0.05 - i * 0.03);
+    hold.add(wheel);
+    scene.add(hold);
+    return { wheel, pace: (i % 2 ? -4 : 4) / r };
+  });
 
   // The way in: no castle, no town, one small door standing on the ledge by itself.
   const door = new THREE.Group();
@@ -138,6 +149,7 @@ export function buildVista(dome: THREE.Mesh, quality: 'high' | 'low') {
       g.rotation.y = t * 0.03 * (i % 2 ? 1 : -1) + i;
     });
     far.rotation.y = t * 0.01;
+    for (const w of wreck) w.wheel.rotation.z = t * w.pace;
     for (let i = 0; i < 9; i += 1) {
       const a = t * (0.05 + rnd(i, 1) * 0.07) * (i % 2 ? 1 : -1) + i * 2, r = 44 + rnd(i, 2) * 46;
       place(ships, i, [Math.sin(a) * r, 22 + rnd(i, 3) * 42, -90 + Math.cos(a) * r], [0, a + (i % 2 ? 0 : Math.PI), 0], [1.7, 0.32, 0.4]);

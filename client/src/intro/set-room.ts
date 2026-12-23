@@ -11,6 +11,7 @@ import { COUNTER_LAMPS, dressRoom } from './dressing';
 import type { V3 } from './parts';
 import { blinks, CLOAKS, Hero, Receptionist, talking } from './people';
 import { CUE, line } from './timeline';
+import { levitation } from './spell';
 import type { Tock } from './tock3d';
 import { Kit, NOISE, toon } from './toon';
 
@@ -103,6 +104,9 @@ export function buildRoom(quality: 'high' | 'low', tock: Tock) {
   const things = dressRoom(paint, toon({ sway: 1, side: THREE.DoubleSide }), quality);
   scene.add(things.group);
 
+  const spell = levitation(paint);
+  scene.add(spell.group);
+
   const lights = guildRoom();
   const said = ['r1', 'r2', 'r3'].map(line);
 
@@ -117,7 +121,7 @@ export function buildRoom(quality: 'high' | 'low', tock: Tock) {
     const ran = wake ? Math.min(t, CUE.late + 1.7) - CUE.engine : 0;
     const shudder = jam * Math.sin(t * 46) * 0.03;
     const again = t > CUE.replan ? t - CUE.replan + outCubic(ramp(t, CUE.replan, CUE.replan + 1.2)) * 4.8 : 0;
-    const power = (0.4 + wake * 0.6 * ramp(t, CUE.engine, CUE.engine + 1.2)) * (1 - jam * 0.92);
+    const power = (0.4 + 0.45 * window01(t, CUE.room, 77.4, 0.1, 0.5) + wake * 0.6 * ramp(t, CUE.engine, CUE.engine + 1.2)) * (1 - jam * 0.92);
     engine.set(idle + ran + shudder + again, power, t);
     const touch = window01(t, CUE.touch - 0.2, CUE.ball + 0.4, 2.2, 0.3);
     glassM.uniforms.uTime!.value = t;
@@ -127,7 +131,9 @@ export function buildRoom(quality: 'high' | 'low', tock: Tock) {
     setLamp(0, [-6.4, 8.2, -1], '#FFA04A', 0.85 * dim);
     setLamp(1, [6.4, 8.2, -1], '#FFA04A', 0.85 * dim);
     setLamp(2, [3.5, 7.7, -12.2], '#FF5CB4', 0.35 + 1.5 * power);
-    setLamp(3, [0, 2.6, -6.2], '#FF7AD0', 0.3 + touch * 2.6);
+    const lift = spell.glow(t, CUE.exam);
+    spell.set(t, CUE.exam, [0, 0, 0]);
+    if (lift > 0) setLamp(3, [0, 0.4, 1.2], '#FF8AE0', lift * 2.4); else setLamp(3, [0, 2.6, -6.2], '#FF7AD0', 0.3 + touch * 2.6);
     setLamp(4, [COUNTER_LAMPS[0]![0], COUNTER_LAMPS[0]![1], COUNTER_LAMPS[0]![2] + 0.3], '#FFA850', 0.55 * flicker * dim);
     setLamp(5, [COUNTER_LAMPS[1]![0], COUNTER_LAMPS[1]![1], COUNTER_LAMPS[1]![2] + 0.3], '#FFA850', 0.42 * flicker * dim);
     // The furnace, low down on the left of the machine, and the works lit from inside.

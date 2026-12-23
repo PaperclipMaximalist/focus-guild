@@ -7,7 +7,7 @@
 
 import * as THREE from 'three';
 import { rnd, TAU } from './ease';
-import { light } from './materials';
+import { beam, light } from './materials';
 import { many, place, type V3 } from './parts';
 import { Kit } from './toon';
 
@@ -45,6 +45,15 @@ export function dressRoom(material: THREE.Material, leafy: THREE.Material, quali
     // Nothing in front of the machine's dials.
     if (z < -3.2 && Math.abs(x) < 8.6) continue;
     hang.push({ at: [x, y, z], s: 0.55 + rnd(i, 4) * 0.5, c: rnd(i, 5) > 0.84 ? '#FF7FC4' : rnd(i, 5) > 0.5 ? '#FFB45E' : '#FFCB86' });
+  }
+  // The evening sun, coming in at the high windows on the left and down across the floor.
+  const sun = new THREE.Vector3(0.62, -0.56, -0.42).normalize(), shaft = beam('#FFB268', 0.2);
+  for (const z of [4.5, -1.7, -7.9]) for (const turn of [0, Math.PI / 2]) {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 17), shaft);
+    m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), sun);
+    m.rotateY(turn);
+    m.position.set(-12.8, 10.4, z).addScaledVector(sun, 7.8);
+    g.add(m);
   }
   // A row under each gallery.
   for (const s of [-1, 1]) for (let i = 0; i < 9; i += 1) hang.push({ at: [s * 10.4, 5.25 - (i % 2) * 0.25, 6.4 - i * 2.5], s: 0.5, c: '#FFB45E' });

@@ -363,7 +363,7 @@ export class Engine {
     const age = beat * TURN - 0.05;
     for (let i = 0; i < 90; i += 1) {
       const side = i % 2 ? 1 : -1, v = 2.2 + rnd(i, 31) * 5, life = 0.25 + rnd(i, 32) * 0.4, z = power > 0.3 && age > 0 && age < life ? (1 - age / life) * (0.5 + rnd(i, 33)) : 0;
-      place(this.sparks, i, [PRESS[0] + side * (0.42 + v * age), PRESS[1] + 1.05 + (rnd(i, 34) * 3.4 - 0.4) * age - 6 * age * age, PRESS[2] + 0.2 + (rnd(i, 35) - 0.3) * 3 * age], [0, 0, side * (HALF - 0.5 + age * 2)], [z, z * 2.6, z]);
+      place(this.sparks, i, [PRESS[0] + side * (0.42 + v * age), PRESS[1] + 1.05 + (rnd(i, 34) * 3.4 - 0.4) * age - 6 * age * age, PRESS[2] + 0.2 + (rnd(i, 35) - 0.3) * 3 * age], [0, 0, side * (HALF - 0.5 + age * 2)], [z * 0.42, z * 2.4, z * 0.42]);
     }
     // Steam, once a turn of the crank, from the cylinder and from under the press.
     for (let i = 0; i < 26; i += 1) {

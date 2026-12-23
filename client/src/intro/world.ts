@@ -58,7 +58,7 @@ const SHOTS: readonly Shot[] = [
   { from: CUE.engine + 4.8, open: 0.5, sharp: () => [0, 6, -12], set: 'room', pos: (k) => lerp3([2.6, 5.0, -6.6], [0.2, 5.6, -1.4], outCubic(k)), look: (k) => lerp3([2.4, 6.6, -14.0], [0, 6.0, -14.0], smooth(k)), fov: 56 },
   { from: CUE.board, open: 0.8, keep: 7.6, set: 'room', pos: (k) => lerp3([0.6, 4.4, -2.6], [0, 4.6, -3.2], k), look: () => [0, 5.4, -14], fov: 56 },
   { from: CUE.start, open: 1.5, sharp: () => [-2.7, 1.5, -5.6], set: 'room', pos: (k) => lerp3([-5.6, 2.1, -1.7], [-5.0, 2.0, -2.2], k), look: (k) => lerp3([-2.6, 1.4, -5.4], [-2.2, 1.9, -5.4], smooth(k)), fov: 42 },
-  { from: CUE.exam, open: 1.4, sharp: () => [0, 1.5, 0], set: 'room', pos: (k) => lerp3([1.2, 1.0, 5.4], [0.6, 0.8, 5.0], k), look: (k) => [0, mix(1.3, 2.9, smooth(k)), 0], fov: 46 },
+  { from: CUE.exam, open: 1.4, sharp: () => [0, 1.5, 0], set: 'room', pos: (k) => lerp3([2.2, 2.5, 6.0], [-0.6, 0.75, 5.6], smooth(k)), look: (k) => [0, mix(1.2, 2.7, smooth(k)), 0], fov: 50 },
   { from: CUE.book, open: 1.1, sharp: () => [0.72, 1.5, -6.5], set: 'room', pos: (k) => lerp3([1.7, 2.5, -4.1], [1.45, 2.45, -4.5], k), look: () => [0.75, 1.85, -8.0], fov: 44, tall: -0.75 },
   { from: CUE.late, open: 0.8, keep: 7.6, set: 'room', pos: (k) => lerp3([0, 4.6, -3.2], [0.4, 4.4, -2.9], k), look: () => [0, 5.4, -14], fov: 56 },
   { from: BESIDE, open: 1.25, sharp: () => [-0.5, 1.5, -4.85], set: 'room', pos: (k) => lerp3([1.4, 1.9, 0.2], [1.0, 1.85, -0.3], k), look: () => [-0.5, 1.75, -4.8], fov: 40 },

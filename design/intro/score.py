@@ -657,6 +657,9 @@ def tick(d=0.06, f=2400):
 
 for i, t0 in enumerate(np.arange(CUE['room'] + 0.6, CUE['touch'], BEAT / 2)):
     f_put(tick(0.06, 2400 if i % 2 else 1900), t0, 0.16, 0.3, 0.3)
+# The wreck on the horizon, still turning.
+for i, t0 in enumerate(np.arange(CUE['vista'] + 1.2, 40.6, 2.4)):
+    f_put(lp(thud(0.9, 44) + bp(rng.standard_normal(int(0.9 * SR)), 90, 420) * np.exp(-tt(0.9) * 6) * 0.5, 500), t0, 0.3, -0.5 if i % 2 else 0.5, 0.7)
 # One quest after another, into the crystal.
 for i in range(14):
     at = CUE['touch'] + 0.3 + i * 0.09
@@ -679,12 +682,36 @@ f_put(pop(66), AT['b7'], 0.4)
 for i in range(3):
     f_put(pop(78 + i * 3), AT['t3'] + 0.1 + i * 0.75, 0.22, 0.2)
 f_put(whoosh(0.8, 300, 6000), CUE['graph'] - 0.35, 0.6, 0, 0.4)
-# The machine: everything ticks, some of it thumps.
-for i, t0 in enumerate(np.arange(CUE['engine'], CUE['board'], BEAT / 4)):
-    f_put(tick(0.06, (2600, 1700, 2100, 1700)[i % 4]), t0, 0.34 if i % 4 == 0 else 0.2, 0.6 * np.sin(i), 0.2)
-    if i % 4 == 2:
-        f_put(thud(0.2, 75), t0, 0.3, -0.4, 0.2)
-        f_put(whoosh(0.3, 1500, 7000), t0, 0.16, 0.5)
+# The machine, as it is built (engine.ts): the escapement drops every 0.3 s, the belt
+# steps and the hammer falls every 1.2 s, and the hammer falls on the beat.
+def ting(f, d=0.22, damp=26):
+    """A small piece of steel, struck."""
+    t = tt(d)
+    return sum(np.sin(2 * np.pi * f * r * t) * np.exp(-t * damp * (1 + k * 0.7)) / (1 + k) for k, r in enumerate((1, 2.76, 5.4))) * 0.4
+
+
+def press():
+    """The hammer: iron on iron, with the frame ringing after it."""
+    t = tt(0.9)
+    x = thud(0.9, 58) * 1.7 + bp(rng.standard_normal(len(t)), 250, 2600) * np.exp(-t * 38) * 0.9
+    ring = sum(np.sin(2 * np.pi * f * t + k) * np.exp(-t * (7 + 3 * k)) / (1 + k) for k, f in enumerate((311, 523, 838, 1370)))
+    return np.tanh(x * 1.2) + ring * 0.16
+
+
+for i, t0 in enumerate(np.arange(CUE['engine'], CUE['board'] - 0.01, 0.3)):
+    near = 1 if t0 < CUE['engine'] + 2.39 else 0.5  # close up first, then from across the room
+    f_put(tick(0.05, 3100 if i % 2 else 2500), t0, 0.5 * near, -0.3, 0.2)
+    f_put(ting(2350 if i % 2 else 1980), t0 + 0.004, 0.2 * near, -0.3, 0.3)
+    f_put(tick(0.05, 1500), t0 + 0.15, 0.16 * near, 0.4, 0.2)
+f_put(lp(rng.standard_normal((int(7.4 * SR), 2)), 170) * env(int(7.4 * SR), 0.5, 0.4)[:, None], CUE['engine'], 0.16, 0, 0.1)
+for i, t0 in enumerate(np.arange(CUE['engine'] + 1.2, CUE['board'] - 0.01, 1.2)):
+    k = (0.35, 0.8, 0.8, 0.6, 0.5)[min(i, 4)]
+    f_put(press(), t0, k, 0.15, 0.3)
+    f_put(hp(rng.standard_normal(int(0.5 * SR)), 3500) * np.exp(-tt(0.5) * 9), t0 + 0.02, 0.1 * k, 0.3, 0.3)  # sparks
+    for j in range(3):  # the chain, taking up its slack
+        f_put(ting(620 + 90 * j, 0.12, 50), t0 + 0.42 + j * 0.12, 0.3 * k, -0.2 + 0.2 * j, 0.2)
+    f_put(thud(0.16, 120), t0 + 0.8, 0.35 * k, -0.1, 0.2)
+f_put(sweep(1.0, 5000, 1800, False), CUE['engine'] + 4.9, 0.12, 0.6, 0.3)  # steam
 f_put(whoosh(0.6), CUE['board'] - 0.1, 0.6, 0.4)
 for i in range(4):
     f_put(pop(72 + i * 2), CUE['board'] + 0.45 + i * 0.12, 0.26, 0.3)
@@ -708,6 +735,8 @@ for i, at in enumerate((CUE['start'] + 2.6, CUE['exam'] + 1.75, CUE['book'] + 1.
 for i in range(6):  # a letter with wings
     f_put(whoosh(0.16, 700, 3000), CUE['start'] + 1.7 + i * 0.15, 0.3 - 0.03 * i, 0.1 * i)
 f_put(sweep(1.6, 300, 3000), CUE['exam'], 0.3)
+for i, n in enumerate(('B4', 'D5', 'F#5', 'A5', 'B5', 'D6', 'F#6', 'B6')):  # the runes, lighting one after another
+    f_put(bell(note(n), 1.4), CUE['exam'] + 0.05 + i * 0.09, 0.13, -0.6 + i * 0.17, 0.6)
 for at in (0.35, 0.75, 1.1):  # a book with teeth
     f_put(snap(57), CUE['book'] + at, 0.5, 0.1)
 # The meeting runs over. The machine loses its place.

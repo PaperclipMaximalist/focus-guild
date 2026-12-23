@@ -75,7 +75,7 @@ function balanced(ctx: Ctx, text: string, max: number): string[] {
   return rows;
 }
 
-function put(f: Frame, text: string, x: number, y: number, size: number, { color = T.text as string | CanvasGradient, weight = 600, font = BODY, align = 'left' as CanvasTextAlign, max = 0, spacing = 0, log = true } = {}): number {
+function put(f: Frame, text: string, x: number, y: number, size: number, { color = T.text as string | CanvasGradient, weight = 600, font = BODY, align = 'left' as CanvasTextAlign, max = 0, least = 0.72, spacing = 0, log = true } = {}): number {
   const { ctx } = f;
   let px = size;
   const set = () => {
@@ -85,7 +85,7 @@ function put(f: Frame, text: string, x: number, y: number, size: number, { color
   set();
   let w = ctx.measureText(text).width;
   if (max && w > max) {
-    px *= Math.max(0.72, max / w);
+    px *= Math.max(least, (max / w) * 0.985); // small type is hinted, and comes out a hair wide
     set();
     w = ctx.measureText(text).width;
     if (w > max) {
@@ -469,7 +469,7 @@ function paper(f: Frame, q: Quest, cx: number, cy: number, w: number, k: number,
   icon(ctx, q.icon, x + 64 * u, y + 62 * u, 82 * u);
   ctx.font = `700 ${40 * u}px ${BODY}`;
   const rows = wrap(ctx, q.title, W - 150 * u).slice(0, 2);
-  rows.forEach((r, i) => put(f, i === 1 && rows.length === 2 ? r : r, x + 122 * u, y + 62 * u + (i - (rows.length - 1) / 2) * 42 * u, (rows.length > 1 ? 36 : 42) * u, { color: T.ink, weight: 700, max: W - 146 * u }));
+  rows.forEach((r, i) => put(f, i === 1 && rows.length === 2 ? r : r, x + 122 * u, y + 62 * u + (i - (rows.length - 1) / 2) * 42 * u, (rows.length > 1 ? 36 : 42) * u, { color: T.ink, weight: 700, max: W - 146 * u, least: 0.6 }));
   const cell = (i: number, kk: number, name: string, draw: (cx: number, cy: number) => void) => {
     if (kk <= 0) return;
     const cw = (W - 64 * u) / 3, px = x + 20 * u + i * (cw + 12 * u), py = y + 124 * u, s = mix(1.7, 1, outCubic(clamp(kk)));
@@ -484,9 +484,9 @@ function paper(f: Frame, q: Quest, cx: number, cy: number, w: number, k: number,
     draw(0, 14 * u);
     ctx.restore();
   };
-  cell(0, tags.due, 'DUE', (a, b) => put(f, q.tag.due, a, b, 33 * u, { color: T.ink, weight: 700, align: 'center', max: 150 * u }));
+  cell(0, tags.due, 'DUE', (a, b) => put(f, q.tag.due, a, b, 33 * u, { color: T.ink, weight: 700, align: 'center', max: (W - 64 * u) / 3 - 14 * u, least: 0.6 }));
   cell(1, tags.heavy, 'HEAVY', (a, b) => { for (let i = 0; i < 5; i += 1) { ctx.beginPath(); ctx.arc(a + (i - 2) * 27 * u, b, 10 * u, 0, TAU); ctx.fillStyle = i < q.tag.heavy ? T.ink : 'rgba(26,11,56,0.16)'; ctx.fill(); } });
-  cell(2, tags.time, 'TIME', (a, b) => put(f, q.tag.time, a, b, 33 * u, { color: T.ink, weight: 700, align: 'center', max: 150 * u }));
+  cell(2, tags.time, 'TIME', (a, b) => put(f, q.tag.time, a, b, 33 * u, { color: T.ink, weight: 700, align: 'center', max: (W - 64 * u) / 3 - 14 * u, least: 0.6 }));
   if (tags.first > 0) {
     const s = mix(2, 1, inCubic(clamp(tags.first * 1.3)));
     ctx.save();
