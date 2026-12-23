@@ -49,9 +49,11 @@ const run = (cmd, args, stdin = 'ignore') => {
 const vite = await createServer({ root, logLevel: 'error', server: { port: 0, host: '127.0.0.1', hmr: false, watch: null, forwardConsole: false } });
 await vite.listen();
 const base = `http://127.0.0.1:${vite.httpServer.address().port}`;
-const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+// A browser each: tabs of one browser share a single graphics thread, and wait for each other.
+const launch = () => chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 
 async function open() {
+  const browser = await launch();
   const page = await browser.newPage({ viewport: { width: 400, height: 300 } });
   const told = new Set();
   page.on('pageerror', (e) => {
@@ -82,7 +84,7 @@ async function open() {
       return seen.slice();
     };
   }, { width, height, quest });
-  return page;
+  return [page, browser];
 }
 
 const total = Math.round((to - from) * fps);
@@ -99,7 +101,7 @@ let made = 0;
 const found = [];
 
 await Promise.all(Array.from({ length: tabs }, async () => {
-  const page = await open();
+  const [page, browser] = await open();
   for (let job = jobs.shift(); job; job = jobs.shift()) {
     const [n, a, b] = job;
     if (keep && existsSync(join(dir, name(n)))) continue;
@@ -121,8 +123,8 @@ await Promise.all(Array.from({ length: tabs }, async () => {
     await enc.done;
     renameSync(join(dir, `making-${name(n)}`), join(dir, name(n)));
   }
+  await browser.close();
 }));
-await browser.close();
 await vite.close();
 
 if (check) {
