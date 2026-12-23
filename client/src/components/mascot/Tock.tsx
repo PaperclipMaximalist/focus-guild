@@ -1,50 +1,32 @@
 /**
- * Tock, the guild courier, drawn at a size.
+ * Tock, the guild courier, shown at a size.
  *
- *   <Tock size={40} headOnly face="happy" />   the small mark (ships with the first load)
+ *   <Tock size={40} headOnly face="happy" />   the small mark
  *   <Tock size={150} face="idle" pose="hero" rings={[0.6, 0.3, 1]} />   the full figure
  *
- * The full figure's art (courier.ts, about 68 kB of markup) is loaded the
- * first time a full figure is shown; until then its box is kept empty at the
- * same size, so nothing moves when it arrives.
+ * He is a 3D model, photographed (design/mascots/tock3d). Each pose is four
+ * pictures laid over each other: the body, a strip of faces, and the two
+ * hands, which float beside him with what they hold. So a new face is a
+ * different part of a picture already there, and the hands drift on their own.
+ * The day's rings are drawn here, under him, because they show live numbers.
  *
- * The markup is generated here from fixed shapes (no member text reaches it)
- * and built once per pose for the page, with every face in it (R4.3): a new
- * face is an attribute (data-face) and CSS, never a new drawing. Each pose
- * shown so far stays drawn in its own layer, hidden when it is not the pose,
- * and the stamp is drawn ahead while the page is quiet, so a seal only
- * switches layers. Rings ease to new values in place, on the figure already
- * drawn, rather than drawing it again each frame; under reduced motion they
- * jump.
+ * A pose's pictures load the first time it is shown. Each pose shown so far
+ * stays in place, hidden when it is not the pose, and the stamp is fetched
+ * ahead while the page is quiet, so a seal only switches layers. Rings ease to
+ * new values on the elements already drawn; under reduced motion they jump.
  *
- * `size` is the height in CSS pixels. Without a title the drawing is hidden
+ * `size` is the height in CSS pixels. Without a title the picture is hidden
  * from screen readers (the words beside it say what it shows).
  */
 
-import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { tockMark } from './tockMark';
-import type { TockFace, TockPose } from './tockShapes';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import mark from './art/mark.webp?no-inline';
+import markFace from './art/mark-face.webp?no-inline';
+import { ringDot, ringPath, setRingValues } from './dayRings';
+import { ART, FRAME, MARK, RING_AT, type ArtPiece } from './tockArt';
+import { BLINKS, RING_COLORS, TOCK_FACES, type TockFace, type TockPose } from './tockShapes';
 import './tock.css';
 
-type CourierModule = typeof import('./courier');
-
-let art: CourierModule | null = null;
-let loading: Promise<CourierModule> | null = null;
-
-/** Load the full figure's art once; later calls share it. */
-function loadTockArt(): Promise<CourierModule> {
-  if (art) return Promise.resolve(art);
-  loading ??= import('./courier').then((m) => (art = m)).catch((e) => {
-    loading = null; // a failed chunk may load on the next try
-    throw e;
-  });
-  return loading;
-}
-
-/** The part of the drawing the full figure is shown in: every pose fits, the cheer's jump too (R3.11). */
-const FIGURE_VB = '24 -24 464 528';
-const FIGURE_ASPECT = 464 / 528;
-const HEAD_ASPECT = 256 / 216;
 /** How long a ring takes to ease to a new value. */
 const RING_MS = 600;
 /** A ring that rises this soon after a seal pulses once. */
@@ -65,13 +47,11 @@ export interface TockProps {
   dim?: readonly [boolean, boolean, boolean];
   /** Bumped on every seal: a ring that rises just after it pulses once (full figure only). */
   seal?: number;
-  /** Wave the far arm (a newcomer's hello; full figure only). */
+  /** Wave a hand (a newcomer's hello; full figure only). */
   wave?: boolean;
   /** The small head mark instead of the full figure. */
   headOnly?: boolean;
-  /** The neon ears (default on). The main page turns them off: there they pulled the eye from the day. */
-  ears?: boolean;
-  /** Read out by screen readers; leave out when the words beside the drawing say it. */
+  /** Read out by screen readers; leave out when the words beside the picture say it. */
   title?: string;
   className?: string;
 }
@@ -81,55 +61,115 @@ const prefersReduced = () =>
 
 const easeOut = (t: number) => 1 - Math.pow(1 - t, 3);
 
+const box = ([left, top, width, height]: ArtPiece['at']): CSSProperties => ({
+  left: `${left}%`,
+  top: `${top}%`,
+  width: `${width}%`,
+  height: `${height}%`,
+});
+
+/** One face out of a strip of all of them. */
+function Face({ art, face }: { art: ArtPiece; face: TockFace }) {
+  const i = TOCK_FACES.indexOf(face);
+  return (
+    <span
+      className={`tock-face ${BLINKS.has(face) ? 'tock-blink' : ''}`}
+      style={{
+        ...box(art.at),
+        backgroundImage: `url("${art.src}")`,
+        backgroundSize: `${TOCK_FACES.length * 100}% 100%`,
+        backgroundPosition: `${(i / (TOCK_FACES.length - 1)) * 100}% 0`,
+      }}
+    />
+  );
+}
+
+function Piece({ art, className }: { art: ArtPiece; className?: string }) {
+  return <img src={art.src} alt="" draggable={false} decoding="async" className={className} style={box(art.at)} />;
+}
+
+/** The three rings he floats over: a faint track, the lit part with its glow, a dot at its leading end. */
+function DayRings() {
+  return (
+    <svg className="tock-rings" viewBox={`0 0 ${FRAME.w} ${FRAME.h}`}>
+      {RING_AT.map(([cx, cy, rx, ry], i) => {
+        const r = { cx, cy, rx, ry };
+        const d = ringPath(r);
+        const n = i + 1;
+        const arc = { d, pathLength: 100, fill: 'none', stroke: RING_COLORS[i], 'data-ring': n, 'data-part': 'arc', strokeDasharray: '0 200', opacity: 0 };
+        const dot = ringDot(r, 0);
+        return (
+          <g key={n} data-day-ring={n}>
+            <path d={d} fill="none" stroke={RING_COLORS[i]} strokeWidth={6} opacity={0.2} />
+            <g className="tock-ring-glow">
+              <path {...arc} strokeWidth={26} strokeOpacity={0.12} />
+              <path {...arc} strokeWidth={16} strokeOpacity={0.22} />
+            </g>
+            <path {...arc} strokeWidth={8} strokeLinecap="round" />
+            <path {...arc} stroke="#fff" strokeOpacity={0.75} strokeWidth={2.6} strokeLinecap="round" />
+            <circle data-ring={n} data-part="dot" data-cx={cx} data-cy={cy} data-rx={rx} data-ry={ry} cx={dot.cx} cy={dot.cy} opacity={0} r={7} fill="#fff" stroke={RING_COLORS[i]} strokeWidth={3} />
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+/** Where the seal lands in the stamp pose, for the flash. */
+const HIT = { x: 438, y: 548 };
+/** The flash and rays of a seal, played once by tock.css as the stamp lands. */
+function SealFlash() {
+  return (
+    <svg className="tock-fx" viewBox={`0 0 ${FRAME.w} ${FRAME.h}`}>
+      <g style={{ transformOrigin: `${HIT.x}px ${HIT.y}px` }}>
+        <ellipse cx={HIT.x} cy={HIT.y} rx={96} ry={26} fill="#FF3DA8" opacity={0.35} />
+        <ellipse cx={HIT.x} cy={HIT.y} rx={66} ry={16} fill="#FFD3EC" opacity={0.7} />
+        <g stroke="#FF8FCB" strokeWidth={7} strokeLinecap="round">
+          {[-158, -128, -52, -22].map((a) => {
+            const x = Math.cos((a * Math.PI) / 180);
+            const y = Math.sin((a * Math.PI) / 180);
+            return <line key={a} x1={HIT.x + x * 88} y1={HIT.y + y * 74} x2={HIT.x + x * 122} y2={HIT.y + y * 108} />;
+          })}
+        </g>
+      </g>
+    </svg>
+  );
+}
+
+/** What is drawn: the poses, the wave (a hello), and the moment before the stamp comes down. */
+type Layer = keyof typeof ART;
+const layersFor = (pose: TockPose, wave: boolean): readonly Layer[] =>
+  pose === 'stamp' ? ['windup', 'stamp'] : pose === 'hero' && wave ? ['wave'] : [pose];
+/** The layers kept, in a steady order so a new one never moves the others. */
+const ORDER: readonly Layer[] = ['hero', 'wave', 'cheer', 'windup', 'stamp'];
+const STAMP: readonly Layer[] = ['windup', 'stamp'];
+
+function PoseLayer({ layer, face, on }: { layer: Layer; face: TockFace; on: boolean }) {
+  const art = ART[layer];
+  return (
+    <div className="tock-layer" data-layer={layer} data-on={on || undefined}>
+      {layer === 'stamp' && <SealFlash />}
+      <div className="tock-bob">
+        <Piece art={art.body} />
+        <Face art={art.face} face={face} />
+      </div>
+      <Piece art={art.far} className="tock-hand tock-hand-far" />
+      <Piece art={art.near} className="tock-hand tock-hand-near" />
+    </div>
+  );
+}
+
 interface FigureProps {
   size: number;
   face: TockFace;
   pose: TockPose;
   rings: Rings;
-  pid: string;
   dim?: readonly [boolean, boolean, boolean];
   seal?: number;
   wave?: boolean;
-  ears: boolean;
 }
 
-/**
- * The figure's markup per pose, built once for the page (R4.3): every face is
- * in it (allFaces) and CSS shows one, so a new face never draws it again. The
- * ids carry a stand-in prefix, swapped for the figure's own when it is shown.
- */
-const PID_TOKEN = 'TOCKPID';
-const poseMarkup = new Map<string, string>();
-function markupFor(mod: CourierModule, pose: TockPose, ears: boolean, pid: string): string {
-  const key = `${pose}|${ears ? 1 : 0}`;
-  let base = poseMarkup.get(key);
-  if (base === undefined) {
-    base = mod.courier({ pid: PID_TOKEN, face: 'idle', pose, rings: EMPTY, vb: FIGURE_VB, ears, allFaces: true });
-    poseMarkup.set(key, base);
-  }
-  return base.split(PID_TOKEN).join(pid);
-}
-
-/**
- * One { __html } object per pose and figure, kept: React compares it by
- * identity, and a fresh one would draw the figure again (and lose the rings).
- */
-const htmlCache = new Map<string, { __html: string }>();
-function htmlFor(mod: CourierModule, pose: TockPose, ears: boolean, pid: string): { __html: string } {
-  const key = `${pose}|${ears ? 1 : 0}|${pid}`;
-  let h = htmlCache.get(key);
-  if (!h) {
-    h = { __html: markupFor(mod, pose, ears, pid) };
-    htmlCache.set(key, h);
-  }
-  return h;
-}
-
-/** The poses kept drawn, in a steady order so a new one never moves the others. */
-const ORDER: readonly TockPose[] = ['hero', 'cheer', 'stamp'];
-
-function Figure({ size, face, pose, rings, pid, dim, seal = 0, wave = false, ears }: FigureProps) {
-  const [mod, setMod] = useState<CourierModule | null>(art);
+function Figure({ size, face, pose, rings, dim, seal = 0, wave = false }: FigureProps) {
   const host = useRef<HTMLDivElement | null>(null);
   // The rings as they are on screen now, so a newly drawn pose starts from them.
   const shown = useRef<number[]>([...EMPTY]);
@@ -156,30 +196,18 @@ function Figure({ size, face, pose, rings, pid, dim, seal = 0, wave = false, ear
     return () => clearTimeout(t);
   }, [pose]);
 
+  // Every layer shown so far stays in place, hidden when it is not the pose,
+  // so going back to it costs nothing. The stamp's pictures are fetched ahead,
+  // once the page is quiet, so the first seal does not wait for them (not
+  // under reduced motion, where Tock never stamps).
+  const now = layersFor(pose, wave);
+  const [kept, setKept] = useState<readonly Layer[]>(now);
+  // A layer seen for the first time is kept from now on (state adjusted while rendering).
+  if (now.some((l) => !kept.includes(l))) setKept([...new Set([...kept, ...now])]);
+  const layers = useMemo(() => ORDER.filter((l) => kept.includes(l)), [kept]);
   useEffect(() => {
-    if (mod) return;
-    let live = true;
-    loadTockArt()
-      .then((m) => live && setMod(m))
-      .catch(() => {
-        // No art (offline, a stale chunk): the box stays empty; the words beside it still say the day.
-      });
-    return () => {
-      live = false;
-    };
-  }, [mod]);
-
-  // Every pose shown so far stays drawn, hidden when it is not the pose, so
-  // going back to it costs nothing. The stamp is drawn ahead, once the page
-  // is quiet, so the first seal does not have to draw it (not under reduced
-  // motion, where Tock never stamps).
-  const [kept, setKept] = useState<TockPose[]>([pose]);
-  // A pose seen for the first time is kept from now on (state adjusted while rendering).
-  if (!kept.includes(pose)) setKept([...kept, pose]);
-  const layers = useMemo(() => ORDER.filter((p) => p === pose || kept.includes(p)), [kept, pose]);
-  useEffect(() => {
-    if (!mod || kept.includes('stamp') || prefersReduced()) return;
-    const add = () => setKept((k) => (k.includes('stamp') ? k : [...k, 'stamp']));
+    if (kept.includes('stamp') || prefersReduced()) return;
+    const add = () => setKept((k) => [...new Set([...k, ...STAMP])]);
     const w = window as Window & { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number; cancelIdleCallback?: (id: number) => void };
     if (w.requestIdleCallback) {
       const id = w.requestIdleCallback(add, { timeout: 2500 });
@@ -187,19 +215,17 @@ function Figure({ size, face, pose, rings, pid, dim, seal = 0, wave = false, ear
     }
     const t = setTimeout(add, 1200);
     return () => clearTimeout(t);
-  }, [mod, kept]);
+  }, [kept]);
 
-  const drawn = mod ? layers.join(' ') + (ears ? ' ears' : '') : '';
-
-  // A freshly drawn pose shows the rings where they are, before it is painted.
+  // The rings show where they are before the first paint.
   useLayoutEffect(() => {
-    if (mod && host.current) mod.setRingValues(host.current, shown.current);
-  }, [mod, drawn]);
+    if (host.current) setRingValues(host.current, shown.current);
+  }, []);
 
   const [r1, r2, r3] = rings;
   useEffect(() => {
     const el = host.current;
-    if (!mod || !el) return;
+    if (!el) return;
     const from = [...shown.current];
     const to = [r1, r2, r3];
     if (from.every((v, i) => v === to[i])) return;
@@ -214,7 +240,7 @@ function Figure({ size, face, pose, rings, pid, dim, seal = 0, wave = false, ear
     }
     if (prefersReduced()) {
       shown.current = to;
-      mod.setRingValues(el, to);
+      setRingValues(el, to);
       return;
     }
     let frame = 0;
@@ -222,12 +248,12 @@ function Figure({ size, face, pose, rings, pid, dim, seal = 0, wave = false, ear
     const step = (t: number) => {
       const k = easeOut(Math.min(1, Math.max(0, t - t0) / RING_MS));
       shown.current = from.map((v, i) => v + (to[i]! - v) * k);
-      mod.setRingValues(el, shown.current);
+      setRingValues(el, shown.current);
       if (k < 1) frame = requestAnimationFrame(step);
     };
     frame = requestAnimationFrame(step);
     return () => cancelAnimationFrame(frame);
-  }, [mod, r1, r2, r3]);
+  }, [r1, r2, r3]);
 
   return (
     <div
@@ -238,34 +264,27 @@ function Figure({ size, face, pose, rings, pid, dim, seal = 0, wave = false, ear
       data-dim={dim ? dim.map((d, i) => (d ? String(i + 1) : '')).filter(Boolean).join(' ') || undefined : undefined}
       data-wave={wave || undefined}
       data-settle={settle || undefined}
-      style={{ width: Math.round(size * FIGURE_ASPECT), height: size }}
+      style={{ width: Math.round((size * FRAME.w) / FRAME.h), height: size }}
     >
-      {mod &&
-        layers.map((p) => (
-          <div key={p} className="tock-layer" data-layer={p} data-on={p === pose || undefined} dangerouslySetInnerHTML={htmlFor(mod, p, ears, pid)} />
-        ))}
+      <DayRings />
+      {layers.map((l) => (
+        <PoseLayer key={l} layer={l} face={face} on={now.includes(l)} />
+      ))}
     </div>
   );
 }
 
-function TockImpl({ size, face = 'idle', pose = 'hero', rings = EMPTY, dim, seal, wave, headOnly = false, ears = true, title, className }: TockProps) {
-  // Ids in the drawing must be unique on the page and safe in url(#...).
-  const pid = 't' + useId().replace(/[^a-zA-Z0-9]/g, '');
-  // Memoised as the { __html } object itself, so a re-render never redraws it.
-  const head = useMemo(() => ({ __html: headOnly ? tockMark({ pid, face, ears }) : '' }), [headOnly, pid, face, ears]);
+function TockImpl({ size, face = 'idle', pose = 'hero', rings = EMPTY, dim, seal, wave, headOnly = false, title, className }: TockProps) {
   const label = title ? { role: 'img', 'aria-label': title } : { 'aria-hidden': true };
-
   return (
     <span className={`inline-block shrink-0 ${className ?? ''}`} {...label}>
       {headOnly ? (
-        <span
-          className="tock-art block"
-          data-head=""
-          style={{ width: Math.round(size * HEAD_ASPECT), height: size }}
-          dangerouslySetInnerHTML={head}
-        />
+        <span className="tock-art block" data-head="" data-face={face} style={{ width: Math.round((size * MARK.w) / MARK.h), height: size }}>
+          <img src={mark} alt="" draggable={false} style={{ inset: 0, width: '100%', height: '100%' }} />
+          <Face art={{ src: markFace, at: MARK.face }} face={face} />
+        </span>
       ) : (
-        <Figure size={size} face={face} pose={pose} rings={rings} pid={pid} dim={dim} seal={seal} wave={wave} ears={ears} />
+        <Figure size={size} face={face} pose={pose} rings={rings} dim={dim} seal={seal} wave={wave} />
       )}
     </span>
   );

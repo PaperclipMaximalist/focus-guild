@@ -1,52 +1,54 @@
-/* Tock at rest: a bob of a few pixels and a blink. Nothing else moves.
-   The bob is in the drawing's own units (512 across), so 8 is about 2.5 px
-   on a phone's 150 px figure and 3 px on the desktop's 200. */
+/* Tock at rest: he floats. The body bobs a few pixels, each hand drifts on its
+   own beat, and he blinks. Distances are shares of his own size, so they hold
+   at any height. */
 
-.tock-art svg {
-  display: block;
+.tock-art {
+  position: relative;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.tock-art img {
+  position: absolute;
+  max-width: none;
+  pointer-events: none;
+}
+.tock-face {
+  position: absolute;
+  background-repeat: no-repeat;
+}
+.tock-rings,
+.tock-fx {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   overflow: visible;
 }
 
-/* The full figure: one layer per pose drawn so far, stacked; only the pose's
-   own layer shows (R4.3). The others keep still and are not painted. */
-.tock-art:not([data-head]) {
-  position: relative;
-}
-.tock-layer {
+/* One layer per pose shown so far, stacked; only the pose's own layer shows
+   (R4.3). The others keep still and are not painted. */
+.tock-layer,
+.tock-bob {
   position: absolute;
   inset: 0;
 }
 .tock-layer:not([data-on]) {
   visibility: hidden;
 }
-.tock-layer:not([data-on]) .tock-bob,
-.tock-layer:not([data-on]) .tock-blink {
-  animation-play-state: paused;
+.tock-layer:not([data-on]) * {
+  animation: none !important;
 }
 
-/* Every face is in the drawing; the figure's data-face picks the one shown. */
-.tock-art [data-face-mark] {
-  display: none;
+.tock-bob {
+  animation: tock-bob 3.4s ease-in-out infinite;
 }
-.tock-art[data-face='idle'] [data-face-mark~='idle'],
-.tock-art[data-face='happy'] [data-face-mark~='happy'],
-.tock-art[data-face='delighted'] [data-face-mark~='delighted'],
-.tock-art[data-face='proud'] [data-face-mark~='proud'],
-.tock-art[data-face='focused'] [data-face-mark~='focused'],
-.tock-art[data-face='sleepy'] [data-face-mark~='sleepy'],
-.tock-art[data-face='worried'] [data-face-mark~='worried'],
-.tock-art[data-face='wink'] [data-face-mark~='wink'] {
-  display: inline;
+.tock-hand {
+  animation: tock-drift 3.4s ease-in-out -0.5s infinite;
 }
-
-.tock-art .tock-bob {
-  animation: tock-bob 3s ease-in-out infinite;
+.tock-hand-near {
+  animation-delay: -1.1s;
 }
-
-.tock-art .tock-blink {
-  transform-box: fill-box;
+.tock-blink {
   transform-origin: 50% 40%;
   animation: tock-blink 5.3s linear infinite;
 }
@@ -59,20 +61,17 @@
 
 @keyframes tock-bob {
   0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-8px); }
+  50% { transform: translateY(-2%); }
 }
-
+/* A hand is about a fifth of the figure, so its share is larger. */
+@keyframes tock-drift {
+  0%, 100% { transform: translateY(0) rotate(0); }
+  50% { transform: translateY(-11%) rotate(-2.5deg); }
+}
 @keyframes tock-blink {
   0%, 94% { transform: scaleY(1); }
   95.5% { transform: scaleY(0.1); }
   97% { transform: scaleY(1); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .tock-art .tock-bob,
-  .tock-art .tock-blink {
-    animation: none;
-  }
 }
 
 /* The dock's mark nods once when Tock speaks (a reaction, not rest). */
@@ -84,131 +83,102 @@
   40% { transform: translateY(-2px) rotate(-6deg); }
   100% { transform: translateY(0) rotate(0); }
 }
-@media (prefers-reduced-motion: reduce) {
-  .tock-nod { animation: none; }
-}
 
-/* Tock's drawing is art, not text: the "07" and "GUILD·RUN 07" printed on it
-   are never selected, copied or found (R3.14). */
-.tock-art {
-  -webkit-user-select: none;
-  user-select: none;
+/* ── The seal (R3.4). For a tenth of a second he is wound up, the seal high;
+   then he drives it down. It lands at about 180 ms (TockPanel's IMPACT_MS),
+   with a flash and a small squash. */
+.tock-art[data-pose='stamp'] [data-layer='windup'] {
+  animation: tock-windup 110ms steps(1, end) both;
 }
-
-/* ── The seal (R3.4). The stamp pose arrives with the tap; these play once as
-   it is drawn. The arm lunges up and drives down (squash on impact at about
-   190 ms), then the flash, the rays and the bloom fire, and the glow flares. */
-.tock-art[data-pose='stamp'] [data-layer='stamp'] [id$='-arm-near'] {
-  transform-box: fill-box;
+.tock-art[data-pose='stamp'] [data-layer='stamp'] {
+  animation: tock-strike 110ms steps(1, end) both;
+}
+.tock-art[data-pose='stamp'] [data-layer='windup'] .tock-bob,
+.tock-art[data-pose='stamp'] [data-layer='windup'] .tock-hand,
+.tock-art[data-pose='stamp'] [data-layer='stamp'] .tock-hand-far {
+  animation: none;
+}
+.tock-art[data-pose='stamp'] [data-layer='stamp'] .tock-bob {
+  transform-origin: 50% 88%;
+  animation: tock-land 340ms cubic-bezier(0.3, 0, 0.2, 1) 110ms both;
+}
+.tock-art[data-pose='stamp'] [data-layer='stamp'] .tock-hand-near {
   transform-origin: 50% 100%;
-  animation: tock-lunge 350ms cubic-bezier(0.3, 0, 0.2, 1) both;
+  animation: tock-slam 340ms cubic-bezier(0.3, 0, 0.2, 1) 110ms both;
 }
-.tock-art[data-pose='stamp'] [data-layer='stamp'] [id$='-arm-near-upper'] {
-  transform-box: fill-box;
-  transform-origin: 0% 0%;
-  animation: tock-lunge-upper 350ms cubic-bezier(0.3, 0, 0.2, 1) both;
-}
-.tock-art[data-pose='stamp'] [data-layer='stamp'] [id$='-fx-front'] {
-  transform-box: fill-box;
-  transform-origin: 50% 85%;
-  animation: tock-fx 1000ms ease-out both;
-}
-.tock-art[data-pose='stamp'] [data-layer='stamp'] [id$='-fx-back'] g[filter] {
-  animation: tock-fx-glow 1000ms ease-out both;
-}
-.tock-art[data-pose='stamp'] [data-layer='stamp'] [id$='-fx-bloom'] {
-  transform-box: fill-box;
-  transform-origin: 50% 70%;
-  animation: tock-bloom 520ms ease-out 180ms both;
-}
-.tock-art[data-pose='stamp'] [data-layer='stamp'] [id$='-glow-front'] {
-  animation: tock-glow-flare 700ms ease-out 170ms both;
+.tock-art[data-pose='stamp'] [data-layer='stamp'] .tock-fx g {
+  animation: tock-fx 700ms ease-out 170ms both;
 }
 
-@keyframes tock-lunge {
-  0% { transform: translateY(-14px) scale(1, 1); }
-  52% { transform: translateY(6px) scale(1.08, 0.9); }
-  70% { transform: translateY(2px) scale(0.98, 1.03); }
-  100% { transform: translateY(0) scale(1, 1); }
+@keyframes tock-windup {
+  0% { visibility: visible; }
+  100% { visibility: hidden; }
 }
-@keyframes tock-lunge-upper {
-  0% { transform: translateY(-7px); }
-  52% { transform: translateY(3px); }
-  100% { transform: translateY(0); }
+@keyframes tock-strike {
+  0% { visibility: hidden; }
+  100% { visibility: visible; }
+}
+@keyframes tock-land {
+  0% { transform: translateY(-3%); }
+  22% { transform: translateY(1%) scale(1.03, 0.965); }
+  55% { transform: translateY(-0.6%) scale(0.99, 1.01); }
+  100% { transform: none; }
+}
+@keyframes tock-slam {
+  0% { transform: translateY(-85%); }
+  20% { transform: translateY(2%) scale(1.1, 0.86); }
+  50% { transform: translateY(-3%) scale(0.98, 1.03); }
+  100% { transform: none; }
 }
 @keyframes tock-fx {
-  0%, 18% { opacity: 0; transform: scale(0.6); }
-  24% { opacity: 1; transform: scale(1.14); }
-  45% { opacity: 1; transform: scale(1); }
-  100% { opacity: 0.3; transform: scale(1); }
-}
-@keyframes tock-fx-glow {
-  0%, 18% { opacity: 0; }
-  26% { opacity: 1; }
-  100% { opacity: 0.5; }
-}
-@keyframes tock-bloom {
   0% { opacity: 0; transform: scale(0.4); }
-  25% { opacity: 1; transform: scale(1.1); }
-  100% { opacity: 0; transform: scale(1.35); }
-}
-@keyframes tock-glow-flare {
-  0% { filter: none; }
-  20% { filter: brightness(1.7) saturate(1.2); }
-  100% { filter: none; }
+  14% { opacity: 1; transform: scale(1.12); }
+  40% { opacity: 1; transform: scale(1); }
+  100% { opacity: 0; transform: scale(1.06); }
 }
 
-/* After the stamp, Tock settles back into the hero stance rather than
-   cutting to it. */
-.tock-art[data-settle] .tock-layer[data-on] > svg {
+/* After the stamp, Tock settles back upright rather than cutting to it. */
+.tock-art[data-settle] .tock-layer[data-on] {
+  transform-origin: 50% 88%;
   animation: tock-settle 260ms ease-out both;
 }
 @keyframes tock-settle {
-  0% { transform: translateY(5px); }
-  100% { transform: translateY(0); }
+  0% { transform: translateY(2.5%) rotate(4deg); }
+  100% { transform: none; }
 }
 
 /* A ring whose value rose with a seal: one glow pulse and a small swell. */
-.tock-art[data-pulse~='1'] [id$='-ring-1'],
-.tock-art[data-pulse~='2'] [id$='-ring-2'],
-.tock-art[data-pulse~='3'] [id$='-ring-3'] {
+.tock-art[data-pulse~='1'] [data-day-ring='1'],
+.tock-art[data-pulse~='2'] [data-day-ring='2'],
+.tock-art[data-pulse~='3'] [data-day-ring='3'] {
   transform-box: fill-box;
   transform-origin: 50% 50%;
   animation: tock-ring-pulse 700ms ease-out;
 }
-.tock-art[data-pulse~='1'] [id$='-glow-rings'] [data-ring='1'],
-.tock-art[data-pulse~='2'] [id$='-glow-rings'] [data-ring='2'],
-.tock-art[data-pulse~='3'] [id$='-glow-rings'] [data-ring='3'] {
-  animation: tock-ring-glow 700ms ease-out;
-}
 @keyframes tock-ring-pulse {
   0% { transform: scale(1); filter: none; }
-  35% { transform: scale(1.07); filter: brightness(1.8); }
+  35% { transform: scale(1.08); filter: brightness(1.7); }
   100% { transform: scale(1); filter: none; }
-}
-@keyframes tock-ring-glow {
-  0% { stroke-width: 10; }
-  35% { stroke-width: 24; }
-  100% { stroke-width: 10; }
 }
 
 /* A ring that asks nothing today is drawn dim. */
-.tock-art[data-dim~='1'] [id$='-ring-1'],
-.tock-art[data-dim~='2'] [id$='-ring-2'],
-.tock-art[data-dim~='3'] [id$='-ring-3'] {
+.tock-art[data-dim~='1'] [data-day-ring='1'],
+.tock-art[data-dim~='2'] [data-day-ring='2'],
+.tock-art[data-dim~='3'] [data-day-ring='3'] {
   opacity: 0.35;
 }
 
-/* A newcomer's hello: the far arm (holding up the slip) waves three times. */
-.tock-art[data-wave] [id$='-arm-far'] {
-  transform-box: fill-box;
-  transform-origin: 88% 88%;
-  animation: tock-wave 0.9s ease-in-out 0.4s 3;
+/* A newcomer's hello: the raised hand waves three times, then drifts. */
+[data-layer='wave'] .tock-hand-far {
+  transform-origin: 60% 140%;
+  animation:
+    tock-wave 0.9s ease-in-out 0.4s 3,
+    tock-drift 3.4s ease-in-out 3.2s infinite;
 }
 @keyframes tock-wave {
   0%, 100% { transform: rotate(0deg); }
-  30% { transform: rotate(-14deg); }
-  70% { transform: rotate(8deg); }
+  30% { transform: rotate(-20deg); }
+  70% { transform: rotate(14deg); }
 }
 
 /* The dock's head on a seal: a short stamp nod (down, squash, back). */
@@ -234,19 +204,13 @@
 
 /* Reduced motion: the face changes, nothing moves or flashes. */
 @media (prefers-reduced-motion: reduce) {
-  .tock-art[data-pose='stamp'] [data-layer='stamp'] [id$='-arm-near'],
-  .tock-art[data-pose='stamp'] [data-layer='stamp'] [id$='-arm-near-upper'],
-  .tock-art[data-pose='stamp'] [data-layer='stamp'] [id$='-fx-front'],
-  .tock-art[data-pose='stamp'] [data-layer='stamp'] [id$='-fx-back'] g[filter],
-  .tock-art[data-pose='stamp'] [data-layer='stamp'] [id$='-fx-bloom'],
-  .tock-art[data-pose='stamp'] [data-layer='stamp'] [id$='-glow-front'],
-  .tock-art[data-settle] .tock-layer[data-on] > svg,
-  .tock-art [id$='-ring-1'],
-  .tock-art [id$='-ring-2'],
-  .tock-art [id$='-ring-3'],
-  .tock-art [id$='-glow-rings'] [data-ring],
-  .tock-art[data-wave] [id$='-arm-far'],
+  .tock-art *,
+  .tock-art .tock-layer[data-on],
+  .tock-nod,
   .tock-seal-nod {
-    animation: none;
+    animation: none !important;
+  }
+  .tock-fx {
+    display: none;
   }
 }

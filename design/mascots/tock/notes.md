@@ -1,5 +1,7 @@
 # The guild courier (Tock)
 
+> **Replaced on 2026-12-23** by the 3D Tock in `../tock3d/`. This drawing is no longer in the app; it is kept as history.
+
 ## Concept
 A small robot runner who carries quests across the guild hall: it holds a fresh quest slip up to the member in one glove and carries the guild's seal at its hip like a lantern, ready to stamp. The head is the brand: a dark glass dome with a pink LED cat face behind the glass, neon outline cat ears (one tip bent over) and a brass headset mic, because a courier takes calls. The body is chibi street gear (a hooded poncho with magenta lining, a cross-body harness, a satchel of slips, cargo shorts, chunky high-tops with glowing soles); it floats on the member's three day rings, and a clock ring behind its head says it keeps the time.
 

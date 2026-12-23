@@ -63,7 +63,7 @@ const PROUD_MS = 1600;
 /** How long a seal's own line stays before the day's line comes back. */
 const SEAL_LINE_MS = 90_000;
 const CLOCK_MS = 60_000;
-/** When the stamp lands (tock.css: the lunge's squash at about 52% of 350 ms): the seal counts then. */
+/** When the stamp lands (tock.css: the slam's squash, 20% into 340 ms after a 110 ms wind-up): the seal counts then. */
 const IMPACT_MS = 180;
 /**
  * The compact figure's pop on a phone: a quick swell from its feet (the
@@ -437,8 +437,6 @@ export default function TockPanel({ variant = 'full' }: { variant?: 'full' | 'co
       dim={loaded && day.hasAnything ? [!asked[0], !asked[1], !asked[2]] : undefined}
       seal={seal}
       wave={state === 'welcome' && !reduce}
-      // The main page: no neon ears (the owner, 2026-12-05). Other pages keep them.
-      ears={false}
       className={compact ? undefined : '-my-1'}
     />
   ) : (

@@ -379,6 +379,12 @@ Rebuilt from file timestamps; the phase log lists Phases 2–6 as done this day.
 - The last two sign-in runs (`eecd9d0`, `794c0bb`) failed the same way although the app had signed in each time (server: token traded, one device; end screen: the signed-in Today): Maestro's driver stops during the switch from the browser sheet back to the app. The check is now two flows, and `run.sh` goes on from the signed-in app when the server shows the code was traded, saying so in the summary. Trophy room: the sample member (Level 3) had the Level 5 trophy unlocked; now Chaos Agent, totals unchanged. Store pictures copied from the walk for `794c0bb` (119 of 119 screens).
 - What looking caught: the sign-in run for `eecd9d0` failed although the app had signed in (the end screen is the signed-in Today and the server traded the token): Maestro's driver died while an optional step looked for an "Open" prompt that iOS never shows. The step was removed.
 
+### Tue 2026-12-22 to Wed 2026-12-23: Tock in 3D (one project thread; hours not measured)
+- Alex saw the drawn Tock in the intro film and called it "2 d and extremely ugly, and out of place": simplify it, make it semi 3D, in the app as well, and maybe let it just levitate.
+- Built on `claude/project-thread-aln3ar`: Tock as a 3D model written in Python for Blender (`design/mascots/tock3d`), photographed in layers so the app can move his hands and change his face; the 68 kB of drawn markup and its glow filters are gone. The conductor, engineer and knight were made in the same style for the film.
+- What looking caught: a focused face that read as cross, then as bored (now wide eyes under a level brow); a light's reflection on the glass that looked like a stray patch at 34 px.
+- Not done by a person yet: nobody has seen him on a real phone.
+
 
 ## Phases, as named in the project's own log
 

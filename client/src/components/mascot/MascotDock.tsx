@@ -35,8 +35,8 @@
  * through each of those handlers, the dock listens to the toast stream for
  * those three variants. Everything else calls the mascot where it happens.
  *
- * The head mark is the small build (tockMark.ts): no SVG filters, and it
- * ships with the first load. The full figure is only on Today (TockPanel).
+ * The head mark is two small pictures, about 20 kB. The full figure is only
+ * on Today (TockPanel).
  */
 
 import { useEffect, useRef, useState } from 'react';
@@ -223,7 +223,6 @@ export function MascotDock() {
     };
   }, [enabled]);
 
-  // On the main page Tock goes without his neon ears, as the figure in the panel there does.
   const onMainPage = pathname === PAGES.today.path;
   const line = beat !== mutedBeat && dockSpeaks({ message, event, onMainPage, panelSays }) ? message : null;
 
@@ -247,8 +246,8 @@ export function MascotDock() {
         {/* 34 px tall in the phone's bar, 40 at the sidebar foot. */}
         {/* Re-keyed on each reaction, so it gives a small nod when it speaks, and a stamp nod on a seal. */}
         <span key={`${beat}-${sealBeat}`} className={`${sealing ? 'tock-seal-nod' : 'tock-nod'} grid place-items-center`}>
-          <Tock headOnly size={34} face={face} ears={!onMainPage} className="lg:hidden" />
-          <Tock headOnly size={40} face={face} ears={!onMainPage} className="max-lg:hidden" />
+          <Tock headOnly size={34} face={face} className="lg:hidden" />
+          <Tock headOnly size={40} face={face} className="max-lg:hidden" />
         </span>
       </button>
 
