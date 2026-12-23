@@ -7,12 +7,11 @@ Build Phase". History with hours: `WORKLOG.md`.
 **Status 2026-12-23, the intro film:** built on branch `claude/project-thread-awzylp`
 (draft pull request, not merged, not deployed). A film of 2:59 that is the pitch and
 the website's first screen for a signed-out visitor; their own words become its first
-quest. This is the second cut, after Alex's notes on the first: pencil on paper until a
-little door opens, then one guild room, Tock's new model, labels, a clockwork focus
-machine, and a plan the app's own planner made. Its light, focus and detail were then redone
-to match a film Alex sent as the quality to aim for. No server, database or deploy-setting
-change. Open: Alex's verdict on it and on the computer-made voices (replacing one is a
-WAV file and one command), and a try on a real phone. Everything
+quest. This is the third cut, after Alex's notes on the second: the opening is light pencil
+on dark paper again, a hole opens in the laptop and pulls him in, the new world has no
+colour but his (faded) and the slimes', his quests go round the crystal, and nobody speaks
+aloud any more (music, sound effects and written lines). No server, database or
+deploy-setting change. Open: Alex's verdict on it, and a try on a real phone. Everything
 about it: `design/intro/README.md`.
 
 **Status 2026-12-05:** `main` moved again, at the owner's word ("you need to deploy

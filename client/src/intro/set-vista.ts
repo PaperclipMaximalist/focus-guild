@@ -121,6 +121,7 @@ export function buildVista(dome: THREE.Mesh, quality: 'high' | 'low') {
   const dust = motes(130, [34, 17, 40], '#FFC2E0');
   const slimes = new Slimes(32);
   const hero = new Hero();
+  hero.drawnAs(0.6);
   scene.add(ships, dust.mesh, slimes.group, hero.root);
 
   const update = (t: number, cam: THREE.Camera) => {

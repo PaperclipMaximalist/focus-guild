@@ -2,9 +2,11 @@
  * The hand both worlds are drawn by. Lines go round everything in the solid
  * world wherever its depth or its tone breaks, wobbling eight times a second
  * like the pencil in the flat one, over the same paper. `uDrawn` takes it all
- * the way: 1 is a pencil drawing with a wash of pink where the crystals are,
- * 0 is full colour with the lines kept, and between them the colour runs in
- * from a point like wet paint.
+ * the way: 1 is a pencil drawing on grey paper, with no colour but what a thing
+ * brings along (its `stain`, one less the picture's fourth channel): him, faded,
+ * and the slimes. 0 is full colour with the lines kept, and between them the
+ * colour runs in from a point like wet paint. `uNight` turns the page over: light
+ * pencil on dark paper, shading what is lit, as in the opening.
  */
 
 import * as THREE from 'three';
@@ -15,11 +17,11 @@ export function inkPass(): THREE.ShaderMaterial {
     uniforms: {
       uMap: { value: null }, uDepth: { value: null }, uPx: { value: new THREE.Vector2() }, uNear: { value: 0.1 }, uFar: { value: 2000 },
       uDrawn: { value: 0 }, uFrom: { value: new THREE.Vector2(0.5, 0.5) }, uAspect: { value: 1.78 }, uBoil: { value: 0 }, uLine: { value: 1 }, uTone: { value: new THREE.Color('#2A1238') },
-      uDusk: { value: 0 },
+      uNight: { value: 0 },
     },
     vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.,1.); }',
     fragmentShader: /* glsl */ `
-      varying vec2 vUv; uniform sampler2D uMap,uDepth; uniform vec2 uPx,uFrom; uniform vec3 uTone; uniform float uNear,uFar,uDrawn,uAspect,uBoil,uLine,uDusk;
+      varying vec2 vUv; uniform sampler2D uMap,uDepth; uniform vec2 uPx,uFrom; uniform vec3 uTone; uniform float uNear,uFar,uDrawn,uAspect,uBoil,uLine,uNight;
       float hash(vec2 p){ vec3 q=fract(vec3(p.xyx)*.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
       float vn(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f); return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y); }
       float far(vec2 u){ float z=texture2D(uDepth,u).r*2.-1.; return 2.*uNear*uFar/(uFar+uNear-z*(uFar-uNear)); }
@@ -44,10 +46,18 @@ export function inkPass(): THREE.ShaderMaterial {
           float d=far(vUv+w); float sky=smoothstep(170.,320.,d); float c0=tone(vUv+w); float dark=smoothstep(.42,.08,c0)*(1.-sky);
           float shade=stroke(P,.72,7.,k)*dark*.62+stroke(P,2.35,8.,k)*smoothstep(.55,1.,dark)*.5+stroke(P,.55,13.,k)*sky*smoothstep(.35,.9,vUv.y+.25*vn(P*.004*k))*.30;
           float tooth=.55+.75*vn(P*.8*k); float lead=clamp(ln+shade*tooth,0.,1.)*(.72+.38*tooth);
-          vec3 paper=vec3(.945,.905,.835)*(.965+.05*grain)*(1.-.05*vn(P*.004*k)); vec3 graphite=vec3(.17,.145,.215);
-          // The one tube of paint in the box is pink.
-          float pink=clamp((min(c.r,c.b*1.25)-c.g)*2.6-.12,0.,1.)*(1.-sky*.72); float pool=.55+.6*vn(P*.012*k+20.); vec3 wash=mix(vec3(1.),vec3(1.,.55,.77),clamp(pink*pool,0.,1.));
-          vec3 pen=mix(paper*wash,graphite,clamp(lead,0.,.94)); pen=mix(pen,pen*vec3(.25,.22,.40),uDusk);
+          vec4 raw=texture2D(uMap,vUv+w); float keep=clamp(1.-raw.a,0.,1.); vec3 hue=min(raw.rgb,vec3(1.3)); float lum=dot(hue,vec3(.3,.5,.2)); float pool=.82+.3*vn(P*.012*k+20.); vec3 pen;
+          if(uNight<.5){
+            vec3 paper=vec3(.815,.795,.79)*(.955+.07*grain)*(1.-.10*vn(P*.004*k)); vec3 graphite=vec3(.115,.10,.155);
+            // Greys everywhere; paint only on what brought its own, and thin.
+            vec3 page=paper*mix(.72,1.04,smoothstep(.05,.75,c0)); vec3 faded=mix(vec3(lum),hue,keep*keep*.8)*mix(.86,.98,keep)*pool+.05;
+            pen=mix(page,faded,smoothstep(.12,.5,keep)*.86); pen=mix(pen,graphite,clamp(lead,0.,.94));
+          } else {
+            float pink=clamp((min(c.r,c.b*1.25)-c.g)*2.4-.16,0.,1.); float hit=smoothstep(.16,.62,c0);
+            float chalk=stroke(P,.72,8.,k)*hit*.42+stroke(P,2.35,9.,k)*smoothstep(.5,1.,c0)*.34;
+            vec3 inkc=mix(vec3(.84,.80,.97),vec3(1.,.50,.78),pink*.85); vec3 page=mix(vec3(.066,.051,.140),vec3(.150,.122,.285),hit)*(.93+.14*grain)+vec3(.30,.06,.20)*pink*hit;
+            pen=mix(page,inkc,clamp(ln*1.05+chalk*tooth,0.,.96)); pen=mix(pen,raw.rgb,smoothstep(.55,.95,keep)*(1.-ln*.25));
+          }
           vec2 q=(vUv-uFrom)*vec2(uAspect,1.); float reach=length(q)+(vn(q*5.)*.55+vn(q*13.)*.25-.4)*.42; float front=(1.-uDrawn)*2.5-.35; float wet=smoothstep(front+.03,front-.03,reach);
           float rim=smoothstep(.10,.0,abs(reach-front))*step(uDrawn,.999);
           o=mix(pen,paint,uDrawn>.999?0.:wet); o=mix(o,o*vec3(1.05,.62,.78),rim*.6);

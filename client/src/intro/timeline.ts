@@ -25,11 +25,14 @@ export const CUE = {
   planner: 9.8,
   topple: 18.3,
   rubble: 20.4,
-  /** Back at the desk, with a laptop: his head goes down on it twice, and the third time it goes through. */
+  /** At the desk again, seen from behind him: his head goes down on the laptop twice. */
   laptop: 23.4,
   bang: 25.2,
   crack: 26.4,
+  /** The third time a hole opens under it, he hangs on, it pulls him in, and we go in after him. */
   tear: 27.6,
+  pull: 28.4,
+  through: 29.4,
   vista: 31.2,
   /** The camera comes round to the adventurer's face. */
   face: 40.2,

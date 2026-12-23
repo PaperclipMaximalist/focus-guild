@@ -22,13 +22,19 @@ export const litAt = (i: number): number => CUE.graph + 1.5 + i * 0.9;
 const DOTS = 74;
 const dot = (i: number): V3 => { const a = i * 2.39996, r = 6 + Math.sqrt(rnd(i, 1)) * 17; const z = Math.cos(a) * r; return [Math.sin(a) * r * 1.2, 0.6 + rnd(i, 2) * 17, z > 4 ? -z : z]; };
 
+/** A bar from one place towards another, `k` of the way. */
+export function tie(m: THREE.InstancedMesh, i: number, a: V3, b: V3, k: number, thick = 1) {
+  const d = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]), len = d.length() * k;
+  const e = new THREE.Euler().setFromQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize()));
+  place(m, i, [a[0] + d.x * len * 0.5, a[1] + d.y * len * 0.5, a[2] + d.z * len * 0.5], [e.x, e.y, e.z], [thick, Math.max(0.001, len), thick]);
+}
+
 export class Graph {
   readonly group = new THREE.Group();
   private readonly dots: THREE.InstancedMesh;
   private readonly links: THREE.InstancedMesh;
   private readonly path: THREE.InstancedMesh;
   private readonly rings: THREE.InstancedMesh;
-  private readonly gems: THREE.InstancedMesh;
   private readonly pulses: THREE.InstancedMesh;
   private readonly pairs: [V3, V3, number][] = [];
 
@@ -44,15 +50,8 @@ export class Graph {
     this.links = many(bar, light('#9C8CF0', 1.0), this.pairs.length);
     this.path = many(new THREE.CylinderGeometry(0.06, 0.06, 1, 8), light('#FF8FCB', 2.2), NODES.length - 1);
     this.rings = many(new THREE.TorusGeometry(0.95, 0.055, 8, 40), light('#FFD98A', 1.9), NODES.length * 2);
-    this.gems = many(new THREE.OctahedronGeometry(0.5), light('#FFB4DA', 1.7), NODES.length);
     this.pulses = many(new THREE.SphereGeometry(0.1, 8, 6), light('#FFFFFF', 2.4), 60);
-    this.group.add(this.dots, this.links, this.path, this.rings, this.gems, this.pulses);
-  }
-
-  private tie(m: THREE.InstancedMesh, i: number, a: V3, b: V3, k: number, thick = 1) {
-    const d = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]), len = d.length() * k;
-    const e = new THREE.Euler().setFromQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize()));
-    place(m, i, [a[0] + d.x * len * 0.5, a[1] + d.y * len * 0.5, a[2] + d.z * len * 0.5], [e.x, e.y, e.z], [thick, Math.max(0.001, len), thick]);
+    this.group.add(this.dots, this.links, this.path, this.rings, this.pulses);
   }
 
   set(t: number) {
@@ -61,19 +60,18 @@ export class Graph {
     if (!on) return;
     const born = (i: number) => outBack(ramp(t, CUE.graph - 0.4 + rnd(i, 5) * 1.0, CUE.graph + rnd(i, 5) * 1.0));
     for (let i = 0; i < DOTS; i += 1) { const s = Math.max(0.001, born(i) * (0.7 + rnd(i, 6) * 0.8)); place(this.dots, i, dot(i), [0, t + i, 0], [s, s * 1.4, s]); }
-    this.pairs.forEach(([a, b, i], n) => this.tie(this.links, n, a, b, ramp(t, CUE.graph + rnd(n, 7) * 1.1, CUE.graph + 0.5 + rnd(n, 7) * 1.1), i < NODES.length ? 1.5 : 1));
+    this.pairs.forEach(([a, b, i], n) => tie(this.links, n, a, b, ramp(t, CUE.graph + rnd(n, 7) * 1.1, CUE.graph + 0.5 + rnd(n, 7) * 1.1), i < NODES.length ? 1.5 : 1));
     NODES.forEach((node, i) => {
-      const k = born(i + 200), lit = outBack(ramp(t, litAt(i), litAt(i) + 0.35), 2.4);
-      place(this.gems, i, node.at, [0, t * 0.8 + i, 0], [Math.max(0.001, k * (0.8 + lit * 0.5)), Math.max(0.001, k * (1.2 + lit * 0.8)), Math.max(0.001, k * (0.8 + lit * 0.5))]);
+      const lit = outBack(ramp(t, litAt(i), litAt(i) + 0.35), 2.4);
       for (let j = 0; j < 2; j += 1) { const s = Math.max(0.001, lit * (1 + j * 0.35)); place(this.rings, i * 2 + j, node.at, [Math.PI / 2 + Math.sin(t + i + j) * 0.5, t * (j ? -0.9 : 0.7) + i, 0], [s, s, s]); }
       const next = NODES[i + 1];
-      if (next) this.tie(this.path, i, node.at, next.at, ramp(t, litAt(i) + 0.15, litAt(i + 1)));
+      if (next) tie(this.path, i, node.at, next.at, ramp(t, litAt(i) + 0.15, litAt(i + 1)));
     });
     for (let i = 0; i < 60; i += 1) {
       const [a, b] = this.pairs[(i * 7) % this.pairs.length]!, q = (t * (0.5 + rnd(i, 8) * 0.5) + rnd(i, 9)) % 1, s = clamp(ramp(t, CUE.graph + 1, CUE.graph + 1.8)) * Math.sin(q * Math.PI) + 0.001;
       place(this.pulses, i, [a[0] + (b[0] - a[0]) * q, a[1] + (b[1] - a[1]) * q, a[2] + (b[2] - a[2]) * q], [0, 0, 0], [s, s, s]);
     }
-    for (const m of [this.dots, this.links, this.path, this.rings, this.gems, this.pulses]) m.instanceMatrix.needsUpdate = true;
+    for (const m of [this.dots, this.links, this.path, this.rings, this.pulses]) m.instanceMatrix.needsUpdate = true;
   }
 }
 

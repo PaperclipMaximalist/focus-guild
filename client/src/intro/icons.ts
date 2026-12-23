@@ -5,9 +5,20 @@ export type IconName = 'groceries' | 'exam' | 'slime' | 'book' | 'letter' | 'soc
 
 const INK = '#1A0B38';
 
+/** 1 is every colour as it is, 0 none: they are drawn in the world the film is in. */
+let colour = 1;
+export function inkColour(k: number) {
+  colour = k;
+}
+const tint = (c: string): string => {
+  if (colour >= 1 || c[0] !== '#') return c;
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)) as [number, number, number], l = r * 0.3 + g * 0.55 + b * 0.15;
+  return `rgb(${[r, g, b].map((v) => Math.round(l + (v - l) * colour)).join(',')})`;
+};
+
 function shape(ctx: Ctx, d: string, fill: string, w = 4) {
   const p = new Path2D(d);
-  ctx.fillStyle = fill;
+  ctx.fillStyle = tint(fill);
   ctx.fill(p);
   if (w) {
     ctx.lineWidth = w;
@@ -65,7 +76,7 @@ const DRAW: Record<IconName, (c: Ctx) => void> = {
     c.font = '800 62px "Atkinson Hyperlegible Next Variable", sans-serif';
     c.textAlign = 'center';
     c.textBaseline = 'middle';
-    c.fillStyle = '#FF5FA8';
+    c.fillStyle = tint('#FF5FA8');
     c.strokeStyle = INK;
     c.lineWidth = 9;
     c.lineJoin = 'round';

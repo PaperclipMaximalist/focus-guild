@@ -8,16 +8,16 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { clamp, mix, rnd, TAU } from './ease';
-import { day, Kit, toon, type Kind } from './toon';
+import { day, HOLE, Kit, toon, type Kind } from './toon';
 
 type V3 = readonly [number, number, number];
 const O: V3 = [0, 0, 0];
 
 const ink = () => new THREE.ShaderMaterial({
-  side: THREE.BackSide, uniforms: { uInk: { value: new THREE.Color('#2A1838') }, uDark: day.uDark, uWide: { value: 0.0032 } },
-  vertexShader: `uniform float uWide; void main(){ vec4 p=projectionMatrix*modelViewMatrix*vec4(position,1.); vec3 n=normalize(normalMatrix*normal); vec2 d=normalize((projectionMatrix*vec4(n,0.)).xy+1e-5);
+  side: THREE.BackSide, uniforms: { uInk: { value: new THREE.Color('#2A1838') }, uDark: day.uDark, uWide: { value: 0.0032 }, uHole: day.uHole, uHoleN: day.uHoleN, uWay: { value: 0 }, uStain: { value: 0 } },
+  vertexShader: `uniform float uWide; varying vec3 vPos; void main(){ vPos=(modelMatrix*vec4(position,1.)).xyz; vec4 p=projectionMatrix*modelViewMatrix*vec4(position,1.); vec3 n=normalize(normalMatrix*normal); vec2 d=normalize((projectionMatrix*vec4(n,0.)).xy+1e-5);
     float w=clamp(p.w,.6,9.); p.xy+=d*uWide*w*vec2(projectionMatrix[0][0]/projectionMatrix[1][1],1.); gl_Position=p; }`,
-  fragmentShader: 'uniform vec3 uInk; uniform float uDark; void main(){ gl_FragColor=vec4(uInk*(1.-uDark),1.); }',
+  fragmentShader: `uniform vec3 uInk; uniform float uDark,uStain; varying vec3 vPos; ${HOLE} void main(){ if(hidden(vPos)) discard; gl_FragColor=vec4(uInk*(1.-uDark),1.-uStain); }`,
 });
 
 /** One moving part: its own little kit, drawn once in colour and once as its outline. */
@@ -114,11 +114,16 @@ abstract class Figure {
   hide() {
     this.root.visible = false;
   }
+
+  /** How much of their colour is left in a drawing, and whether they can fall through a hole in it. */
+  drawnAs(stain: number, falls = false) {
+    for (const m of [this.paint, this.line]) { m.uniforms.uStain!.value = stain; m.uniforms.uWay!.value = falls ? -1 : 0; }
+  }
 }
 
 export type HeroEyes = 'open' | 'wide' | 'worried' | 'happy' | 'set' | 'shut';
 
-const TEAL = { cloak: '#1F9A98', lit: '#33B9B0', deep: '#125D70', lining: '#FF5FA8', gold: '#F2B84B', tan: '#C08D56', tanDark: '#8A5D3A', boot: '#7A4456', glove: '#F4F0FF' };
+const TEAL = { cloak: '#1F9A98', lit: '#33B9B0', deep: '#125D70', lining: '#F2D9A0', gold: '#F2B84B', tan: '#C08D56', tanDark: '#8A5D3A', boot: '#7A4456', glove: '#F4F0FF' };
 export type Colours = typeof TEAL;
 /** The same small hooded shape in other cloaks: the student at the desk, and everybody else in the guild. */
 export const CLOAKS: Record<'student' | 'red' | 'blue' | 'cream' | 'plum', Colours> = {
@@ -151,7 +156,7 @@ export class Hero extends Figure {
     body.round(cloak, K.cloak);
     body.round(new THREE.TorusGeometry(0.585, 0.03, 8, 40), K.gold, [0, 0.165, 0], [Math.PI / 2, 0, 0], [1, 1, 1], 'metal');
     // The front falls open.
-    for (const s of [-1, 1]) body.round(new THREE.CapsuleGeometry(0.022, 0.74, 4, 8), K.lining, [s * 0.105, 0.56, 0.43], [-0.3, 0, s * 0.13]);
+    for (const s of [-1, 1]) body.round(new THREE.CapsuleGeometry(0.022, 0.74, 4, 8), K.deep, [s * 0.105, 0.56, 0.43], [-0.3, 0, s * 0.13]);
     body.block(0.17, 0.72, 0.06, 0.03, '#2B2470', [0, 0.57, 0.4], [-0.29, 0, 0]);
     body.block(0.3, 0.07, 0.06, 0.02, '#6A4030', [0, 0.52, 0.455], [-0.28, 0, 0]);
     body.block(0.1, 0.1, 0.05, 0.02, K.gold, [0, 0.52, 0.49], [-0.28, 0, 0], 'metal');

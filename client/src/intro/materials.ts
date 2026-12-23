@@ -38,17 +38,17 @@ void main(){
 /** The crystal's light on what stands near it; shared, so a scene moves one lamp. */
 export const lamp = { uGlowPos: { value: new THREE.Vector3(0, 6, 0) }, uGlowCol: { value: new THREE.Color('#FF4FA8') }, uGlowPow: { value: 0 }, uMist: { value: new THREE.Color(SKY.mist) }, uMistK: { value: 0.012 }, uTime: { value: 0 }, uDim: { value: 0 } };
 
-interface Tones { shade: string; base: string; lit: string; rim?: string; emit?: number }
+interface Tones { shade: string; base: string; lit: string; rim?: string; emit?: number; /** How much of its colour it keeps in a drawing. */ stain?: number }
 
-export function solid({ shade, base, lit, rim = '#FF85B8', emit = 0 }: Tones): THREE.ShaderMaterial {
+export function solid({ shade, base, lit, rim = '#FF85B8', emit = 0, stain = 0 }: Tones): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     side: THREE.DoubleSide,
-    uniforms: { ...lamp, uShade: { value: new THREE.Color(shade) }, uBase: { value: new THREE.Color(base) }, uLit: { value: new THREE.Color(lit) }, uRim: { value: new THREE.Color(rim) }, uEmit: { value: emit } },
+    uniforms: { ...lamp, uShade: { value: new THREE.Color(shade) }, uBase: { value: new THREE.Color(base) }, uLit: { value: new THREE.Color(lit) }, uRim: { value: new THREE.Color(rim) }, uEmit: { value: emit }, uStain: { value: stain } },
     vertexShader: VERT,
     fragmentShader: /* glsl */ `
       ${NOISE}
       varying vec3 vWorld; varying vec3 vTint;
-      uniform vec3 uShade,uBase,uLit,uRim,uGlowPos,uGlowCol,uMist; uniform float uGlowPow,uMistK,uEmit,uDim;
+      uniform vec3 uShade,uBase,uLit,uRim,uGlowPos,uGlowCol,uMist; uniform float uGlowPow,uMistK,uEmit,uDim,uStain;
       void main(){
         vec3 n = normalize(cross(dFdx(vWorld),dFdy(vWorld)));
         vec3 v = normalize(cameraPosition - vWorld);
@@ -64,7 +64,7 @@ export function solid({ shade, base, lit, rim = '#FF85B8', emit = 0 }: Tones): T
         c += c*uEmit;
         float f = 1.-exp(-length(cameraPosition-vWorld)*uMistK);
         c = mix(c, uMist, clamp(f + g*.05,0.,1.));
-        gl_FragColor = vec4(c*(1.-uDim),1.);
+        gl_FragColor = vec4(c*(1.-uDim),1.-uStain);
       }`,
   });
 }

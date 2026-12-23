@@ -7,8 +7,7 @@
 import * as THREE from 'three';
 import '@fontsource/patrick-hand/latin-400.css';
 import { CUE } from './timeline';
-import { inCubic, ramp } from './ease';
-import { paintFlat, tearPoint } from './flat';
+import { paintFlat } from './flat';
 import { paintOverlay, type TextBox } from './overlay';
 import { loadCast, type Cast } from './sprites';
 import { World } from './world';
@@ -20,7 +19,8 @@ import { loadTock } from './tock3d';
 const FLAT_FPS = 24;
 /** So does the drawn part of the second world: twelve pictures a second, like a film made by hand. */
 const HAND_FPS = 12;
-const FLAT_END = CUE.tear + 1.9;
+/** From here on it has depth. */
+const FLAT_END = CUE.laptop;
 
 export interface FilmOptions {
   /** The WebGL canvas, under the words. */
@@ -102,40 +102,26 @@ export async function createFilm({ stage, words, quest, quality = 'high', onText
   const finish = new THREE.ShaderMaterial({
     depthTest: false, depthWrite: false, vertexShader: FULL,
     uniforms: {
-      uMap: { value: null }, uGlow: { value: null }, uWide: { value: null }, uFlat: { value: flatTexture }, uTear: { value: 0 }, uAt: { value: new THREE.Vector2(0.5, 0.5) },
-      uAspect: { value: 1 }, uFlash: { value: 0 }, uHaze: { value: 0 }, uFringe: { value: 0 }, uDrawn: { value: 0 }, uSeed: { value: 0 }, uDepth: { value: null }, uNear: { value: 0.2 }, uFar: { value: 1500 }, uKeep: { value: 0 }, uLens: { value: null }, uOpen: { value: 0 },
+      uMap: { value: null }, uGlow: { value: null }, uWide: { value: null }, uFlat: { value: flatTexture }, uPage: { value: 0 }, uNight: { value: 0 },
+      uFlash: { value: 0 }, uHaze: { value: 0 }, uFringe: { value: 0 }, uDrawn: { value: 0 }, uSeed: { value: 0 }, uDepth: { value: null }, uNear: { value: 0.2 }, uFar: { value: 1500 }, uKeep: { value: 0 }, uLens: { value: null }, uOpen: { value: 0 },
     },
     fragmentShader: `
-      varying vec2 vUv; uniform sampler2D uMap,uGlow,uWide,uFlat,uDepth,uLens; uniform float uOpen,uNear,uFar,uKeep,uTear,uAspect,uFlash,uHaze,uFringe,uDrawn,uSeed; uniform vec2 uAt;
+      varying vec2 vUv; uniform sampler2D uMap,uGlow,uWide,uFlat,uDepth,uLens; uniform float uOpen,uNear,uFar,uKeep,uPage,uNight,uFlash,uHaze,uFringe,uDrawn,uSeed;
       float hash(vec2 p){ vec3 q=fract(vec3(p.xyx)*.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
       vec3 world(vec2 uv){
         vec2 d=(uv-.5)*uFringe; vec3 c=vec3(texture2D(uMap,uv+d).r,texture2D(uMap,uv).g,texture2D(uMap,uv-d).b); if(uOpen>.001){ vec4 b=texture2D(uLens,uv); c=mix(c,b.rgb,b.a); }
         vec3 g=texture2D(uGlow,uv).rgb, w=texture2D(uWide,uv).rgb;
         // Out of focus and darker behind the cards; whoever is talking stands in front of that.
         float far=uNear*uFar/(uFar-(uFar-uNear)*texture2D(uDepth,uv).x), away=mix(1.,smoothstep(7.2,8.6,far),uKeep), haze=uHaze*away;
-        c=mix(c, mix(w*.46+c*.16, mix(w,c,.35), uDrawn), haze); c+=(g*.75*(1.-haze*.6)+w*.55*(1.-uHaze*.8)*(.2+.8*away))*(1.-uDrawn);
+        c=mix(c, mix(w*.46+c*.16, mix(w,c,.35), uDrawn), haze); c+=(g*.75*(1.-haze*.6)+w*.55*(1.-uHaze*.8)*(.2+.8*away))*(1.-uDrawn*(1.-uNight*.8));
         return c;
       }
       void main(){
         vec3 c;
-        if(uTear<=0.) c=texture2D(uFlat,vUv).rgb;
-        else {
-          vec2 p=(vUv-uAt)*vec2(uAspect,1.); float r=length(p), a=atan(p.y,p.x);
-          // A hole with splintered edges that opens past the corners.
-          float s=a*2.2282, tooth=abs(fract(s)-.5)*2., tooth2=abs(fract(s*2.7+.3)-.5)*2.;
-          float R=uTear*uTear*2.6*(.72+.42*tooth+.16*tooth2);
-          if(r<R){ c=world(vUv); float e=smoothstep(R*.86,R,r); c=mix(c,vec3(1.,.72,.88),e*e*.8); }
-          else {
-            // The page is dragged in toward the hole, and twisted.
-            float pull=exp(-(r-R)*2.4)*uTear; float tw=pull*1.5; vec2 q=p*(1.+pull*.9); q=mat2(cos(tw),-sin(tw),sin(tw),cos(tw))*q;
-            vec2 uv=uAt+q/vec2(uAspect,1.); vec2 in2=step(vec2(0.),uv)*step(uv,vec2(1.));
-            c=mix(vec3(.945,.905,.835),texture2D(uFlat,uv).rgb,in2.x*in2.y);
-            c=mix(c,vec3(.94,.34,.62),exp(-(r-R)*13.)*.85); c*=1.-smoothstep(.0,1.,pull)*.18;
-          }
-        }
+        if(uPage>.5) c=texture2D(uFlat,vUv).rgb; else c=world(vUv);
         // A gentle shoulder, so light goes pale instead of flat.
-        vec3 x=max(c-.78,0.); c=mix(min(c,.78)+.22*(1.-exp(-x*2.2)),min(c,1.),uTear<=0.?1.:uDrawn);
-        vec2 v=vUv-.5; c*=1.-dot(v,v)*mix(.62,.22,uDrawn)*step(.0001,uTear);
+        vec3 x=max(c-.78,0.); c=mix(min(c,.78)+.22*(1.-exp(-x*2.2)),min(c,1.),uPage>.5?1.:uDrawn);
+        vec2 v=vUv-.5; c*=1.-dot(v,v)*mix(.62,.42,uDrawn)*(1.-uPage);
         // Blinded, then eyes adjusting: more light, not a white sheet laid over.
         c=c*(1.+uFlash*3.2)+vec3(1.,.90,.95)*uFlash*uFlash*1.5;
         c+=(hash(gl_FragCoord.xy+uSeed)-.5)*.022;
@@ -146,10 +132,11 @@ export async function createFilm({ stage, words, quest, quality = 'high', onText
   let W = 4, H = 4;
   let shownFlat = -1;
   let theQuest = quest;
+  world.setQuest(quest);
   const film: Film = {
     warm() {
       film.resize(96, 54);
-      for (const t of [1, CUE.tear + 0.6, CUE.vista + 2, CUE.pile, CUE.open + 1.6, CUE.room + 2, CUE.ball + 2, CUE.graph + 4, CUE.engine + 2, CUE.book + 1, CUE.replan + 1, CUE.desk + 2, CUE.title + 2]) film.render(t);
+      for (const t of [1, CUE.laptop + 1, CUE.tear + 0.3, CUE.through + 0.6, CUE.vista + 2, CUE.pile, CUE.open + 1.6, CUE.room + 2, CUE.ball + 2, CUE.graph + 4, CUE.engine + 2, CUE.book + 1, CUE.replan + 1, CUE.desk + 2, CUE.title + 2]) film.render(t);
     },
     resize(width, height, sharp = 1) {
       W = Math.max(2, Math.round(width));
@@ -175,21 +162,22 @@ export async function createFilm({ stage, words, quest, quality = 'high', onText
     },
     setQuest(q) {
       theQuest = q;
+      world.setQuest(q);
       shownFlat = -1;
     },
     render(t) {
       const u = finish.uniforms;
       if (t < FLAT_END) {
-        const step = Math.floor(Math.min(t, CUE.tear) * FLAT_FPS);
+        const step = Math.floor(t * FLAT_FPS);
         if (step !== shownFlat) {
           shownFlat = step;
           paintFlat(flatCtx, W, H, step / FLAT_FPS, theQuest);
           flatTexture.needsUpdate = true;
         }
       }
-      u.uTear.value = t < CUE.tear ? 0 : t < FLAT_END ? 0.02 + inCubic(ramp(t, CUE.tear, FLAT_END)) * 0.98 + ramp(t, CUE.tear, CUE.tear + 0.2) * 0.09 : 1.6;
+      u.uPage.value = t < FLAT_END ? 1 : 0;
       let flash = 0;
-      if (t >= CUE.tear) {
+      if (t >= FLAT_END) {
         if (t < CUE.open) t = Math.floor(t * HAND_FPS + 0.001) / HAND_FPS;
         const f = world.update(t, W / H);
         renderer.setRenderTarget(main);
@@ -197,10 +185,10 @@ export async function createFilm({ stage, words, quest, quality = 'high', onText
         const p = pencil.uniforms;
         p.uMap!.value = main.texture; p.uDepth!.value = main.depthTexture;
         p.uPx!.value.set(1 / W, 1 / H); p.uNear!.value = world.camera.near; p.uFar!.value = world.camera.far; p.uAspect!.value = W / H;
-        p.uDrawn!.value = f.drawn; p.uBoil!.value = Math.floor(t * 8) % 61; p.uFrom!.value.set(f.from[0], 1 - f.from[1]);
+        p.uDrawn!.value = f.drawn; p.uNight!.value = f.night; p.uBoil!.value = Math.floor(t * 8) % 61; p.uFrom!.value.set(f.from[0], 1 - f.from[1]);
         p.uLine!.value = f.set === 'ball' ? 0.75 : 1;
         pass(pencil, drawnOver);
-        u.uDrawn!.value = f.drawn;
+        u.uDrawn!.value = f.drawn; u.uNight!.value = f.night;
         const colour = 1 - f.drawn, tan = Math.tan(THREE.MathUtils.degToRad(world.camera.fov / 2));
         let picture = drawnOver;
         const half = [1 / airA.width, 1 / airA.height] as const;
@@ -257,10 +245,7 @@ export async function createFilm({ stage, words, quest, quality = 'high', onText
         u.uKeep.value = f.set === 'ball' || f.set === 'room' ? 1 : 0;
         u.uFringe.value = f.set === 'tunnel' ? 0.006 : f.drawn > 0.5 ? 0 : 0.0016;
         flash = f.flash;
-        const [x, y] = tearPoint(W, H);
-        u.uAt.value.set(x, 1 - y);
       }
-      u.uAspect.value = W / H;
       u.uFlash.value = flash;
       u.uSeed.value = Math.floor(t * 24) % 97;
       pass(finish, null);

@@ -12,6 +12,7 @@ import { bakeSky, crystalMaterial, lamp, light, skyDome } from './materials';
 import { crystalGeometry, many, place, type V3 } from './parts';
 import { CLOAKS, Hero } from './people';
 import { buildBall } from './set-ball';
+import { buildFall, fallView } from './set-fall';
 import { buildDesk } from './set-desk';
 import { BALL, buildRoom, SHE } from './set-room';
 import { buildVista, walkerAt, DOOR } from './set-vista';
@@ -20,9 +21,9 @@ import { CUE, DURATION, line } from './timeline';
 import { Tock } from './tock3d';
 import { day } from './toon';
 
-type Set3 = 'tunnel' | 'vista' | 'room' | 'ball' | 'desk';
+type Set3 = 'fall' | 'tunnel' | 'vista' | 'room' | 'ball' | 'desk';
 
-export interface WorldFrame { set: Set3; flash: number; haze: number; /** 1 is a pencil drawing, 0 full colour. */ drawn: number; /** Where the colour comes in from, as a share of the frame from the top left. */ from: [number, number]; /** How far off things are sharp, and how quickly they stop being so. */ focus: number; open: number; /** Whoever is nearer than this is talking to us, and stays sharp. */ keep: number; beam: string }
+export interface WorldFrame { set: Set3; flash: number; haze: number; /** 1 is a pencil drawing, 0 full colour. */ drawn: number; /** 1 is light pencil on dark paper, as in the opening. */ night: number; /** Where the colour comes in from, as a share of the frame from the top left. */ from: [number, number]; /** How far off things are sharp, and how quickly they stop being so. */ focus: number; open: number; /** Whoever is nearer than this is talking to us, and stays sharp. */ keep: number; beam: string }
 
 interface Shot { from: number; set: Set3; pos: (k: number, t: number) => V3; look: (k: number, t: number) => V3; fov: number; roll?: (t: number) => number; /** On an upright frame, how far the aim moves across. */ tall?: number; /** And how much further off it stands. */ back?: number; /** What is sharp, if it is not what is aimed at, and how open the lens is. */ sharp?: (k: number, t: number) => V3; open?: number; keep?: number }
 
@@ -33,8 +34,9 @@ const through: V3 = [DOOR[0], DOOR[1] + 1.55, DOOR[2] + 0.5];
 let tallView = false;
 
 const SHOTS: readonly Shot[] = [
-  { from: 0, set: 'tunnel', pos: (_k, t) => [Math.sin(t * 1.3) * 0.7, Math.cos(t * 1.1) * 0.7, 6 - tunnelRun(t)], look: (_k, t) => [Math.sin(t * 0.9) * 1.2, Math.cos(t * 1.2), -30 - tunnelRun(t)], fov: 62, roll: (t) => (t - CUE.tear) * 0.32 },
-  { from: CUE.vista, set: 'vista', pos: (k) => lerp3([1.1, 1.3, 4.2], [3.2, 4.4, 13.5], inOut(clamp(k * 1.12))), look: (k) => lerp3([0, 1.4, -10], [-1.5, 7.5, -60], smooth(k)), fov: 46 },
+  { from: 0, set: 'fall', pos: (_k, t) => fallView(t).pos, look: (_k, t) => fallView(t).look, fov: 44, back: 0.25 },
+  { from: CUE.through, set: 'tunnel', pos: (_k, t) => [Math.sin(t * 1.3) * 0.7, Math.cos(t * 1.1) * 0.7, 6 - tunnelRun(t)], look: (_k, t) => [Math.sin(t * 0.9) * 1.2, Math.cos(t * 1.2), -30 - tunnelRun(t)], fov: 62, roll: (t) => (t - CUE.through) * 0.32 },
+  { from: CUE.vista, set: 'vista', pos: (k) => lerp3([1.1, 1.3, 4.2], [3.2, 4.4, 13.5], inOut(clamp(k * 1.12))), look: (k) => lerp3([0, 1.4, -10], [-1.5, 7.5, -60], smooth(k)), fov: 46, tall: -4 },
   { from: 37.2, open: 1.1, sharp: (_k, t) => walkerAt(t), set: 'vista', pos: (k) => lerp3([-3.4, 1.5, 4.6], [-2.6, 1.6, 4.1], k), look: () => [1.6, 2.2, -14], fov: 40, tall: 5.2 },
   { from: CUE.face, open: 1.4, sharp: () => [0, 1.5, 0], set: 'vista', pos: (k) => lerp3([0.9, 1.7, -7.4], [0.1, 1.25, -4.0], smooth(k)), look: (k) => lerp3([0, 1.75, 0], [0, 1.35, 0], k), fov: 40 },
   { from: CUE.door, open: 1.2, sharp: (_k, t) => walkerAt(t), set: 'vista', back: 0.55, pos: (k) => (k < 0.6 ? lerp3([0.7, 1.9, 8.2], [0.4, 1.7, 6.9], smooth(k / 0.6)) : lerp3([0.4, 1.7, 6.9], through, inCubic((k - 0.6) / 0.4))), look: (k) => lerp3([-0.75, 1.55, -1.0], [DOOR[0], DOOR[1] + 1.55, DOOR[2] - 3], smooth(clamp((k - 0.5) / 0.3))), fov: 44 },
@@ -42,7 +44,7 @@ const SHOTS: readonly Shot[] = [
   { from: 77.4, open: 2.0, sharp: () => SHE, set: 'room', pos: (k) => lerp3([-0.5, 2.5, -4.6], [-0.2, 2.45, -5.0], k), look: () => [SHE[0] - 0.35, 2.4, SHE[2]], fov: 40 },
   { from: 80.7, open: 1.1, sharp: () => [0.6, 2, -7.6], set: 'room', pos: (k) => lerp3([4.6, 3.0, -2.6], [4.0, 2.8, -3.0], smooth(k)), look: () => [-0.35, 2.55, -6.5], fov: 48, back: 0.7, tall: -1.2 },
   { from: 85.2, open: 1.4, sharp: () => [0, 2, -6.7], set: 'room', pos: (k) => lerp3([2.9, 2.7, -3.5], [0, BALL[1], BALL[2] + 0.72], inCubic(k)), look: (k) => lerp3([-0.25, 2.2, -6.6], BALL, smooth(clamp(k * 1.6))), fov: 44 },
-  { from: CUE.ball, open: 0.9, keep: 7.6, sharp: () => [0, 4, 0], set: 'ball', pos: (k) => lerp3([1.0, 6.4, 15.8], [1.4, 2.6, 14.2], outCubic(k)), look: (k) => lerp3([0, 5.6, 0], [-0.2, 4.3, 0], smooth(k)), fov: 52 },
+  { from: CUE.ball, keep: 7.6, set: 'ball', back: 0.75, pos: (k) => lerp3([2.2, 6.4, 18.4], [-1.0, 9.8, 16.6], outCubic(k)), look: (k) => lerp3([0, 4.8, 0], [0, 2.7, 0], smooth(k)), fov: 52 },
   { from: CUE.labels, open: 1.0, keep: 7.6, sharp: () => [0, 4, 0], set: 'ball', pos: (k, t) => { const a = 0.5 + (t - CUE.labels) * 0.045; return [Math.sin(a) * 13, 4.6 - k * 0.8, Math.cos(a) * 13]; }, look: () => [0, 5.0, 0], fov: 50 },
   { from: CUE.graph, set: 'ball', pos: (_k, t) => graphRide(t, tallView).pos, look: (_k, t) => graphRide(t).look, fov: 54, back: 0.75 },
   { from: CUE.engine, open: 1.0, sharp: (k) => [k * 2, 5, -12], set: 'room', pos: (k) => lerp3([-5.4, 7.2, -4.6], [3.4, 5.4, -4.0], inOut(k)), look: (k) => lerp3([-5.4, 5.3, -14.8], [2.4, 4.1, -14.8], inOut(clamp(k * 1.05))), fov: 54 },
@@ -58,7 +60,7 @@ const SHOTS: readonly Shot[] = [
 ];
 
 function tunnelRun(t: number): number {
-  const s = Math.max(0, t - CUE.tear);
+  const s = Math.max(0, t - CUE.through) * 1.7;
   return s * 18 + s ** 3 * 2.6;
 }
 
@@ -75,15 +77,18 @@ export class World {
   private readonly updates: Record<Set3, (t: number) => void>;
   private readonly tock: Tock;
   private readonly hero: Hero;
+  /** What the visitor typed: it goes round the crystal with the rest. */
+  readonly setQuest: (quest: string) => void;
 
   constructor(renderer: THREE.WebGLRenderer, tockModel: THREE.Group, quality: 'high' | 'low') {
     this.sky = bakeSky(renderer, quality === 'high' ? 4096 : 2048);
     this.tock = new Tock(tockModel);
     const dome = () => skyDome(this.sky.texture);
-    const tunnel = this.buildTunnel(quality), vista = buildVista(dome(), quality), room = buildRoom(quality, this.tock), ball = buildBall(dome(), this.tock, quality), desk = buildDesk(quality);
+    const fall = buildFall(), tunnel = this.buildTunnel(quality), vista = buildVista(dome(), quality), room = buildRoom(quality, this.tock), ball = buildBall(dome(), this.tock, quality), desk = buildDesk(quality);
     this.hero = room.hero;
-    this.sets = { tunnel: tunnel.scene, vista: vista.scene, room: room.scene, ball: ball.scene, desk: desk.scene };
-    this.updates = { tunnel: tunnel.update, vista: (t) => vista.update(t, this.camera), room: (t) => room.update(t), ball: (t) => ball.update(t), desk: desk.update };
+    this.setQuest = ball.setQuest;
+    this.sets = { fall: fall.scene, tunnel: tunnel.scene, vista: vista.scene, room: room.scene, ball: ball.scene, desk: desk.scene };
+    this.updates = { fall: fall.update, tunnel: tunnel.update, vista: (t) => vista.update(t, this.camera), room: (t) => room.update(t), ball: (t) => ball.update(t, this.camera), desk: desk.update };
   }
 
   /** Put everything where it is at `t` and say which set to draw. */
@@ -92,7 +97,7 @@ export class World {
     while (i > 0 && SHOTS[i]!.from > t) i -= 1;
     const shot = SHOTS[i]!;
     const end = SHOTS[i + 1]?.from ?? DURATION;
-    const from = i === 0 ? CUE.tear : shot.from;
+    const from = i === 0 ? CUE.laptop : shot.from;
     const k = clamp((t - from) / (end - from));
     const cam = this.camera;
     tallView = aspect < 1;
@@ -114,10 +119,12 @@ export class World {
     lamp.uTime.value = t;
     lamp.uDim.value = 0;
     day.uTime.value = t;
+    day.uHole.value.w = 0;
     this.tock.hide();
     this.updates[shot.set](t);
     if (shot.set === 'ball' || shot.set === 'room') this.guide(t, aspect);
     const flash = Math.max(
+      ramp(t, CUE.through - 0.22, CUE.through) * (1 - ramp(t, CUE.through, CUE.through + 0.4)) * 0.55,
       ramp(t, CUE.vista - 0.5, CUE.vista) * (1 - ramp(t, CUE.vista, CUE.vista + 0.7)),
       ramp(t, CUE.room - 0.4, CUE.room) * (1 - ramp(t, CUE.room, CUE.room + 0.6)),
       ramp(t, CUE.ball - 0.4, CUE.ball) * (1 - ramp(t, CUE.ball, CUE.ball + 0.8)),
@@ -130,7 +137,7 @@ export class World {
     const [sx, sy, sz] = shot.sharp ? shot.sharp(k, t) : [ax, ay, az];
     const ahead = cam.getWorldDirection(new THREE.Vector3());
     const focus = Math.max(0.5, new THREE.Vector3(sx, sy, sz).sub(cam.position).dot(ahead));
-    return { focus, open: shot.open ?? 0, keep: shot.keep ?? 0, beam: '#FFC98A', set: shot.set, flash: flash * flash, haze, drawn: drawnAt(t), from: this.project([DOOR[0], DOOR[1] + 1.4, DOOR[2]]) };
+    return { focus, open: shot.open ?? 0, keep: shot.keep ?? 0, beam: '#FFC98A', set: shot.set, flash: flash * flash, haze, drawn: drawnAt(t), night: t < CUE.through ? 1 : 0, from: this.project([DOOR[0], DOOR[1] + 1.4, DOOR[2]]) };
   }
 
   /** Tock keeps his place beside the words, whatever the camera does. */
@@ -143,7 +150,7 @@ export class World {
       const wide = aspect >= 1, d = 6;
       const h = Math.tan(THREE.MathUtils.degToRad(cam.fov / 2)) * d, w = h * aspect;
       const near = t < CUE.labels;
-      const x = wide ? (near ? 0.42 : -0.74) : near ? 0.2 : -0.62, y = wide ? (near ? -0.5 : -0.86) : near ? -0.3 : -0.52, s = (wide ? (near ? 0.42 : 0.36) : 0.2) * h;
+      const x = wide ? (near ? 0.78 : -0.74) : near ? 0.56 : -0.62, y = wide ? -0.86 : near ? -0.5 : -0.52, s = (wide ? (near ? 0.34 : 0.36) : near ? 0.17 : 0.2) * h;
       const p = new THREE.Vector3(x * w + (on - 1) * w * 0.9 * (near ? -1 : 1), y * h, -d).applyMatrix4(cam.matrixWorld);
       const turn = Math.atan2(cam.position.x - p.x, cam.position.z - p.z) + (near ? -0.25 : 0.32);
       this.tock.pose(t, {
@@ -216,21 +223,22 @@ export class World {
     const end = new THREE.Mesh(new THREE.CircleGeometry(9.5, 40), light('#FFE9F6', 2.2));
     end.position.z = -LONG + 2;
     const hero = new Hero(CLOAKS.student);
+    hero.drawnAs(0.6);
     scene.add(walls, pages, end, hero.root);
     const update = (t: number) => {
       setMood({ sun: [-0.4, 0.6, 0.7], sunCol: '#FFFFFF', shade: '#9A90C8', sky: '#D8C8FF', haze: '#E8D8F0', hazeK: 0 });
       lamp.uMist.value.set('#F2DCEB');
       lamp.uMistK.value = 0.011 + ramp(t, 29.6, CUE.vista) * 0.02;
-      const run = tunnelRun(t), s = t - CUE.tear;
+      const run = tunnelRun(t), s = t - CUE.through;
       for (let i = 0; i < 70; i += 1) {
         const a = rnd(i, 1) * TAU + t * 0.2, r = 2.2 + rnd(i, 2) * 4.4, z = -run - 60 + ((rnd(i, 3) * 64 + s * (5 + rnd(i, 4) * 7)) % 64);
         place(pages, i, [Math.cos(a) * r, Math.sin(a) * r, z], [t * (1 + rnd(i, 5) * 2), t * (1 + rnd(i, 6) * 2) + i, i], [1, 1, 1]);
       }
       pages.instanceMatrix.needsUpdate = true;
-      const grow = ramp(t, CUE.tear, CUE.tear + 0.5);
+      const grow = ramp(t, CUE.through, CUE.through + 0.5);
       hero.wear({ eyes: 'wide', pack: false });
       hero.pose({
-        at: [Math.sin(s * 1.7) * 0.8, -0.6 + Math.cos(s * 1.3) * 0.5, -run + 6 - 7.4 - s * 0.5], turn: 0.5 + s * 1.5, flat: 0.5 + Math.sin(s * 1.4) * 0.6, roll: s * 1.2, scale: 0.4 + grow * 0.55,
+        at: [Math.sin(s * 1.7) * 0.8, -0.6 + Math.cos(s * 1.3) * 0.5, -run + 6 - 5.8 - s * 0.5], turn: 0.5 + s * 1.5, flat: 0.5 + Math.sin(s * 1.4) * 0.6, roll: s * 1.2, scale: 0.4 + grow * 0.55,
         left: [1.8 + Math.sin(t * 13) * 0.7, 1.2], right: [1.8 + Math.cos(t * 12) * 0.7, 1.2],
       });
     };

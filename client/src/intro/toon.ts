@@ -23,6 +23,9 @@ export const day = {
   uDark: { value: 0 },
   /** 1 where the sun only comes in by the guild's windows. */
   uGobo: { value: 0 },
+  /** A round hole in the world: its middle and how wide it is (0 is no hole), and which way it faces. */
+  uHole: { value: new THREE.Vector4(0, 0, 0, 0) },
+  uHoleN: { value: new THREE.Vector3(0, 1, 0) },
 };
 
 /** How much sun reaches a place through the four tall windows on the left wall. */
@@ -30,6 +33,17 @@ export const PANES = /* glsl */ `
 float panes(vec3 p){ float s=(-13.-p.x)/min(uSun.x,-.01); if(s<0.) return 0.; vec2 q=vec2(p.y+uSun.y*s,p.z+uSun.z*s); float e=.10+s*.012;
   float dz=abs(mod(q.y-4.5+3.1,6.2)-3.1); float w=(1.-smoothstep(1.35-e,1.35+e,dz))*smoothstep(-16.,-15.6,q.y)*(1.-smoothstep(5.9,6.1,q.y));
   float h=smoothstep(7.6-e,7.6+e,q.x)*(1.-smoothstep(12.8-e,12.8+e,q.x)); float bar=1.-.75*(1.-smoothstep(.03,.05+e,dz)); bar*=1.-.75*(1.-smoothstep(.03,.05+e,abs(mod(q.x-7.6+.87,1.73)-.87))); return w*h*bar; }
+`;
+
+/**
+ * What a hole hides. `uWay` 1 is the world round it: anything seen through the
+ * hole is not there. `uWay` -1 is whoever falls in: once past the edge, only
+ * what the hole lets us see is left of them.
+ */
+export const HOLE = /* glsl */ `
+uniform vec4 uHole; uniform vec3 uHoleN; uniform float uWay;
+bool hidden(vec3 p){ if(uHole.w<=0.||uWay==0.) return false; float dp=dot(p-uHole.xyz,uHoleN),dc=dot(cameraPosition-uHole.xyz,uHoleN); if(dp>=0.) return false;
+  if(dc<=0.) return uWay>0.; vec3 q=mix(cameraPosition,p,dc/(dc-dp)); bool in_=distance(q,uHole.xyz)<uHole.w; return uWay>0.?in_:!in_; }
 `;
 
 export const NOISE = /* glsl */ `
@@ -75,9 +89,11 @@ const FRAG = /* glsl */ `
 ${NOISE}
 varying vec3 vPos; varying vec3 vNor; varying vec3 vCol; varying float vKind;
 uniform vec3 uSun,uSunCol,uShade,uSky,uHaze,uEmit; uniform float uHazeK,uTime,uDark,uRim;
-uniform float uGobo; uniform vec3 uLampPos[8]; uniform vec3 uLampCol[8]; uniform float uLampPow[8];
+uniform float uGobo,uStain; uniform vec3 uLampPos[8]; uniform vec3 uLampCol[8]; uniform float uLampPow[8];
 ${PANES}
+${HOLE}
 void main(){
+  if(hidden(vPos)) discard;
   vec3 n=normalize(vNor); vec3 v=normalize(cameraPosition-vPos); if(!gl_FrontFacing) n=-n;
   vec3 c=vCol; float far=length(cameraPosition-vPos); float fine=1.-smoothstep(26.,90.,far); float bump=0.; float glow=0.;
   // Along the surface and up it, whatever way it faces.
@@ -116,7 +132,8 @@ void main(){
   float rim=pow(1.-max(dot(n,v),0.),4.); o+=(uSky*.5+uSunCol*.25*lit)*smoothstep(.35,.6,rim)*uRim;
   o=mix(o,c*1.08,glow)+uEmit;
   float f=1.-exp(-max(0.,far-14.)*uHazeK); f*=mix(1.,.62,smoothstep(0.,90.,vPos.y)); o=mix(o,uHaze,f*(1.-glow*.4));
-  gl_FragColor=vec4(o*(1.-uDark),1.);
+  // How much of its own colour it keeps in a drawing (inkpass.ts) goes along in the fourth channel.
+  gl_FragColor=vec4(o*(1.-uDark),1.-uStain);
 }`;
 
 export const lamps = {
@@ -125,10 +142,10 @@ export const lamps = {
   uLampPow: { value: [0, 0, 0, 0, 0, 0, 0, 0] },
 };
 
-export function toon({ rim = 0.3, sway = 0, tinted = true, side = THREE.FrontSide }: { rim?: number; sway?: number; tinted?: boolean; side?: THREE.Side } = {}): THREE.ShaderMaterial {
+export function toon({ rim = 0.3, sway = 0, tinted = true, side = THREE.FrontSide, stain = 0, way = 0 }: { stain?: number; way?: number; rim?: number; sway?: number; tinted?: boolean; side?: THREE.Side } = {}): THREE.ShaderMaterial {
   const m = new THREE.ShaderMaterial({
     lights: true, vertexColors: tinted, side,
-    uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.lights), uRim: { value: rim }, uSway: { value: sway }, uEmit: { value: new THREE.Color(0) } },
+    uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.lights), uRim: { value: rim }, uSway: { value: sway }, uEmit: { value: new THREE.Color(0) }, uStain: { value: stain }, uWay: { value: way } },
     vertexShader: VERT, fragmentShader: FRAG,
   });
   Object.assign(m.uniforms, day, lamps);

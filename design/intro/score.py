@@ -1,12 +1,14 @@
-"""The intro film's soundtrack: music, sound effects, and the mix with the voices.
+"""The intro film's soundtrack: music and sound effects.
 
 Everything is made here from sine waves, noise and arithmetic: no samples, so
 nothing to license. 100 beats a minute, a bar is 2.4 seconds, and every cut in
 client/src/intro/timeline.ts that matters sits on a bar line.
 
-    python score.py <voices dir> <out dir>
+    python score.py <out dir> [voices dir]
 
-Writes film.wav (everything), novoice.wav (music and effects only) and music.wav.
+Writes film.wav, the sound of the film, and music.wav, the music alone. Since the
+third cut nobody speaks: the owner found the computer-made voices robotic. Give it
+a folder of them (voices.py) and it also writes voiced.wav, with them mixed in.
 Needs numpy, scipy and soundfile.
 """
 import re
@@ -603,6 +605,17 @@ rip = bp(rng.standard_normal((len(t), 2)), 700, 7000) * (np.exp(-((t * 9) % 1) *
 f_put(rip, CUE['tear'] - 0.12, 0.6, 0, 0.4)
 f_put(glass(1.8, 70), CUE['tear'], 0.6, 0, 0.5)
 f_put(whoosh(1.4, 200, 2500), CUE['vista'] - 1.0, 0.9)
+# It holds him a moment, pulling: a low throb. Then the stool goes over, and he is in.
+t = tt(CUE['through'] - CUE['tear'] + 0.3)
+f_put(np.sin(2 * np.pi * np.cumsum(48 + 26 * (t / t[-1]) ** 2) / SR) * (0.55 + 0.45 * np.sin(2 * np.pi * np.cumsum(7 + 9 * t) / SR)) * env(len(t), 0.05, 0.25), CUE['tear'], 0.4, 0, 0.2)
+f_put(thud(0.25, 130), CUE['tear'] + 0.42, 0.5, 0.2, 0.2)
+f_put(thud(0.16, 170), CUE['tear'] + 0.62, 0.25, 0.25, 0.2)
+f_put(sweep(0.72, 260, 5200), CUE['pull'], 0.9, 0, 0.3)
+t = tt(0.75)
+f_put(np.sin(2 * np.pi * np.cumsum(620 * np.exp(-t * 3.2) + 60) / SR) * env(len(t), 0.02, 0.3), CUE['pull'] + 0.12, 0.2, 0, 0.5)
+for i in range(9):
+    f_put(whoosh(0.22, 900, 6000), CUE['tear'] + 0.35 + i * 0.12, 0.2, 0.8 * np.sin(i * 2.2))
+f_put(whoosh(0.9, 250, 4000), CUE['through'] - 0.5, 0.9, 0, 0.3)
 # Wind on the ledge.
 w = bp(rng.standard_normal((int(9.5 * SR), 2)), 250, 900, 1) * env(int(9.5 * SR), 1.5, 2)[:, None]
 f_put(w * (0.6 + 0.4 * np.sin(2 * np.pi * 0.19 * tt(9.5)))[:, None], CUE['vista'], 0.13)
@@ -650,6 +663,9 @@ for i in range(14):
     f_put(pop(64 + i * 1.5, 0.1), at, 0.3, -0.5 + i * 0.05, 0.4)
     f_put(whoosh(0.22, 600, 5000), at - 0.18, 0.22, -0.3)
 f_put(glass(1.4, 34), CUE['ball'] - 0.1, 0.3, 0, 0.6)
+# His quests, taking their places round it.
+for i in range(10):
+    f_put(pop(69 + (0, 2, 5, 7, 9, 12, 14, 17, 19, 21)[i], 0.1), CUE['ball'] + 0.3 + i * 0.12, 0.26, 0.7 * np.sin(i * 1.9), 0.4)
 # Tock flies in.
 f_put(whoosh(0.7), CUE['ball'] + 0.45, 0.55, 0.5)
 f_put(coin((86, 91)), CUE['ball'] + 0.95, 0.24, 0.4, 0.4)
@@ -764,14 +780,14 @@ def limit(x, ceiling):
 
 
 def main():
-    voices, out = Path(sys.argv[1]), Path(sys.argv[2])
+    out, voices = Path(sys.argv[1]), Path(sys.argv[2]) if len(sys.argv) > 2 else None
     out.mkdir(parents=True, exist_ok=True)
     m = music + room(wet, 2.9, 6500, 1) * 0.9
     f = fx + room(fxwet, 2.0, 7500, 2) * 0.9
     m = hp(m, 28)
     vo = np.zeros((N, 2))
     vs = np.zeros((N, 2))
-    for i, at, _ in LINES:
+    for i, at, _ in LINES if voices else []:
         a, sr = sf.read(voices / f'{i}.wav')
         assert sr == SR
         a = hp(a, 85)
@@ -796,10 +812,11 @@ def main():
     fade[end - tail:end] = np.linspace(1, 0, tail) ** 1.4
     fade[end:] = 0
     mixes = {
-        'film': ducked * 0.56 + f * (0.56 * (1 - 0.35 * key))[:, None] + speech * 1.22,
-        'novoice': m * 0.60 + f * 0.60,
+        'film': m * 0.60 + f * 0.60,
         'music': m * 0.60,
     }
+    if voices:
+        mixes['voiced'] = ducked * 0.56 + f * (0.56 * (1 - 0.35 * key))[:, None] + speech * 1.22
     for name, x in mixes.items():
         x = limit(np.tanh(x * 1.05) / 1.02, 0.84) * fade[:, None]
         sf.write(out / f'{name}.wav', x[:end].astype(np.float32), SR, subtype='PCM_16')

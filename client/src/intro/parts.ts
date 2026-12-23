@@ -127,9 +127,9 @@ export class Slimes {
       p.setXYZ(i, p.getX(i) * wide, y < -0.28 ? -0.28 : y * (y > 0 ? 1.12 : 1), p.getZ(i) * wide);
     }
     geo.translate(0, 0.28, 0);
-    this.body = many(geo, solid({ shade: '#B7A8D8', base: '#E4DEF6', lit: '#FFFFFF', rim: '#FFFFFF', emit: 0 }), n);
+    this.body = many(geo, solid({ shade: '#B7A8D8', base: '#E4DEF6', lit: '#FFFFFF', rim: '#FFFFFF', emit: 0, stain: 1 }), n);
     const dot = new THREE.SphereGeometry(0.066, 10, 8);
-    this.eyes = many(dot, light('#1A0B38', 1), n * 2);
+    this.eyes = many(dot, solid({ shade: '#1A0B38', base: '#1A0B38', lit: '#1A0B38', rim: '#1A0B38', stain: 1 }), n * 2);
     this.shine = many(dot, light('#FFFFFF', 1.2), n);
     const tones = ['#4FE39A', '#58CFFF', '#FF9E57', '#B9E04A', '#FF7DB9'];
     for (let i = 0; i < n; i += 1) this.body.setColorAt(i, C.set(tones[i % tones.length]));

@@ -1,8 +1,7 @@
 /**
- * The first world: pencil on paper, no depth and no colour. A student, a list
- * that will not stop growing, a day stacked up by hand and knocked over, and a
- * head on a laptop. The only colour is what leaks out of the laptop, because
- * it is not from here.
+ * The first world: light pencil on dark paper, no depth and no colour. A
+ * student, a list that will not stop growing, a day stacked up by hand and
+ * knocked over. What happens at the desk after that has depth (set-fall.ts).
  *
  * Drawn in a 1600 by 900 space with a camera, so a phone held upright sees a
  * narrower slice of the same drawing. Every line is gone over twice and drawn
@@ -12,11 +11,10 @@
 import { CUE, SAMPLE_QUEST } from './timeline';
 import { inCubic, inOut, mix, outBack, outCubic, ramp, rnd, smooth, TAU } from './ease';
 
-const PAPER = '#F1E7D5';
-const INK = '#2B2537';
-const DIM = '#8D8391';
-const FILL = '#F8F1E3';
-const PINK = '#F0579F';
+const PAPER = '#120E26';
+const INK = '#D6CDF8';
+const DIM = '#7A70AE';
+const FILL = '#1B1636';
 const HAND = '"Patrick Hand", "Atkinson Hyperlegible Next Variable", sans-serif';
 
 type Ctx = CanvasRenderingContext2D;
@@ -44,16 +42,6 @@ const DAY = [
 const FLOOR = 790;
 const BLOCK_H = 62;
 const TOWER_X = 960;
-/** The middle of the laptop's lid. */
-const LID = { x: 800, y: 440 };
-
-/** Where the light breaks through, as a share of the frame (0 to 1, from the top left). */
-export function tearPoint(W: number, H: number): [number, number] {
-  const v = viewAt(CUE.tear);
-  const s = scaleOf(v, W, H);
-  return [0.5 + ((LID.x - v.x) * s) / W, 0.5 + ((LID.y - v.y) * s) / H];
-}
-
 function scaleOf(v: View, W: number, H: number): number {
   return W >= H ? Math.min(W / v.wide, H / (v.wide * 0.5625)) : W / v.tall;
 }
@@ -79,10 +67,7 @@ function viewAt(t: number): View {
     const v = mixView(wide, { x: 850, y: 520, wide: 1430, tall: 960 }, lean);
     return { ...v, x: v.x + Math.sin(t * 71) * shake, y: v.y + Math.cos(t * 59) * shake };
   }
-  if (t < CUE.laptop) return mixView({ x: 800, y: 560, wide: 1650, tall: 900 }, { x: 760, y: 610, wide: 1240, tall: 760 }, inOut(ramp(t, CUE.rubble + 0.3, CUE.laptop + 0.6)));
-  const v = mixView({ ...DESK, wide: 1160, tall: 800 }, { x: LID.x, y: 420, wide: 760, tall: 560 }, inOut(ramp(t, CUE.laptop + 0.4, CUE.tear)));
-  const thump = [CUE.bang, CUE.crack].reduce((a, b) => a + (t > b ? Math.exp(-(t - b) * 9) : 0), 0) * 13;
-  return { ...v, x: v.x + Math.sin(t * 71) * thump * 0.4, y: v.y + Math.cos(t * 59) * thump };
+  return mixView({ x: 800, y: 560, wide: 1650, tall: 900 }, { x: 760, y: 610, wide: 1240, tall: 760 }, inOut(ramp(t, CUE.rubble + 0.3, CUE.laptop + 0.6)));
 }
 
 function pen(ctx: Ctx, w: number, color = INK) {
@@ -158,7 +143,7 @@ function box(ctx: Ctx, x: number, y: number, w: number, h: number, boil: number,
 export type Mood = 'open' | 'down' | 'wide' | 'worried';
 
 /** The student: the same hood the adventurer will wear, in ink. */
-export function student(ctx: Ctx, x: number, y: number, s: number, boil: number, mood: Mood, k = 1, light = 0) {
+export function student(ctx: Ctx, x: number, y: number, s: number, boil: number, mood: Mood, k = 1) {
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate((rnd(4, boil) - 0.5) * 0.008 + (mood === 'down' ? 0.09 : 0));
@@ -182,12 +167,12 @@ export function student(ctx: Ctx, x: number, y: number, s: number, boil: number,
   hatch(ctx, HOOD, 150, 246, 360, 292, 14, boil, 480, 0.35);
   ctx.stroke(HOOD);
   trace(ctx, [[214, 60], [178, 78], [150, 116], [134, 168], [132, 214]], boil, 490, 1, 9);
-  ctx.fillStyle = INK;
+  ctx.fillStyle = PAPER;
   ctx.fill(FACE);
   ctx.lineWidth = 4;
   ctx.stroke(FACE);
-  ctx.fillStyle = light > 0 ? '#FFC2DE' : FILL;
-  pen(ctx, 7, light > 0 ? '#FFC2DE' : FILL);
+  ctx.fillStyle = INK;
+  pen(ctx, 7, INK);
   const dy = 196;
   if (mood === 'down') {
     ink(ctx, [[204, dy + 14], [220, dy + 20], [236, dy + 14]], boil, 50);
@@ -229,7 +214,7 @@ function room(ctx: Ctx, t: number, boil: number, who: () => void) {
   // Lamp light: a cone of hatching, the only shade in the room.
   ctx.save();
   ctx.globalAlpha = 0.5 * d(1.2, 2.2);
-  ctx.fillStyle = '#FFFBEF';
+  ctx.fillStyle = '#2A2350';
   ctx.beginPath();
   ctx.moveTo(420, 240); ctx.lineTo(500, 240); ctx.lineTo(1010, 522); ctx.lineTo(290, 522);
   ctx.fill();
@@ -278,7 +263,7 @@ function desk(ctx: Ctx, t: number, boil: number, quest: string) {
   if (len < 4) return;
   const top = 500;
   const L = 632, R = 968;
-  ctx.fillStyle = '#FFFCF4';
+  ctx.fillStyle = '#241D48';
   ctx.fillRect(L, top, R - L, len);
   pen(ctx, 5);
   ink(ctx, [[L, top + len], [L, top], [R, top], [R, top + len]], boil, 20);
@@ -329,7 +314,7 @@ function tower(ctx: Ctx, t: number, boil: number) {
     const k = ramp(t, 10.4, 15.0);
     pen(ctx, 5);
     ink(ctx, Array.from({ length: 25 }, (_, i) => [cx + Math.cos((i / 24) * TAU) * r, cy + Math.sin((i / 24) * TAU) * r] as const), boil, 61, ramp(t, CUE.planner, CUE.planner + 0.5));
-    ctx.fillStyle = 'rgba(43,37,55,0.2)';
+    ctx.fillStyle = 'rgba(214,205,248,0.18)';
     ctx.beginPath();
     ctx.moveTo(cx, cy);
     ctx.arc(cx, cy, r - 8, -TAU / 4, -TAU / 4 + (TAU / 2) * k);
@@ -359,7 +344,7 @@ function tower(ctx: Ctx, t: number, boil: number) {
     ctx.rotate(b.a);
     ctx.globalAlpha = ramp(t, born, born + 0.1);
     pen(ctx, 5);
-    box(ctx, -b.w / 2, -BLOCK_H / 2 + 2, b.w, BLOCK_H - 4, boil, 200 + i, 1, i === 2 && t > CUE.topple - 1.7 ? '#E6D6C2' : FILL);
+    box(ctx, -b.w / 2, -BLOCK_H / 2 + 2, b.w, BLOCK_H - 4, boil, 200 + i, 1, i === 2 && t > CUE.topple - 1.7 ? '#3A2F66' : FILL);
     words(ctx, time, -b.w / 2 + 20, 2, 27, DIM);
     words(ctx, name, -b.w / 2 + 92, 2, 33);
     if (i === 2) {
@@ -379,100 +364,6 @@ function tower(ctx: Ctx, t: number, boil: number) {
     }
     ctx.globalAlpha = 1;
   }
-}
-
-/** How far down his head is: 0 up, 1 on the keys, more than that and he is on his way through. */
-function dip(t: number): number {
-  const hit = (at: number, back: number) => inCubic(ramp(t, at - 0.24, at)) * (1 - back * smooth(ramp(t, at + 0.35, at + 0.75)));
-  if (t < CUE.crack - 0.26) return 0.16 + 0.84 * hit(CUE.bang, 0.8);
-  if (t < CUE.tear - 0.62) return Math.max(0.33, 0.33 + 0.67 * hit(CUE.crack, 0.7));
-  return mix(0.52, 3.4, inCubic(ramp(t, CUE.tear - 0.62, CUE.tear - 0.2)));
-}
-
-/** Head, meet laptop. The first one lets the light out, the second cracks it, the third goes through. */
-function laptop(ctx: Ctx, t: number, boil: number) {
-  const d = dip(t), leak = [CUE.bang, CUE.crack].reduce((a, b) => a + (t > b ? 0.22 + Math.exp(-(t - b) * 4) * 0.55 : 0), 0) + ramp(t, CUE.tear - 0.6, CUE.tear) * 0.7;
-  room(ctx, 9, boil, () => {
-    glow(ctx, t, leak * 0.6);
-    student(ctx, 800, 612 + d * 165, 1.12, boil, t < CUE.bang - 0.2 ? 'down' : d > 0.9 ? 'down' : 'worried', 1, leak > 0.3 ? 1 : 0);
-    // Feet last.
-    const kick = ramp(t, CUE.tear - 0.28, CUE.tear - 0.1);
-    if (kick > 0) {
-      pen(ctx, 6);
-      for (const s of [-1, 1]) {
-        const x = 800 + s * 52 + Math.sin(t * 38 + s) * 12, y = 372 + (1 - kick) * 170;
-        const shoe = new Path2D(); shoe.ellipse(x + s * 8, y - 18, 40, 24, s * 0.5, 0, TAU);
-        ctx.fillStyle = FILL;
-        ink(ctx, [[x - 20, 520], [x - 18, y]], boil, 700 + s); ink(ctx, [[x + 18, 520], [x + 20, y]], boil, 702 + s);
-        ctx.fill(shoe); hatch(ctx, shoe, x - 50, y - 44, x + 60, y + 10, 9, boil, 704, 0.5); ctx.stroke(shoe);
-      }
-    }
-  });
-  glow(ctx, t, leak);
-  // The lid, its back to us.
-  const jump = [CUE.bang, CUE.crack].reduce((a, b) => a + (t > b ? Math.exp(-(t - b) * 12) * Math.sin((t - b) * 50) * 9 : 0), 0);
-  const lid = new Path2D('M642,366 Q644,356 654,356 L946,356 Q956,356 958,366 L974,522 L626,522 Z');
-  ctx.save();
-  ctx.translate(0, jump);
-  ctx.fillStyle = FILL;
-  ctx.fill(lid);
-  hatch(ctx, lid, 840, 356, 976, 522, 12, boil, 600, 0.42);
-  pen(ctx, 6);
-  ink(ctx, [[626, 522], [644, 360], [660, 355], [940, 356], [957, 362], [974, 522]], boil, 601);
-  ink(ctx, [[600, 524], [800, 528], [1000, 524]], boil, 602);
-  // The maker's mark: a small spark.
-  ink(ctx, [[800, 410], [808, 432], [830, 440], [808, 448], [800, 470], [792, 448], [770, 440], [792, 432], [800, 410]], boil, 603);
-  // Cracks, with the other side showing through.
-  const c = Math.max(ramp(t, CUE.crack, CUE.crack + 0.12) * 0.5, ramp(t, CUE.tear - 0.7, CUE.tear));
-  if (c > 0) {
-    ctx.strokeStyle = PINK;
-    ctx.lineJoin = 'miter';
-    for (let i = 0; i < 10; i += 1) {
-      const a = (i / 10) * TAU + rnd(i, 1) * 0.5, reach = c * (70 + rnd(i, 3) * 130);
-      ctx.lineWidth = 3 + 5 * c;
-      ctx.beginPath();
-      ctx.moveTo(LID.x, LID.y);
-      for (let j = 1; j <= 4; j += 1) { const r = (reach * j) / 4, b = a + (rnd(i * 9 + j, 4) - 0.5) * 0.4; ctx.lineTo(LID.x + Math.cos(b) * r, LID.y + Math.sin(b) * r); }
-      ctx.stroke();
-    }
-  }
-  ctx.restore();
-  // Impact.
-  for (const b of [CUE.bang, CUE.crack]) {
-    const s = t - b;
-    if (s < 0 || s > 0.4) continue;
-    pen(ctx, 7);
-    ctx.globalAlpha = 1 - s / 0.4;
-    for (let i = 0; i < 9; i += 1) {
-      const a = -Math.PI * (0.08 + (i / 8) * 0.84), r0 = 205 + s * 260, r1 = r0 + 60 + rnd(i, 2) * 50;
-      ink(ctx, [[800 + Math.cos(a) * r0, 440 + Math.sin(a) * r0 * 0.8], [800 + Math.cos(a) * r1, 440 + Math.sin(a) * r1 * 0.8]], boil, 620 + i);
-    }
-    ctx.globalAlpha = 1;
-  }
-}
-
-/** Pink, the way it soaks into paper. */
-function glow(ctx: Ctx, t: number, k: number) {
-  if (k <= 0) return;
-  ctx.save();
-  ctx.globalCompositeOperation = 'multiply';
-  for (let i = 0; i < 9; i += 1) {
-    const a = -Math.PI + ((i + 0.5) / 9) * Math.PI + Math.sin(t * 0.9 + i) * 0.05, l = (260 + rnd(i, 9) * 330) * Math.min(1.3, 0.4 + k);
-    ctx.fillStyle = `rgba(246,120,178,${0.26 * Math.min(1, k)})`;
-    ctx.beginPath();
-    ctx.moveTo(800 + (i - 4) * 32, 400);
-    ctx.lineTo(800 + (i - 4) * 32 + Math.cos(a - 0.1) * l, 390 + Math.sin(a - 0.1) * l);
-    ctx.lineTo(800 + (i - 4) * 32 + Math.cos(a + 0.1) * l, 390 + Math.sin(a + 0.1) * l);
-    ctx.fill();
-  }
-  const far = 240 + k * 330, g = ctx.createRadialGradient(800, 400, 20, 800, 400, far);
-  g.addColorStop(0, `rgba(240,87,159,${0.62 * Math.min(1, k)})`);
-  g.addColorStop(0.55, `rgba(250,150,196,${0.36 * Math.min(1, k)})`);
-  g.addColorStop(0.82, `rgba(244,120,180,${0.26 * Math.min(1, k)})`);
-  g.addColorStop(0.9, 'rgba(255,190,220,0)');
-  ctx.fillStyle = g;
-  ctx.fillRect(800 - far, 400 - far, far * 2, far * 2);
-  ctx.restore();
 }
 
 let grain: HTMLCanvasElement | null = null;
@@ -501,26 +392,16 @@ export function paintFlat(ctx: Ctx, W: number, H: number, t: number, quest: stri
   const v = viewAt(t);
   const s = scaleOf(v, W, H);
   ctx.setTransform(s, 0, 0, s, W / 2 - v.x * s, H / 2 - v.y * s);
-  // Ruled paper, so the page itself is seen to move.
-  ctx.strokeStyle = 'rgba(96,120,170,0.16)';
-  ctx.lineWidth = 2;
-  const y0 = Math.floor((v.y - H / s / 2) / 58) * 58;
-  for (let y = y0; y < v.y + H / s / 2 + 58; y += 58) {
-    ctx.beginPath();
-    ctx.moveTo(v.x - W / s, y); ctx.lineTo(v.x + W / s, y);
-    ctx.stroke();
-  }
   if (t < CUE.planner) desk(ctx, t, boil, quest === SAMPLE_QUEST ? 'Reply to that email' : quest);
-  else if (t < CUE.laptop) tower(ctx, t, boil);
-  else laptop(ctx, t, boil);
+  else tower(ctx, t, boil);
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   // The edges of the page fall into shadow, more so once the day has fallen over.
   ctx.fillStyle = ctx.createPattern(tooth(), 'repeat')!;
   ctx.fillRect(0, 0, W, H);
-  const dark = 0.2 + 0.16 * ramp(t, CUE.rubble, CUE.rubble + 1);
+  const dark = 0.42 + 0.2 * ramp(t, CUE.rubble, CUE.rubble + 1);
   const g = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.35, W / 2, H / 2, Math.hypot(W, H) * 0.56);
-  g.addColorStop(0, 'rgba(96,64,70,0)');
-  g.addColorStop(1, `rgba(96,64,70,${dark})`);
+  g.addColorStop(0, 'rgba(4,2,14,0)');
+  g.addColorStop(1, `rgba(4,2,14,${dark})`);
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, W, H);
   const black = 1 - ramp(t, 0, 0.7);
@@ -529,7 +410,7 @@ export function paintFlat(ctx: Ctx, W: number, H: number, t: number, quest: stri
     ctx.fillRect(0, 0, W, H);
   }
   // A fresh page between one drawing and the next.
-  for (const at of [CUE.planner, CUE.rubble, CUE.laptop]) {
+  for (const at of [CUE.planner, CUE.rubble]) {
     const k = ramp(t, at - 0.16, at) * (1 - ramp(t, at, at + 0.24));
     if (k > 0) { ctx.globalAlpha = k; ctx.fillStyle = PAPER; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; }
   }

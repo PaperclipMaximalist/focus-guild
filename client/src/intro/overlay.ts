@@ -13,7 +13,8 @@ import { clamp, inCubic, inOut, mix, outBack, outCubic, ramp, rnd, smooth, TAU, 
 import { litAt, NODES } from './graph';
 import { BALL, carrierAt } from './set-room';
 import { walkerAt } from './set-vista';
-import { icon, type IconName } from './icons';
+import { icon, inkColour, type IconName } from './icons';
+import { orbitAt } from './orbit';
 import type { Cast } from './sprites';
 
 type Ctx = CanvasRenderingContext2D;
@@ -518,9 +519,9 @@ function labels(f: Frame) {
     return i < 3 ? [W * 0.36 + i * (w + 34 * u), H * 0.21] : [W * 0.36 + (i - 2.5) * (w + 34 * u), H * 0.53];
   };
   const fwd = inOut(ramp(t, CUE.forward - 0.1, CUE.forward + 0.55)), leave = ramp(t, CUE.graph - 0.35, CUE.graph + 0.5);
-  const order = [1, 2, 3, 4, 0];
+  const order = [1, 2, 3, 4, 0], from = ['wizard', 'exam', 'count', 'groceries', 'library'];
   for (const i of order) {
-    const q = all[i]!, [x0, y0] = seat(i), born = outBack(ramp(t, CUE.labels - 0.25 + i * 0.1, CUE.labels + 0.2 + i * 0.1), 1.4), first = i === 0;
+    const q = all[i]!, [sx, sy] = seat(i), [ox, oy] = s.project(orbitAt(from[i]!, t)), take = outCubic(ramp(t, CUE.labels - 0.25 + i * 0.1, CUE.labels + 0.3 + i * 0.1)), x0 = mix(ox * W, sx, take), y0 = mix(oy * H, sy, take), born = outBack(ramp(t, CUE.labels - 0.25 + i * 0.1, CUE.labels + 0.2 + i * 0.1), 1.4), first = i === 0;
     const tag = (at: number) => ramp(t, at + i * 0.09, at + i * 0.09 + 0.24);
     const cx = tall ? W / 2 : W * 0.6, cy = tall ? H * 0.3 : H * 0.36;
     // On the way out each one shrinks to the point of light it will be.
@@ -1124,9 +1125,9 @@ function captions(f: Frame) {
     ctx.translate(W / 2, base + ((rows.length - 1) * size * 1.16) / 2 + (1 - come) * 14 * u);
     ctx.rotate((rnd(n, 9) - 0.5) * 0.016);
     const cut = (o: number) => { ctx.beginPath(); ctx.moveTo(-w / 2 + j(1) + o, -h / 2 + j(2) * 0.6 + o); ctx.lineTo(w / 2 + j(3) + o, -h / 2 + j(4) * 0.6 + o); ctx.lineTo(w / 2 + j(5) + o, h / 2 + j(6) * 0.6 + o); ctx.lineTo(-w / 2 + j(7) + o, h / 2 + j(8) * 0.6 + o); ctx.closePath(); };
-    cut(7 * u); ctx.fillStyle = 'rgba(43,37,55,0.22)'; ctx.fill();
-    cut(0); ctx.fillStyle = '#FFFBF2'; ctx.fill();
-    ctx.lineWidth = 3 * u; ctx.lineJoin = 'round'; ctx.strokeStyle = '#2B2537'; ctx.stroke();
+    cut(7 * u); ctx.fillStyle = 'rgba(4,2,14,0.5)'; ctx.fill();
+    cut(0); ctx.fillStyle = '#1F1940'; ctx.fill();
+    ctx.lineWidth = 3 * u; ctx.lineJoin = 'round'; ctx.strokeStyle = '#B5AADF'; ctx.stroke();
     ctx.restore();
   } else {
     const g = ctx.createLinearGradient(0, base - 110 * u, 0, H);
@@ -1147,7 +1148,7 @@ function captions(f: Frame) {
       const k = ramp(t, at, at + 0.16);
       if (k > 0) {
         ctx.globalAlpha = k * out;
-        put(f, word, x, y + (1 - k) * 12 * u, size, { weight, font, color: hand ? '#2B2537' : '#F4EFFF' });
+        put(f, word, x, y + (1 - k) * 12 * u, size, { weight, font, color: hand ? '#EFEAFF' : '#F4EFFF' });
       }
       ctx.font = `${weight} ${size}px ${font}`;
       x += ctx.measureText(`${word} `).width;
@@ -1169,8 +1170,11 @@ export function paintOverlay(ctx: Ctx, W: number, H: number, t: number, s: Stage
     captions(f);
     return;
   }
+  // Worries have no colour either, until the door lets some in.
+  inkColour(ramp(t, CUE.room - 1.7, CUE.room - 0.5));
   thoughts(f);
   burden(f);
+  inkColour(1);
   labels(f);
   graphNames(f);
   organizer(f);
