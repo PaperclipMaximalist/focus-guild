@@ -9,6 +9,7 @@ import { Check, ChevronDown, Play, Target, Timer, TriangleAlert } from 'lucide-r
 import { errorText, type BountyDTO, type BountyOfferDTO } from '../lib/api';
 import { sfxClick } from '../lib/sfx';
 import { useToastStore } from '../components/toastStore';
+import { sittingText } from './journeyWords';
 import { useJourneyStore } from '../store/useJourneyStore';
 import { useTimerStore } from '../store/useTimerStore';
 
@@ -53,13 +54,13 @@ export function BountyBoard({ bounty, compact = false }: { bounty: BountyDTO; co
           icon={Target}
           tone="var(--color-gold)"
           title={mark.title}
-          sub={`Today’s bounty, +${xp} XP when you finish it${mark.parentTitle ? `. A step of ${mark.parentTitle}` : ''}`}
+          sub={`Today’s bounty, +${xp} XP ${mark.sitting ? sittingText(mark) : 'when you finish it'}${mark.parentTitle ? `. A step of ${mark.parentTitle}` : ''}`}
         >
           <StartButton offer={mark} />
           {others.length > 0 && <Fold open={open} onClick={() => setOpen((v) => !v)} label="Swap the bounty for another quest" />}
         </Row>
       ) : (
-        <Row icon={Target} title="Bounty board" sub={`Pick one you keep putting off. Finish it today for +${xp} XP`}>
+        <Row icon={Target} title="Bounty board" sub={`Pick one you keep putting off. Do it today for +${xp} XP`}>
           {compact && <Fold open={open} onClick={() => setOpen((v) => !v)} label="Show the bounty board" />}
         </Row>
       )}
@@ -69,7 +70,7 @@ export function BountyBoard({ bounty, compact = false }: { bounty: BountyDTO; co
             <div className="min-w-0 flex-1">
               <p className="text-[15px] font-semibold leading-snug">{o.title}</p>
               <p className="mt-0.5 text-[13px] text-(--color-muted)">
-                {o.why} · {o.minutes} min{o.parentTitle ? ` · a step of ${o.parentTitle}` : ''}
+                {o.why} · {o.sitting ? `just ${o.minutes} min of it` : `${o.minutes} min`}{o.parentTitle ? ` · a step of ${o.parentTitle}` : ''}
               </p>
             </div>
             <button type="button" onClick={() => void pick(o.id)} disabled={!!busy} aria-label={`Pick ${o.title} as today’s bounty`} className="btn-quiet shrink-0 disabled:opacity-50">
@@ -81,7 +82,7 @@ export function BountyBoard({ bounty, compact = false }: { bounty: BountyDTO; co
   );
 }
 
-export function StartButton({ offer }: { offer: Pick<BountyOfferDTO, 'id' | 'title' | 'minutes'> }) {
+export function StartButton({ offer }: { offer: Pick<BountyOfferDTO, 'id' | 'title' | 'minutes'> & { sitting?: boolean; done?: number } }) {
   const running = useTimerStore((s) => s.active?.questId === offer.id);
   const start = useTimerStore((s) => s.start);
   const show = useTimerStore((s) => s.show);
@@ -92,7 +93,7 @@ export function StartButton({ offer }: { offer: Pick<BountyOfferDTO, 'id' | 'tit
   ) : (
     <button
       type="button"
-      onClick={() => start({ questId: offer.id, questTitle: offer.title, durationMin: offer.minutes })}
+      onClick={() => start({ questId: offer.id, questTitle: offer.title, durationMin: Math.max(5, offer.minutes - (offer.done ?? 0)), sitting: offer.sitting })}
       className="btn-quiet shrink-0"
       aria-label={`Start ${offer.title}`}
     >

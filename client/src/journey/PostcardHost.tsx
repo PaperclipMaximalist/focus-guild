@@ -10,7 +10,7 @@ import { useDialog } from '../lib/useDialog';
 import { sfxClick } from '../lib/sfx';
 import { unreadStops, useJourneyStore } from '../store/useJourneyStore';
 import { PlacePicture } from './PlacePicture';
-import { STATIONS, letterText, placeAt } from './stations';
+import { COURIER, STATIONS, letterText, placeAt } from './stations';
 
 /** A postcard is paper, on every line and look: its own cream and ink, not the app's surface colours. */
 const PAPER = '#f7eedb';
@@ -113,7 +113,7 @@ function Card({ index, onClose }: { index: number; onClose: () => void }) {
               {letterText(journey.totals, journey.startedAt).map((line) => (
                 <p key={line}>{line}</p>
               ))}
-              <p className="font-semibold">Tock</p>
+              <p className="font-semibold">{COURIER}</p>
             </motion.div>
           ) : (
             <button

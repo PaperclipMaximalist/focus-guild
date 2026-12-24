@@ -1,5 +1,5 @@
 /**
- * The stations: their names, what Tock writes home from each, and the hint
+ * The stations: their names, what the courier writes home from each, and the hint
  * that shows while the next one is still in fog.
  *
  * One story runs through the sixteen: a sealed letter with nobody's name on
@@ -11,11 +11,14 @@
  * How far each is, is the server's business (server/src/lib/journey.ts).
  */
 
+/** Who carries the letter and signs the cards. The stories are in the first person and never say the name. */
+export const COURIER = 'Tock';
+
 export interface Station {
   name: string;
   /** Shown under the fog, before arrival. */
   hint: string;
-  /** Tock's words on the back of the card. */
+  /** The courier's words on the back of the card. */
   story: string;
 }
 

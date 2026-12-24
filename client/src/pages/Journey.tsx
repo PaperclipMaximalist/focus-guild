@@ -10,7 +10,7 @@ import { BountyBoard, StartButton } from '../journey/BountyBoard';
 import { PlacePicture } from '../journey/PlacePicture';
 import { TrackLine } from '../journey/TrackLine';
 import { habitText, legPct, questsAway } from '../journey/journeyWords';
-import { STATIONS, placeAt } from '../journey/stations';
+import { COURIER, STATIONS, placeAt } from '../journey/stations';
 import { useJourneyLoaded } from '../journey/useJourneyLoaded';
 import type { JourneyDTO } from '../lib/api';
 import { PAGES } from '../lib/names';
@@ -130,7 +130,7 @@ function Album({ journey }: { journey: JourneyDTO }) {
       </div>
       {stops.length === 0 ? (
         <p className="panel px-4 py-3.5 text-sm text-(--color-muted)">
-          Tock is carrying a letter with nobody’s name on it, and writes to you from every station. The first one is a single quest away.
+          {COURIER} is carrying a letter with nobody’s name on it, and writes to you from every station. The first one is a single quest away.
         </p>
       ) : (
         <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3">

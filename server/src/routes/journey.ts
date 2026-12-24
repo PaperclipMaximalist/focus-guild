@@ -128,7 +128,7 @@ journey.post('/bounty', async (c) => {
   if ((await bountyFor(user.id, offer.id, day)) === 0) {
     await logActivity(user.id, BOUNTY_TAKEN, `Took the bounty on "${offer.title}"`, {
       subjectId: offer.id,
-      data: { why: offer.why, parentTitle: offer.parentTitle },
+      data: { why: offer.why, parentTitle: offer.parentTitle, sitting: offer.sitting },
     });
   }
   return c.json({ success: true, data: await readBounty(user.id, day, now) });

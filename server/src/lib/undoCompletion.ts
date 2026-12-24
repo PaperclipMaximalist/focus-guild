@@ -46,8 +46,10 @@ import { memberDay } from './memberDay.js';
 /** The grace after a tick that holds even across the member's midnight. */
 export const UNDO_WINDOW_MS = 10 * 60_000;
 
+/** The XP of a bounty claimed by a sitting (lib/journeyStore.ts claimSitting). */
+export const SITTING_REASON = 'bounty_sitting';
 /** XP events whose write also moved the streak (lib/streak.ts updateStreak was called for them). */
-export const STREAK_REASONS: readonly string[] = ['quest_complete', 'recurring_complete', 'hours_logged'];
+export const STREAK_REASONS: readonly string[] = ['quest_complete', 'recurring_complete', 'hours_logged', SITTING_REASON];
 
 export type QuestStatus = 'ACTIVE' | 'COMPLETE' | 'NOT_TODAY' | 'RESCUE';
 const OPEN_STATUSES: readonly QuestStatus[] = ['ACTIVE', 'NOT_TODAY', 'RESCUE'];

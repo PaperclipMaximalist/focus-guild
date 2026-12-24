@@ -1,7 +1,7 @@
 /**
  * The journey: what a quest's XP is for between ranks.
  *
- * Tock carries a letter with no address down a long railway line, and quests
+ * The guild's courier carries a letter with no address down a long railway line, and quests
  * are what move the train: 1 XP earned by a quest is 1 km. Each station hands
  * over a postcard that keeps the real quests that covered the distance to it.
  *

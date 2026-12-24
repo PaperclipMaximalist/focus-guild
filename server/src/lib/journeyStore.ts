@@ -6,9 +6,15 @@
 
 import { db } from '../db/client.js';
 import { JOURNEY_STARTED, TROPHY_REASON, arrivedBetween, type JourneyEvent } from './journey.js';
-import { BOUNTY_TAKEN, BOUNTY_XP, bountyOffers, type Avoidance, type BountyOffer } from './bounty.js';
+import { BOUNTY_SITTING, BOUNTY_SITTING_MIN, BOUNTY_TAKEN, BOUNTY_XP, bountyOffers, type Avoidance, type BountyOffer } from './bounty.js';
+import { FOCUS_KIND, minutesOf } from './hourLog.js';
 import { readCall, type TimeCall } from './timeCall.js';
+import type { User } from '../../generated/prisma/client.js';
+import { withKeyLock } from './idempotency.js';
 import type { MemberDay } from './memberDay.js';
+import { updateStreak } from './streak.js';
+import { SITTING_REASON } from './undoCompletion.js';
+import { getUserConfig } from './userConfig.js';
 
 /**
  * When the member's journey began; begun now if it has not. Call it before
@@ -25,7 +31,7 @@ export async function journeyStart(userId: string): Promise<Date> {
   const known = await find();
   if (known) return known.at;
   const made = await db.activityEntry.create({
-    data: { userId, kind: JOURNEY_STARTED, line: 'Boarded the train with Tock' },
+    data: { userId, kind: JOURNEY_STARTED, line: 'Boarded the train' },
     select: { at: true },
   });
   return (await find())?.at ?? made.at;
@@ -55,8 +61,8 @@ export interface Bounty {
   /** open: pick one. taken: one is picked and unfinished. claimed: today's is finished. empty: nothing to offer. */
   state: 'open' | 'taken' | 'claimed' | 'empty';
   xp: number;
-  /** The quest picked today, while it is open or once it is finished. */
-  mark: BountyOffer | null;
+  /** The quest picked today, while it is open or once it is claimed. `done`: minutes focused on it since. */
+  mark: (BountyOffer & { done: number }) | null;
   offers: BountyOffer[];
 }
 
@@ -72,28 +78,115 @@ async function markToday(userId: string, day: MemberDay) {
     select: { subjectId: true, data: true },
   });
   if (!entry?.subjectId) return null;
+  // Claimed by a sitting: settled, whatever has become of the quest since.
+  const claim = await db.activityEntry.findFirst({
+    where: { userId, kind: BOUNTY_SITTING, at: { gte: new Date(day.start), lt: new Date(day.end) } },
+    select: { subjectId: true, data: true },
+  });
+  if (claim) {
+    const title = (claim.data as { title?: unknown } | null)?.title;
+    const offer = {
+      id: claim.subjectId ?? entry.subjectId, title: typeof title === 'string' ? title : 'A sitting',
+      minutes: BOUNTY_SITTING_MIN, sitting: true, parentTitle: null, why: '', done: BOUNTY_SITTING_MIN,
+    };
+    return { quest: null, offer, claimed: true };
+  }
   const quest = await db.quest.findUnique({ where: { id: entry.subjectId } });
   if (!quest || quest.userId !== userId) return null;
   const data = entry.data as Partial<BountyOffer> | null;
-  const offer: BountyOffer = {
+  const sitting = data?.sitting === true;
+  const offer = {
     id: quest.id,
     title: quest.title,
-    minutes: quest.estimatedMinutes,
+    minutes: sitting ? BOUNTY_SITTING_MIN : quest.estimatedMinutes,
+    sitting,
+    done: sitting ? await focusedSincePicked(userId, quest.id, day) : 0,
     parentTitle: typeof data?.parentTitle === 'string' ? data.parentTitle : null,
     why: typeof data?.why === 'string' ? data.why : '',
   };
-  return { quest, offer };
+  return { quest, offer, claimed: quest.status === 'COMPLETE' };
+}
+
+/** Minutes the timer logged on a quest since it was first picked in the member's day. */
+async function focusedSincePicked(userId: string, questId: string, day: MemberDay): Promise<number> {
+  const picked = await db.activityEntry.findFirst({
+    where: { userId, kind: BOUNTY_TAKEN, subjectId: questId, at: { gte: new Date(day.start), lt: new Date(day.end) } },
+    orderBy: { at: 'asc' },
+    select: { at: true },
+  });
+  if (!picked) return 0;
+  const rows = await db.activityEntry.findMany({
+    where: { userId, kind: FOCUS_KIND, subjectId: questId, at: { gte: picked.at, lt: new Date(day.end) } },
+    select: { data: true },
+  });
+  return rows.reduce((n, r) => n + minutesOf(r.data), 0);
+}
+
+export interface SittingClaim {
+  xp: number;
+  totalXP: number;
+  newStreak: number;
+  newMultiplier: number;
+  /** Stations of the journey this XP reached. */
+  arrived: number[];
+}
+
+/**
+ * Pays today's bounty when it is a sitting on this quest and its minutes are
+ * in; null otherwise. Called after focus time is logged. Showing up for the
+ * thing they dread keeps the member's streak, as time on an hour log does, and
+ * the claim stays when the quest itself is finished and taken back.
+ */
+export async function claimSitting(user: User, questId: string, day: MemberDay, tz: number, now: number): Promise<SittingClaim | null> {
+  // One at a time per member, so two sends at once cannot both be paid.
+  return withKeyLock(`bounty:${user.id}`, async () => {
+    const mark = await markToday(user.id, day);
+    if (!mark || mark.claimed || !mark.offer.sitting || mark.offer.id !== questId || mark.offer.done < BOUNTY_SITTING_MIN) return null;
+    const since = await journeyStart(user.id);
+    const last = await db.xPEvent.findFirst({ where: { userId: user.id }, orderBy: { createdAt: 'desc' }, select: { createdAt: true } });
+    const streak = updateStreak({
+      currentStreak: user.currentStreak,
+      lastActivityDate: last?.createdAt ?? null,
+      today: new Date(now),
+      completedQuestToday: true,
+      tzOffsetMin: tz,
+      workingHours: getUserConfig(user).workingHours,
+    });
+    const [updated] = await db.$transaction([
+      db.user.update({
+        where: { id: user.id },
+        data: { totalXP: { increment: BOUNTY_XP }, currentStreak: streak.newStreak, multiplier: streak.newMultiplier },
+      }),
+      db.xPEvent.create({ data: { userId: user.id, questId, amount: BOUNTY_XP, reason: SITTING_REASON } }),
+      db.activityEntry.create({
+        data: {
+          userId: user.id,
+          kind: BOUNTY_SITTING,
+          line: `Claimed the bounty on "${mark.offer.title}" with a sitting (+${BOUNTY_XP} XP)`.slice(0, 500),
+          subjectId: questId,
+          data: { title: mark.offer.title, xp: BOUNTY_XP },
+        },
+      }),
+    ]);
+    return {
+      xp: BOUNTY_XP,
+      totalXP: updated.totalXP,
+      newStreak: streak.newStreak,
+      newMultiplier: streak.newMultiplier,
+      arrived: await arrivals(user.id, since, BOUNTY_XP),
+    };
+  });
 }
 
 /** The bounty finishing `questId` pays right now: BOUNTY_XP for today's pick, else 0. */
 export async function bountyFor(userId: string, questId: string, day: MemberDay): Promise<number> {
   const mark = await markToday(userId, day);
-  return mark?.quest.id === questId ? BOUNTY_XP : 0;
+  return mark?.quest?.id === questId ? BOUNTY_XP : 0;
 }
 
 export async function readBounty(userId: string, day: MemberDay, now: number): Promise<Bounty> {
   const mark = await markToday(userId, day);
-  if (mark?.quest.status === 'COMPLETE') return { state: 'claimed', xp: BOUNTY_XP, mark: mark.offer, offers: [] };
+  if (mark?.claimed) return { state: 'claimed', xp: BOUNTY_XP, mark: mark.offer, offers: [] };
 
   const [quests, avoided] = await Promise.all([
     db.quest.findMany({
@@ -118,7 +211,7 @@ export async function readBounty(userId: string, day: MemberDay, now: number): P
   }
   const offers = bountyOffers(quests, counts, now);
   // Put off for today after it was picked: the pick lapses and the board is open again.
-  if (mark && mark.quest.status !== 'NOT_TODAY') return { state: 'taken', xp: BOUNTY_XP, mark: mark.offer, offers };
+  if (mark?.quest && mark.quest.status !== 'NOT_TODAY') return { state: 'taken', xp: BOUNTY_XP, mark: mark.offer, offers };
   return { state: offers.length ? 'open' : 'empty', xp: BOUNTY_XP, mark: null, offers };
 }
 

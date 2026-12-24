@@ -1,18 +1,18 @@
-import { MapPin, Star, TriangleAlert, Undo2 } from 'lucide-react';
+import { Star, TriangleAlert, Undo2 } from 'lucide-react';
 import { useQuestStore } from '../store/useQuestStore';
 import { useUserStore } from '../store/useUserStore';
 import { useAchievementsStore } from '../store/useAchievementsStore';
 import { useLevelUpStore } from '../store/useLevelUpStore';
 import { useToastStore } from '../components/toastStore';
 import { useJourneyStore } from '../store/useJourneyStore';
-import { placeAt } from '../journey/stations';
+import { announceArrival } from '../journey/arrival';
 import { errorText, type CompleteQuestResult, type TimeCall } from './api';
 import { duckReact } from '../store/useMascotStore';
 import { achievementIcon } from './achievementCatalog';
 import { completionNotice, undoFailedText } from './completionNotice';
 import { spawnConfetti } from './confetti';
 import { levelFromXP } from './levels';
-import { sfxAchievement, sfxArrive, sfxComplete, sfxLevelUp } from './sfx';
+import { sfxAchievement, sfxComplete, sfxLevelUp } from './sfx';
 
 /**
  * The one way a quest gets completed: store call, XP, sounds, the notice,
@@ -58,7 +58,6 @@ export function useCompleteQuest() {
     const notice = completionNotice(result, opts?.sub);
     let levelUpTimer: ReturnType<typeof setTimeout> | undefined;
     let trophySoundTimer: ReturnType<typeof setTimeout> | undefined;
-    let arrivalTimer: ReturnType<typeof setTimeout> | undefined;
 
     // A mis-tap is taken back here, not asked about beforehand. What Undo
     // restores is the state behind the notice and the splash.
@@ -117,22 +116,7 @@ export function useCompleteQuest() {
     // The train moved. A station is announced after the XP (and any trophy) has
     // had its moment, and waits on the Journey page if the notice is missed.
     void useJourneyStore.getState().load();
-    const station = result.arrived?.[result.arrived.length - 1];
-    if (station !== undefined) {
-      arrivalTimer = setTimeout(
-        () => {
-          sfxArrive();
-          pushToast({
-            icon: MapPin,
-            title: `Arrived at ${placeAt(station).name}`,
-            sub: 'There is a postcard for you',
-            variant: 'badge',
-            action: { label: 'Open', run: () => useJourneyStore.getState().openCard(station) },
-          });
-        },
-        notice.trophyNotice || newLevel > prevLevel ? 4000 : 1200,
-      );
-    }
+    const arrivalTimer = announceArrival(result.arrived, notice.trophyNotice || newLevel > prevLevel ? 4000 : 1200);
     return result;
   };
 }

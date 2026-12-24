@@ -50,3 +50,8 @@ export function callChoices(plannedMin: number): number[] {
 
 /** A call has to be made near the start, or it is not a guess. */
 export const CALL_WINDOW_MS = 3 * 60_000;
+
+/** What is left of a sitting: "for 25 min on it, finished or not", then "for 10 min more on it". */
+export function sittingText(m: { minutes: number; done: number }): string {
+  return m.done > 0 && m.done < m.minutes ? `for ${m.minutes - m.done} min more on it` : `for ${m.minutes} min on it, finished or not`;
+}

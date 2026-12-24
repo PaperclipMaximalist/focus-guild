@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clock, clockText, completeText, discardLabel, pausesText, stopLabel } from './focusTimerText';
+import { clock, clockText, completeText, discardLabel, pausesText, sittingButton, stopLabel } from './focusTimerText';
 
 describe('the timer clock', () => {
   it('reads mm:ss with no space, rounding up to the next second', () => {
@@ -22,6 +22,8 @@ describe('the buttons say what they do to the time', () => {
   it('Stop for now says the minutes are saved', () => {
     expect(stopLabel(31)).toBe('Stop for now, save 31 min');
     expect(stopLabel(0)).toBe('Stop for now');
+    expect(sittingButton(25)).toBe('Save 25 min and stop');
+    expect(sittingButton(0)).toBe('Stop for now');
   });
   it('a step says its quest goes on', () => {
     expect(completeText({ isStep: false })).toEqual({ button: 'Complete', note: null });

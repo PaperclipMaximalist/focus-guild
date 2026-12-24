@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { callChoices, callText, habitText, legPct, questsAway } from './journeyWords';
+import { callChoices, callText, habitText, legPct, questsAway, sittingText } from './journeyWords';
 
 describe('journey words', () => {
   it('counts quests to go from what quests usually earn', () => {
@@ -34,5 +34,12 @@ describe('journey words', () => {
       expect(c).toContain(n);
       expect(Math.min(...c)).toBeGreaterThanOrEqual(5);
     }
+  });
+});
+
+describe('a sitting', () => {
+  it('says what claims the bounty, and what is left of it once some is in', () => {
+    expect(sittingText({ minutes: 25, done: 0 })).toBe('for 25 min on it, finished or not');
+    expect(sittingText({ minutes: 25, done: 15 })).toBe('for 10 min more on it');
   });
 });

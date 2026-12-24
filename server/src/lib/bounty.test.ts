@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BOUNTY_MAX_MIN, bountyOffers, type BountyQuest } from './bounty.js';
+import { BOUNTY_MAX_MIN, BOUNTY_SITTING_MIN, bountyOffers, type BountyQuest } from './bounty.js';
 
 const NOW = Date.UTC(2026, 11, 24, 18);
 const DAY = 86_400_000;
@@ -35,19 +35,25 @@ describe('the bounty board', () => {
     ]);
   });
 
-  it('respects "Not today", and never offers a routine, an hour log or a block too long for today', () => {
+  it('respects "Not today", and never offers a routine or an hour log', () => {
     const offers = bountyOffers(
       [
         quest('put off today', { ageDays: 9, status: 'NOT_TODAY' }),
         quest('routine', { ageDays: 9, isRecurring: true }),
         quest('hours', { ageDays: 9, estimatedMinutes: 0 }),
-        quest('huge', { ageDays: 9, estimatedMinutes: BOUNTY_MAX_MIN + 1 }),
         quest('fits', { ageDays: 9, estimatedMinutes: BOUNTY_MAX_MIN }),
       ],
       none,
       NOW,
     );
     expect(offers.map((o) => o.id)).toEqual(['fits']);
+  });
+
+  it('asks for a sitting, not the whole thing, when a quest is too long for one day', () => {
+    const offers = bountyOffers([quest('huge', { ageDays: 9, estimatedMinutes: BOUNTY_MAX_MIN + 1 })], none, NOW);
+    expect(offers).toEqual([
+      { id: 'huge', title: 'huge', minutes: BOUNTY_SITTING_MIN, sitting: true, parentTitle: null, why: 'On your list for 9 days' },
+    ]);
   });
 
   it('offers the next step of a quest with steps, for the whole quest’s reasons', () => {
@@ -60,7 +66,7 @@ describe('the bounty board', () => {
       new Map([['essay', { putOff: 1, pushed: 0 }], ['outline', { putOff: 1, pushed: 0 }]]),
       NOW,
     );
-    expect(offer).toEqual({ id: 'outline', title: 'outline', minutes: 25, parentTitle: 'essay', why: 'Put off twice' });
+    expect(offer).toEqual({ id: 'outline', title: 'outline', minutes: 25, sitting: false, parentTitle: 'essay', why: 'Put off twice' });
   });
 
   it('gives the same board for the same day, whatever order the quests come in', () => {

@@ -2098,18 +2098,28 @@
           "mark": null,
           "offers": [
             {
+              "id": "q1",
+              "title": "Draft the methods section",
+              "minutes": 25,
+              "sitting": true,
+              "parentTitle": null,
+              "why": "Put off 4 times"
+            },
+            {
               "id": "q2",
               "title": "Reply to the landlord about the lease",
               "minutes": 15,
               "parentTitle": null,
-              "why": "Put off 3 times"
+              "why": "Put off 3 times",
+              "sitting": false
             },
             {
               "id": "q5",
               "title": "File the expense report",
               "minutes": 30,
               "parentTitle": null,
-              "why": "Put off once"
+              "why": "Put off once",
+              "sitting": false
             }
           ]
         }

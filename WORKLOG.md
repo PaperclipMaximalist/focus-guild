@@ -384,6 +384,7 @@ Rebuilt from file timestamps; the phase log lists Phases 2–6 as done this day.
 - The owner asked for "genuinely interesting gamification features". What was there paid XP for finishing things and showed it as totals; the three added each answer something else: somewhere to be going (the journey), the quest that keeps being put off (the bounty), and not feeling how long things take (the call).
 - Found while trying it: trophy XP threw the train past four stations on a first quest and left blank postcards, so only quest XP moves it, and the first station is at 5 km; a time call's choices dropped the planned length itself when it was not a round number.
 - Checked on a throwaway database: a bounty taken, finished and undone (XP, streak and board all back), a journey run to the last station and past it, a new member at 0 km, the page with the server unreachable, desktop and an emulated iPhone. Not tried on a real phone.
+- Later the same day: quests over 90 minutes, the ones most put off, could not be bounties. They are offered as a 25-minute sitting now, and the timer for one saves and stops by default instead of finishing the quest.
 
 ## Phases, as named in the project's own log
 

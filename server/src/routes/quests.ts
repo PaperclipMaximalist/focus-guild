@@ -67,7 +67,7 @@ import { forgetQuestInPlan } from '../lib/scheduler/planState.js';
 import { IdempotencyKeySchema, firstWithKey, keyData, withKeyLock } from '../lib/idempotency.js';
 import type { AchievementContext } from '../lib/achievements.js';
 import { rolledUpActualMinutes } from './rolledUpActual.js';
-import { arrivals, bountyFor, journeyStart } from '../lib/journeyStore.js';
+import { arrivals, bountyFor, claimSitting, journeyStart } from '../lib/journeyStore.js';
 import { callFrom, type CallResult } from '../lib/timeCall.js';
 
 export const quests = new Hono();
@@ -1797,7 +1797,13 @@ quests.post('/:id/focus', async (c) => {
       tz: tzOf(c),
       idempotencyKey: key,
     });
-    return c.json({ success: true, data: quest });
+    // The minutes are saved whatever happens here: a bounty that could not be paid is paid by the next session.
+    const day = memberDay(Date.now(), tzOf(c), getUserConfig(user).workingHours);
+    const bountyClaim = await claimSitting(user, id, day, tzOf(c), Date.now()).catch((err: unknown) => {
+      console.error('[quests] claimSitting failed', { questId: id, err });
+      return null;
+    });
+    return c.json({ success: true, data: { ...quest, bountyClaim } });
   });
 });
 

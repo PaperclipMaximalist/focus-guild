@@ -12,17 +12,22 @@
  * - One a day, chosen by the member, and free to swap until it is finished.
  *   Not finishing it costs nothing and is never mentioned: tomorrow there is a
  *   new board.
- * - Only things that can be finished today: a quest with steps offers its next
- *   step, and one block longer than BOUNTY_MAX_MIN is left out.
+ * - Only things that can be done today: a quest with steps offers its next
+ *   step, and one longer than BOUNTY_MAX_MIN is offered as a sitting. The big
+ *   ones are what gets avoided most, and what they need is a start, so
+ *   BOUNTY_SITTING_MIN focused minutes on it claim the bounty.
  *
  * Pure: the database side is journeyStore.ts.
  */
 
 export const BOUNTY_TAKEN = 'bounty.taken';
+/** Written when a sitting claimed the day's bounty. */
+export const BOUNTY_SITTING = 'bounty.sitting';
 export const BOUNTY_XP = 40;
 export const BOUNTY_OFFERS = 3;
-/** Longer than this in one block is not a fair thing to ask of today. */
+/** Finishing something longer than this is not a fair thing to ask of today: a sitting on it is. */
 export const BOUNTY_MAX_MIN = 90;
+export const BOUNTY_SITTING_MIN = 25;
 /** An untouched quest starts to count as avoided after this many days. */
 const STALE_DAYS = 3;
 const MS_PER_DAY = 86_400_000;
@@ -48,7 +53,10 @@ export interface Avoidance {
 export interface BountyOffer {
   id: string;
   title: string;
+  /** What the bounty asks for: the whole quest, or the length of the sitting. */
   minutes: number;
+  /** Too long for one day: `minutes` of focus on it claim the bounty, finished or not. */
+  sitting: boolean;
   /** The quest this is a step of, if it is one. */
   parentTitle: string | null;
   /** Why it is on the board, as plain fact: "Put off 4 times". */
@@ -98,16 +106,18 @@ export function bountyOffers(quests: readonly BountyQuest[], avoidance: Readonly
     let doable = root;
     for (let next = childrenOf.get(root.id)?.[0]; next; next = childrenOf.get(next.id)?.[0]) doable = next;
     // 0 minutes is an hour log, which has no finish line.
-    if (doable.estimatedMinutes <= 0 || doable.estimatedMinutes > BOUNTY_MAX_MIN) continue;
+    if (doable.estimatedMinutes <= 0) continue;
     const own = avoidance.get(root.id) ?? NONE;
     const step = doable === root ? NONE : avoidance.get(doable.id) ?? NONE;
     const f = facts(root, { putOff: own.putOff + step.putOff, pushed: own.pushed + step.pushed }, now);
     const weight = weigh(f);
     if (weight === 0) continue;
+    const sitting = doable.estimatedMinutes > BOUNTY_MAX_MIN;
     offers.push({
       id: doable.id,
       title: doable.title,
-      minutes: doable.estimatedMinutes,
+      minutes: sitting ? BOUNTY_SITTING_MIN : doable.estimatedMinutes,
+      sitting,
       parentTitle: doable === root ? null : root.title,
       why: whyOf(f),
       weight,

@@ -588,14 +588,26 @@ export interface JourneyDTO {
 export interface BountyOfferDTO {
   id: string;
   title: string;
+  /** What it asks for: the whole quest, or the length of the sitting. */
   minutes: number;
+  /** Too long for one day: `minutes` of focus on it claim the bounty, finished or not. */
+  sitting: boolean;
   parentTitle: string | null;
   why: string;
+}
+/** Paid when logged focus time brought a sitting's bounty home. */
+export interface SittingClaimDTO {
+  xp: number;
+  totalXP: number;
+  newStreak: number;
+  newMultiplier: number;
+  arrived: number[];
 }
 export interface BountyDTO {
   state: 'open' | 'taken' | 'claimed' | 'empty';
   xp: number;
-  mark: BountyOfferDTO | null;
+  /** `done`: minutes focused on a sitting so far. */
+  mark: (BountyOfferDTO & { done: number }) | null;
   offers: BountyOfferDTO[];
 }
 
@@ -737,7 +749,7 @@ export const api = {
     /** Log focused minutes against a quest (feeds progress and estimate calibration). */
     /** `idempotencyKey`: one per session (crypto.randomUUID()), so a retried send is not counted twice. */
     focus: (id: string, minutes: number, idempotencyKey?: string) =>
-      request<Quest>(`/quests/${id}/focus`, {
+      request<Quest & { bountyClaim?: SittingClaimDTO | null }>(`/quests/${id}/focus`, {
         method: 'POST',
         body: JSON.stringify(idempotencyKey ? { minutes, idempotencyKey } : { minutes }),
       }),
