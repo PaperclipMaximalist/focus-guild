@@ -31,6 +31,7 @@ export const PAGES = {
   late: { path: '/rescue', label: 'Late quests', sub: 'Past their deadline' },
   expeditions: { path: '/tracker', label: 'Expeditions', sub: 'Long projects, in stages' },
   journal: { path: '/chronicle', label: 'Journal', sub: 'Notes and what you logged' },
+  journey: { path: '/journey', label: 'Journey', sub: 'Every quest you finish moves the train' },
   trophies: { path: '/trophies', label: 'Trophies', sub: 'What you have earned' },
   energy: { path: '/checkin', label: 'Energy check', sub: 'How much time and energy you have today' },
   settings: { path: '/settings', label: 'Settings', sub: '' },

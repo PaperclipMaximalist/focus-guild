@@ -1,16 +1,18 @@
-import { Star, TriangleAlert, Undo2 } from 'lucide-react';
+import { MapPin, Star, TriangleAlert, Undo2 } from 'lucide-react';
 import { useQuestStore } from '../store/useQuestStore';
 import { useUserStore } from '../store/useUserStore';
 import { useAchievementsStore } from '../store/useAchievementsStore';
 import { useLevelUpStore } from '../store/useLevelUpStore';
 import { useToastStore } from '../components/toastStore';
-import { errorText, type CompleteQuestResult } from './api';
+import { useJourneyStore } from '../store/useJourneyStore';
+import { placeAt } from '../journey/stations';
+import { errorText, type CompleteQuestResult, type TimeCall } from './api';
 import { duckReact } from '../store/useMascotStore';
 import { achievementIcon } from './achievementCatalog';
 import { completionNotice, undoFailedText } from './completionNotice';
 import { spawnConfetti } from './confetti';
 import { levelFromXP } from './levels';
-import { sfxAchievement, sfxComplete, sfxLevelUp } from './sfx';
+import { sfxAchievement, sfxArrive, sfxComplete, sfxLevelUp } from './sfx';
 
 /**
  * The one way a quest gets completed: store call, XP, sounds, the notice,
@@ -36,13 +38,13 @@ export function useCompleteQuest() {
   const addUnlockedToStore = useAchievementsStore((s) => s.addUnlocked);
   const removeUnlockedFromStore = useAchievementsStore((s) => s.removeUnlocked);
 
-  return async (id: string, opts?: { daily?: boolean; sub?: string }): Promise<CompleteQuestResult> => {
+  return async (id: string, opts?: { daily?: boolean; sub?: string; call?: TimeCall }): Promise<CompleteQuestResult> => {
     const user = useUserStore.getState().user;
     if (!user) throw new Error('No member');
     const prevLevel = levelFromXP(user.totalXP).level;
     let result: CompleteQuestResult;
     try {
-      result = opts?.daily ? await completeDaily(id) : await complete(id);
+      result = opts?.daily ? await completeDaily(id, opts.call) : await complete(id, opts?.call);
     } catch (e) {
       // The row puts its tick back; say why.
       pushToast({ icon: TriangleAlert, title: 'Could not complete that quest', sub: `Nothing changed. ${errorText(e)}`, variant: 'error' });
@@ -56,12 +58,14 @@ export function useCompleteQuest() {
     const notice = completionNotice(result, opts?.sub);
     let levelUpTimer: ReturnType<typeof setTimeout> | undefined;
     let trophySoundTimer: ReturnType<typeof setTimeout> | undefined;
+    let arrivalTimer: ReturnType<typeof setTimeout> | undefined;
 
     // A mis-tap is taken back here, not asked about beforehand. What Undo
     // restores is the state behind the notice and the splash.
     const undo = async () => {
       if (levelUpTimer) clearTimeout(levelUpTimer);
       if (trophySoundTimer) clearTimeout(trophySoundTimer);
+      if (arrivalTimer) clearTimeout(arrivalTimer);
       if (newLevel > prevLevel && useLevelUpStore.getState().level === newLevel) {
         useLevelUpStore.getState().dismiss();
       }
@@ -72,6 +76,7 @@ export function useCompleteQuest() {
         if (back.relockedAchievements?.length) removeUnlockedFromStore(back.relockedAchievements);
         duckReact('undo');
         pushToast({ icon: Undo2, title: 'Taken back', sub: `${name} is on your list again`, variant: 'xp' });
+        void useJourneyStore.getState().load();
         window.dispatchEvent(new CustomEvent('fg:quest-uncompleted', { detail: { questId: id } }));
       } catch (e) {
         pushToast({ icon: TriangleAlert, title: 'Could not take that back', sub: undoFailedText(e, name, opts?.daily), variant: 'error' });
@@ -107,6 +112,26 @@ export function useCompleteQuest() {
         duckReact('levelUp');
         spawnConfetti();
       }, 500);
+    }
+
+    // The train moved. A station is announced after the XP (and any trophy) has
+    // had its moment, and waits on the Journey page if the notice is missed.
+    void useJourneyStore.getState().load();
+    const station = result.arrived?.[result.arrived.length - 1];
+    if (station !== undefined) {
+      arrivalTimer = setTimeout(
+        () => {
+          sfxArrive();
+          pushToast({
+            icon: MapPin,
+            title: `Arrived at ${placeAt(station).name}`,
+            sub: 'There is a postcard for you',
+            variant: 'badge',
+            action: { label: 'Open', run: () => useJourneyStore.getState().openCard(station) },
+          });
+        },
+        notice.trophyNotice || newLevel > prevLevel ? 4000 : 1200,
+      );
     }
     return result;
   };

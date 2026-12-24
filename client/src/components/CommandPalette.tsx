@@ -49,7 +49,7 @@ interface Command {
 
 /** Pages the palette lists, in this order when nothing is typed. */
 const PALETTE_PAGES: readonly PageKey[] = [
-  'today', 'plan', 'quests', 'progress', 'late', 'expeditions', 'journal', 'trophies', 'energy',
+  'today', 'plan', 'quests', 'progress', 'late', 'journey', 'expeditions', 'journal', 'trophies', 'energy',
   'settings', 'advanced', 'connections', 'ai', 'quickstart', 'records', 'importQuests', 'more',
 ];
 
@@ -62,6 +62,7 @@ const PAGE_KEYWORDS: Partial<Record<PageKey, string>> = {
   late: 'overdue deadline stragglers rescue',
   expeditions: 'projects tracker stash decisions',
   journal: 'notes diary chronicle logbook',
+  journey: 'postcards stations map bounty train letter',
   trophies: 'achievements badges',
   energy: 'check-in fuel mood time available',
   settings: 'preferences working hours account',

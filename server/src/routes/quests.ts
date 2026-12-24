@@ -67,6 +67,8 @@ import { forgetQuestInPlan } from '../lib/scheduler/planState.js';
 import { IdempotencyKeySchema, firstWithKey, keyData, withKeyLock } from '../lib/idempotency.js';
 import type { AchievementContext } from '../lib/achievements.js';
 import { rolledUpActualMinutes } from './rolledUpActual.js';
+import { arrivals, bountyFor, journeyStart } from '../lib/journeyStore.js';
+import { callFrom, type CallResult } from '../lib/timeCall.js';
 
 export const quests = new Hono();
 
@@ -1317,6 +1319,11 @@ quests.post('/:id/uncomplete', (c) => undoRoute(c, 'quest'));
 // POST /quests/:id/uncomplete-daily — take back today's tick of a round
 quests.post('/:id/uncomplete-daily', (c) => undoRoute(c, 'round'));
 
+/** What a completion paid on top of the quest's own XP, for its log line: ", 40 of it a bounty". */
+function extrasLine(bounty: number, call: CallResult | null): string {
+  return (bounty ? `, ${bounty} of it a bounty` : '') + (call ? `, called ${call.called} min and took ${call.actual}` : '');
+}
+
 // POST /quests/:id/complete — complete a quest, award XP, update streak
 quests.post('/:id/complete', async (c) => {
   const questId = c.req.param('id');
@@ -1395,13 +1402,20 @@ quests.post('/:id/complete', async (c) => {
     ? Math.max(5, rollup.estimatedMinutes - rollup.doneMinutes)
     : quest.estimatedMinutes;
 
-  // XP calculation
-  const { xp } = computeXP({
+  // XP calculation. A bounty and a time call that landed are part of the same
+  // award and the same event, so an Undo takes all of it back.
+  const call = callFrom(await c.req.json().catch(() => null));
+  const [bounty, journeyFrom] = await Promise.all([
+    bountyFor(user.id, questId, memberDay(Date.now(), tz, workingHours)),
+    journeyStart(user.id),
+  ]);
+  const { xp: questXP } = computeXP({
     estimatedMinutes: billableMinutes,
     mentalLoad: quest.mentalLoad,
     timePressure,
     streakMultiplier: streakResult.newMultiplier,
   });
+  const xp = questXP + bounty + (call?.xp ?? 0);
 
   // Persist everything in one transaction
   const [updatedQuest, closedSteps, xpEvent, updatedUser] = await db.$transaction([
@@ -1464,12 +1478,12 @@ quests.post('/:id/complete', async (c) => {
     'quest.completed',
     `Completed quest "${updatedQuest.title}"` +
       (updatedQuest.actualMinutes ? ` in ${updatedQuest.actualMinutes} min` : '') +
-      ` (+${xp} XP${streakResult.newStreak ? `, streak ${streakResult.newStreak}` : ''})` +
+      ` (+${xp} XP${extrasLine(bounty, call)}${streakResult.newStreak ? `, streak ${streakResult.newStreak}` : ''})` +
       (closedSteps.count ? `, closing ${closedSteps.count} open sub-quest${closedSteps.count === 1 ? '' : 's'} with it` : '') +
       (newlyUnlocked.length ? `. Unlocked ${newlyUnlocked.map((a) => a.title).join(', ')}` : ''),
     {
       subjectId: updatedQuest.id,
-      data: { xp, estimatedMinutes: updatedQuest.estimatedMinutes, actualMinutes: updatedQuest.actualMinutes, receipt },
+      data: { xp, estimatedMinutes: updatedQuest.estimatedMinutes, actualMinutes: updatedQuest.actualMinutes, bounty, ...(call ? { call: { ...call } } : {}), receipt },
     },
   );
 
@@ -1484,6 +1498,12 @@ quests.post('/:id/complete', async (c) => {
       newStreak: streakResult.newStreak,
       newMultiplier: streakResult.newMultiplier,
       totalXP: finalTotalXP,
+      /** Part of xpAwarded: today's bounty, when this was the quest picked for it. */
+      bounty,
+      /** How the member's time call went, when they made one. Its XP is part of xpAwarded. */
+      call,
+      /** Stations of the journey this XP reached (lib/journey.ts). */
+      arrived: await arrivals(user.id, journeyFrom, xp),
       newlyUnlocked: newlyUnlocked.map((a) => ({
         slug: a.slug,
         title: a.title,
@@ -1644,12 +1664,16 @@ quests.post('/:id/complete-daily', async (c) => {
     workingHours,
   });
 
-  const { xp } = computeXP({
+  const call = callFrom(await c.req.json().catch(() => null));
+  const journeyFrom = await journeyStart(user.id);
+  const { xp: questXP } = computeXP({
     estimatedMinutes: quest.estimatedMinutes,
     mentalLoad: quest.mentalLoad,
     timePressure,
     streakMultiplier: streakResult.newMultiplier,
   });
+  // A time call that landed is part of the same award, so an Undo takes it back too.
+  const xp = questXP + (call?.xp ?? 0);
 
   // The stale row (if any) goes and today's is created in one transaction, so
   // the (questId, date) constraint still guards against a double tick: of two
@@ -1710,9 +1734,9 @@ quests.post('/:id/complete-daily', async (c) => {
       ? { date: stale.date.toISOString(), createdAt: stale.createdAt.toISOString(), xpAwarded: stale.xpAwarded }
       : null,
   };
-  await logActivity(user.id, 'quest.daily', `Did daily quest "${quest.title}" (+${xp} XP)`, {
+  await logActivity(user.id, 'quest.daily', `Did daily quest "${quest.title}" (+${xp} XP${extrasLine(0, call)})`, {
     subjectId: quest.id,
-    data: { xp, receipt },
+    data: { xp, ...(call ? { call: { ...call } } : {}), receipt },
   });
 
   return c.json({
@@ -1724,6 +1748,9 @@ quests.post('/:id/complete-daily', async (c) => {
       newStreak: streakResult.newStreak,
       newMultiplier: streakResult.newMultiplier,
       totalXP: updatedUser.totalXP + bonusXP,
+      bounty: 0,
+      call,
+      arrived: await arrivals(user.id, journeyFrom, xp),
       newlyUnlocked: newlyUnlocked.map((a) => ({
         slug: a.slug,
         title: a.title,

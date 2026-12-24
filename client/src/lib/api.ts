@@ -548,6 +548,55 @@ export interface CompleteQuestResult {
   newMultiplier: number;
   totalXP: number;
   newlyUnlocked?: UnlockedAchievement[];
+  /** Part of xpAwarded: today's bounty, when this quest was the one picked for it. */
+  bounty?: number;
+  /** How the member's time call went, when they made one; its XP is part of xpAwarded. */
+  call?: TimeCallResult | null;
+  /** Stations of the journey this XP reached. */
+  arrived?: number[];
+}
+
+/** What the member said a quest would take, and what the timer says it took (server lib/timeCall.ts). */
+export interface TimeCall {
+  called: number;
+  actual: number;
+}
+export interface TimeCallResult extends TimeCall {
+  tier: 'dead-on' | 'close' | 'off';
+  xp: number;
+}
+export interface CallHabitDTO {
+  calls: number;
+  landed: number;
+  /** Actual over called, the middle one; null until there are five calls. */
+  ratio: number | null;
+}
+
+/** The railway line quests move the train along (server lib/journey.ts). 1 km is 1 XP. */
+export interface JourneyDTO {
+  startedAt: string;
+  km: number;
+  stops: Array<{ index: number; km: number; arrivedAt: string; quests: Array<{ title: string; xp: number }>; more: number }>;
+  next: { index: number; km: number; toGo: number; fromKm: number };
+  /** Open quests any one of which would reach the next station, shortest first. */
+  reach: Array<{ id: string; title: string; minutes: number; xp: number }>;
+  typicalXP: number | null;
+  totals: { finished: number; first: { title: string; at: string } | null };
+  calls: CallHabitDTO;
+}
+
+export interface BountyOfferDTO {
+  id: string;
+  title: string;
+  minutes: number;
+  parentTitle: string | null;
+  why: string;
+}
+export interface BountyDTO {
+  state: 'open' | 'taken' | 'claimed' | 'empty';
+  xp: number;
+  mark: BountyOfferDTO | null;
+  offers: BountyOfferDTO[];
 }
 
 /** A completion taken back (server lib/undoCompletion.ts): the quest and totals as they are again. */
@@ -590,6 +639,12 @@ export const api = {
         method: 'DELETE',
         body: JSON.stringify({ confirm: 'DELETE' }),
       }),
+  },
+  journey: {
+    get: () => request<JourneyDTO>('/journey'),
+    /** Today's bounty board: quests that keep being put off, and the one picked, if any. */
+    bounty: () => request<BountyDTO>('/journey/bounty'),
+    takeBounty: (questId: string) => request<BountyDTO>('/journey/bounty', { method: 'POST', body: JSON.stringify({ questId }) }),
   },
   quests: {
     list: (clerkId = getCurrentClerkId()) =>
@@ -669,10 +724,10 @@ export const api = {
         QuestSchedulerHints & { parentQuestId?: string | null; openEnded?: boolean },
     ) => request<Quest>(`/quests/${id}`, { method: 'PATCH', body: JSON.stringify(fields) }),
     // `tz`: trophies like Night Owl are judged on the member's clock, not the server's.
-    complete: (id: string) =>
-      request<CompleteQuestResult>(`/quests/${id}/complete?tz=${tzOffset()}`, { method: 'POST' }),
-    completeDaily: (id: string) =>
-      request<CompleteQuestResult>(`/quests/${id}/complete-daily?tz=${tzOffset()}`, { method: 'POST' }),
+    complete: (id: string, call?: TimeCall) =>
+      request<CompleteQuestResult>(`/quests/${id}/complete?tz=${tzOffset()}`, { method: 'POST', ...(call ? { body: JSON.stringify({ call }) } : {}) }),
+    completeDaily: (id: string, call?: TimeCall) =>
+      request<CompleteQuestResult>(`/quests/${id}/complete-daily?tz=${tzOffset()}`, { method: 'POST', ...(call ? { body: JSON.stringify({ call }) } : {}) }),
     /** Take back a completion made in the last few minutes (a mis-tap). */
     uncomplete: (id: string) =>
       request<UncompleteQuestResult>(`/quests/${id}/uncomplete?tz=${tzOffset()}`, { method: 'POST' }),

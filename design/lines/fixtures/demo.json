@@ -1988,6 +1988,132 @@
           }
         ]
       }
+    },
+    "GET /journey": {
+      "status": 200,
+      "body": {
+        "success": true,
+        "data": {
+          "startedAt": "2026-10-03T16:00:00.000Z",
+          "km": 168,
+          "stops": [
+            {
+              "index": 0,
+              "km": 5,
+              "arrivedAt": "2026-10-03T18:10:00.000Z",
+              "quests": [
+                {
+                  "title": "Water the plants",
+                  "xp": 6
+                }
+              ],
+              "more": 0
+            },
+            {
+              "index": 1,
+              "km": 30,
+              "arrivedAt": "2026-10-04T20:30:00.000Z",
+              "quests": [
+                {
+                  "title": "Read chapter 5 of the statistics text",
+                  "xp": 27
+                }
+              ],
+              "more": 0
+            },
+            {
+              "index": 2,
+              "km": 70,
+              "arrivedAt": "2026-10-06T23:05:00.000Z",
+              "quests": [
+                {
+                  "title": "Outline the methods section",
+                  "xp": 31
+                },
+                {
+                  "title": "Call the bike shop",
+                  "xp": 9
+                }
+              ],
+              "more": 0
+            },
+            {
+              "index": 3,
+              "km": 120,
+              "arrivedAt": "2026-10-08T22:40:00.000Z",
+              "quests": [
+                {
+                  "title": "Tidy the inbox",
+                  "xp": 14
+                },
+                {
+                  "title": "Review the test plan",
+                  "xp": 24
+                },
+                {
+                  "title": "Book the dentist",
+                  "xp": 13
+                }
+              ],
+              "more": 1
+            }
+          ],
+          "next": {
+            "index": 4,
+            "km": 190,
+            "toGo": 22,
+            "fromKm": 120
+          },
+          "reach": [
+            {
+              "id": "q3",
+              "title": "Fix the flaky login test",
+              "minutes": 90,
+              "xp": 35
+            }
+          ],
+          "typicalXP": 18,
+          "totals": {
+            "finished": 11,
+            "first": {
+              "title": "Water the plants",
+              "at": "2026-10-03T18:10:00.000Z"
+            }
+          },
+          "calls": {
+            "calls": 6,
+            "landed": 4,
+            "ratio": 1.3
+          }
+        }
+      }
+    },
+    "GET /journey/bounty": {
+      "status": 200,
+      "body": {
+        "success": true,
+        "data": {
+          "state": "open",
+          "xp": 40,
+          "mark": null,
+          "offers": [
+            {
+              "id": "q2",
+              "title": "Reply to the landlord about the lease",
+              "minutes": 15,
+              "parentTitle": null,
+              "why": "Put off 3 times"
+            },
+            {
+              "id": "q5",
+              "title": "File the expense report",
+              "minutes": 30,
+              "parentTitle": null,
+              "why": "Put off once"
+            }
+          ]
+        }
+      }
     }
   }
 }

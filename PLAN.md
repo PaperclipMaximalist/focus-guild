@@ -4,6 +4,13 @@ The living roadmap: what's done, what's open, in priority order. Current
 state and how to run everything: `FocusGuildInstructions.md` → "Current
 Build Phase". History with hours: `WORKLOG.md`.
 
+**On a branch 2026-12-24, not merged:** three pieces of gamification, asked for by
+the owner ("genuinely interesting gamification features"): the Journey, the bounty
+board and calling your time (feature map in `FocusGuildInstructions.md`). No
+migration. Nobody but simulated members has used them, so whether they bring
+people back is still a question for the first testers. Open: long quests with no
+steps are never offered as a bounty, and none of it has been tried on a real phone.
+
 **Status 2026-12-05:** `main` moved again, at the owner's word ("you need to deploy
 the previous rounds of changes, with the new mascot and major bug fixes into the
 actual website first"). It is the branch `live-fix` (worktree

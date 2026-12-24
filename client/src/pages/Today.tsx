@@ -27,6 +27,7 @@ import { UpNextCard } from '../components/UpNextCard';
 import { AvailableTime } from '../components/AvailableTime';
 import { QuickAddBar } from '../components/QuickAddBar';
 import { WelcomeGuide } from '../components/WelcomeGuide';
+import { TodayJourney } from '../journey/TodayJourney';
 import { OldFeedLinkNotice } from '../components/OldFeedLinkNotice';
 import { markPlanSeen, markWelcomeStarted, planSeen as readPlanSeen, showWelcome, subscribePlanSeen, welcomeHidden, welcomeStarted } from '../lib/welcome';
 import { dayQuestIds } from '../components/mascot/tockDay';
@@ -811,6 +812,9 @@ export default function Today() {
                 </>
               )}
             </section>
+
+            {/* The next station and today's bounty. Not while the welcome guide is up: one thing at a time. */}
+            {hasQuests && !showGuide && <TodayJourney />}
 
             <DailySection onEdit={openEdit} />
 

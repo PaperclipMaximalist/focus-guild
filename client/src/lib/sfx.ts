@@ -203,6 +203,13 @@ export function sfxLevelUp(): void {
   vibrate([20, 40, 20, 40, 60], 'levelUp');
 }
 
+/** The train pulls into a station: a soft two-note whistle, then the bell. */
+export function sfxArrive(): void {
+  sequence([[D5, 0, 0.32], [A5, 0.02, 0.32], [C5, 0.36, 0.5], [G5, 0.38, 0.5]], 'sine', 0.12);
+  sequence([[E6, 0.95, 0.35]], 'triangle', 0.14);
+  vibrate([14, 60, 14], 'medium');
+}
+
 /** Wheel spin — a quick whoosh-ish descending blip cluster. */
 export function sfxSpin(): void {
   sequence([[G6, 0, 0.05], [E6, 0.05, 0.05], [C6, 0.1, 0.05], [G5, 0.15, 0.06]], 'square', 0.1);

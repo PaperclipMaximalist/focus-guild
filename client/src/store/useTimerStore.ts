@@ -50,6 +50,8 @@ export interface ActiveSession {
   pauseCount?: number;
   /** One random id per session, the base of its idempotency keys. Absent on sessions saved before it existed: made on first log. */
   sendKey?: string;
+  /** How long the member said it would really take, in minutes (journey/TimeCallRow.tsx). */
+  called?: number;
 }
 
 /** A random id for a session: crypto.randomUUID() where there is one (every supported browser and the app). */
@@ -107,6 +109,8 @@ interface TimerState {
   show: () => void;
   hide: () => void;
   start: (input: { questId: string; questTitle: string; durationMin: number; daily?: boolean }) => void;
+  /** Call the session's time, or take the call back with null. */
+  callTime: (minutes: number | null) => void;
   pause: () => void;
   resume: () => void;
   stop: () => void;
@@ -186,6 +190,14 @@ export const useTimerStore = create<TimerState>((set, get) => ({
     saveToStorage(session);
     set({ active: session, open: true });
     scheduleEnd(session);
+  },
+
+  callTime: (minutes) => {
+    const s = get().active;
+    if (!s) return;
+    const next = { ...s, called: minutes ?? undefined };
+    saveToStorage(next);
+    set({ active: next });
   },
 
   pause: () => {

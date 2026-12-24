@@ -35,6 +35,7 @@ import More from './pages/More';
 const Tracker = lazy(() => import('./pages/Tracker'));
 const TrackerPresets = lazy(() => import('./pages/TrackerPresets'));
 const TrackerMarkdown = lazy(() => import('./pages/TrackerMarkdown'));
+const Journey = lazy(() => import('./pages/Journey'));
 const Chronicle = lazy(() => import('./pages/Chronicle'));
 const Records = lazy(() => import('./pages/Records'));
 const Connections = lazy(() => import('./pages/Connections'));
@@ -56,6 +57,7 @@ import { KeyboardShortcuts } from './components/KeyboardShortcuts';
 import { CommandPalette } from './components/CommandPalette';
 import { QuestOpenHost } from './components/QuestOpenHost';
 import { FAB } from './components/FAB';
+import { PostcardHost } from './journey/PostcardHost';
 import { pageNameFor, showsAddButton } from './components/navModel';
 import { PAGES } from './lib/names';
 import { RankThemeController } from './components/RankThemeController';
@@ -318,6 +320,7 @@ function AuthenticatedApp() {
           <Route path={PAGES.more.path} element={<More />} />
           <Route path="/settings" element={<Settings />} />
           <Route path="/trophies" element={<Trophies />} />
+          <Route path={PAGES.journey.path} element={<TrackerRoute><Journey /></TrackerRoute>} />
           <Route path="/tracker" element={<TrackerRoute><Tracker /></TrackerRoute>} />
           <Route path="/tracker/presets" element={<TrackerRoute><TrackerPresets /></TrackerRoute>} />
           <Route path="/tracker/markdown" element={<TrackerRoute><TrackerMarkdown /></TrackerRoute>} />
@@ -339,6 +342,8 @@ function AuthenticatedApp() {
         <AiConsentHost />
         {/* A quest's sheet opened from the command palette, on whatever page is showing. */}
         <QuestOpenHost />
+        {/* The journey's open postcard, from a notice, Today or the Journey page. */}
+        <PostcardHost />
         {/* The phone's one floating add button, on every main page (navModel.showsAddButton). After main, so a page's own takes precedence (fabOwner.ts). */}
         <MainPageFAB />
         <ToastContainer />

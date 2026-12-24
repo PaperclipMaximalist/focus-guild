@@ -15,8 +15,8 @@
 import { useDialog } from '../lib/useDialog';
 import { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { api, errorText } from '../lib/api';
-import { unloggedMinutes, useTimerStore } from '../store/useTimerStore';
+import { api, errorText, type TimeCall } from '../lib/api';
+import { focusedMs, unloggedMinutes, useTimerStore } from '../store/useTimerStore';
 import { useScheduleStore } from '../store/useScheduleStore';
 import { useQuestStore } from '../store/useQuestStore';
 import { useToastStore } from './toastStore';
@@ -26,11 +26,12 @@ import { useArmed } from '../lib/useArmed';
 import { useNotificationsOff } from '../native/notify';
 import { clock, clockText, completeText, discardLabel, pausesText, stopLabel } from './focusTimerText';
 import { finishMode, restText } from './timerFinish';
+import { TimeCallRow } from '../journey/TimeCallRow';
 
 interface Props {
   open: boolean;
   onClose: () => void;
-  onComplete: (questId: string) => Promise<void> | void;
+  onComplete: (questId: string, call?: TimeCall) => Promise<void> | void;
 }
 
 /** Real time is what teaches the planner, so it is sent to the server once (useTimerStore.logFocus), with the session's key. */
@@ -131,7 +132,9 @@ export function FocusTimer({ open, onClose, onComplete }: Props) {
       const logged = await saveTime('Nothing was completed.');
       if (logged === false) return;
       try {
-        await onComplete(active.questId);
+        // The member's call goes with the time it is judged against.
+        const actual = Math.round(focusedMs(active, Date.now()) / 60_000);
+        await onComplete(active.questId, active.called ? { called: active.called, actual: Math.min(600, actual) } : undefined);
       } catch {
         // The completion's own toast says why; the screen says what happened to the time.
         const kept = (active.loggedMinutes ?? 0) + logged;
@@ -256,6 +259,8 @@ export function FocusTimer({ open, onClose, onComplete }: Props) {
             />
           </div>
         </motion.div>
+
+        {mode !== 'rest' && <TimeCallRow session={active} now={now} />}
 
         <div className="mt-10 flex flex-wrap items-center justify-center gap-3 px-4">
           {paused ? (
