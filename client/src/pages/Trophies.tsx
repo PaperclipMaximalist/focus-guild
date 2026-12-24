@@ -108,6 +108,7 @@ function TrophyCard({ meta, unlockedAt }: { meta: AchievementMeta; unlockedAt?: 
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.2 }}
+      data-tilt={isUnlocked || undefined}
       className="relative flex flex-col gap-1.5 rounded-(--radius-card) border p-3.5 overflow-hidden"
       style={{
         // Earned trophies wear the accent; locked ones stay quiet.

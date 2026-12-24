@@ -10,6 +10,7 @@
  *   wall.ts      whatever is alive on the sidebar: rain, bubbles, lights
  *   backdrop.ts  the room behind the whole app, and a few drifting specks
  *   ornaments.ts the small drawn things: frames, trims, an emblem, marks, flourishes
+ *   motes.ts     the small things that float up behind the page, and off a finished quest
  *
  * Each line is a folder in src/lines/ and is found by its folder, so adding
  * one touches no shared file. The contract a line has to meet is written out
@@ -211,6 +212,32 @@ export function defineOrnaments(o: Ornaments): Ornaments {
   return o;
 }
 
+/** One floating piece, as it is about to be painted. The centre is 0, 0. */
+export interface MotePaint {
+  ctx: CanvasRenderingContext2D;
+  /** Half its height, in CSS pixels. */
+  r: number;
+  /** True while its back is turned to you, half of every tumble. */
+  back: boolean;
+  /** 0 to 1, fixed for the life of this piece: pick a shape or a colour with it. */
+  kind: number;
+}
+
+/**
+ * What floats in this line's air (see src/depth). The app decides where each
+ * piece is, how near, how fast and how far round it has turned; a line only
+ * paints one, facing you or with its back to you.
+ */
+export interface Motes {
+  /** False for something with no front or back, like a bubble: it drifts without tumbling. */
+  tumbles?: boolean;
+  paint: (m: MotePaint) => void;
+}
+
+export function defineMotes(m: Motes): Motes {
+  return m;
+}
+
 export interface Line {
   /** Folder name, and the value of data-line on <html>. */
   id: string;
@@ -236,4 +263,5 @@ export interface Line {
   wall?: Wall;
   backdrop?: Backdrop;
   ornaments?: Ornaments;
+  motes?: Motes;
 }

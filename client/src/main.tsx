@@ -6,6 +6,7 @@ import './index.css'
 import App from './App.tsx'
 import { initLine } from './lines/current'
 import { ClerkWithLook } from './ClerkWithLook'
+import { DepthHost } from './depth/DepthHost'
 import { isNativeApp } from './native/platform'
 import { forgetSessionOnFirstLaunch, startNativeAuth } from './native/auth'
 import { startShell } from './native/shell'
@@ -67,7 +68,7 @@ if (isNativeApp) {
 
 // The chosen line's colours are in place before anything is painted.
 initLine().finally(() => {
-  createRoot(document.getElementById('root')!).render(<StrictMode>{Root}</StrictMode>)
+  createRoot(document.getElementById('root')!).render(<StrictMode>{Root}<DepthHost /></StrictMode>)
   // The demo build listens for the next screen to show (/demo-route.json).
   if (import.meta.env.VITE_DEMO === '1') void startDemoDriver()
 })

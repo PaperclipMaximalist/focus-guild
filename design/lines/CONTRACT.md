@@ -13,6 +13,7 @@ client/src/lines/<id>/
   wall.ts      whatever is alive on the sidebar: rain, bubbles, lights
   backdrop.ts  the room behind the whole app, in its real material, and a few drifting specks
   ornaments.ts the small drawn things: frames, trims, a badge, marks, flourishes
+  motes.ts     one or two small things that float: behind the page, and off a finished quest
 ```
 
 `ornaments.ts` has its own guide, `ORNAMENTS.md`: what the ten pieces are, how a frame is painted, and each line's kit. Since it was added, `frame.css` is nearly empty on every line: the app draws frames and trims from the kit, and `frame.css` keeps only the sign's and button's shape and the window's radius.
@@ -161,6 +162,12 @@ A canvas behind the whole app, the full size of the viewport (up to about 2560 b
 - `draw`: at most 40 specks (dust, snow, leaves, motes, stars), each slower than 15 px a second and fainter than 35 %. Clear nothing: the engine does.
 
 On a phone, and for reduced motion, it is painted once and left.
+
+### motes.ts: what floats
+
+`export default defineMotes({ tumbles?, paint })`. `paint` draws one small piece round 0, 0, `r` from its centre to its top. `back` is true while its back is turned (paint it in shade), and `kind` (0 to 1) is fixed for the life of a piece: pick a shape or a colour with it. Set `tumbles: false` for something with no back, like a bubble. The app does the rest: where it is, how near, how fast, how far round (`client/src/depth/air.ts`, `burst.ts`). Pick something light that belongs to the line's world: tickets, crystal splinters, leaves. Not the accent as a flat fill, not white, and nothing over about 60 lines. On a phone the pieces move only while the page is being scrolled and for a moment after.
+
+How thick a panel is and how far a card leans is the same on every line (`client/src/depth/depth.css`) and takes its colours from the line's tokens. A line does not set `box-shadow` on `.panel`, `.next-card` or `.scene-window`: the depth layer's wins.
 
 ## How to check your work
 
