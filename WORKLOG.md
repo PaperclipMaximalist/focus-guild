@@ -384,6 +384,7 @@ Rebuilt from file timestamps; the phase log lists Phases 2–6 as done this day.
 - Built on `claude/project-thread-aln3ar`: Tock as a 3D model written in Python for Blender (`design/mascots/tock3d`), photographed in layers so the app can move his hands and change his face; the 68 kB of drawn markup and its glow filters are gone. The conductor, engineer and knight were made in the same style for the film.
 - What looking caught: a focused face that read as cross, then as bored (now wide eyes under a level brow); a light's reflection on the glass that looked like a stray patch at 34 px.
 - The first 3D version had a round white helmet and a dark visor. Alex: "this looks too much like many other designs"; wanted hollow rings, mechanical parts and the old glass dome. The second version is a clock under a glass bell with a body of floating hollow rings, and the other three robots follow it.
+- 2026-12-24: Alex found the second version mediocre and the name Tock boring, and asked for research and two mascots: a drastically better robot and a magical guild creature. Four candidates are modelled in `design/mascots/pairs` (Tycho, Wick, Quint, Latch); a paper dragon and a robot in a wheel were tried and dropped. None is in the app until Alex picks.
 - Not done by a person yet: nobody has seen him on a real phone.
 
 
