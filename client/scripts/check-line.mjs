@@ -242,8 +242,9 @@ checkCanvas('texture.ts', 'defineTextures', ['panel', 'wall', 'accent', 'wrapped
 checkCanvas('wall.ts', 'defineWall', ['boarding', 'moving'], 320, false);
 checkCanvas('backdrop.ts', 'defineBackdrop', ['moving'], 260, false);
 checkCanvas('ornaments.ts', 'defineOrnaments', ['panel', 'card', 'sign', 'vertical', 'horizontal', 'crown', 'emblem', 'mark', 'rule', 'frames', 'seconds'], 700, false);
+checkCanvas('motes.ts', 'defineMotes', ['paint'], 90, false);
 checkIndex(colours);
-for (const name of ['index.ts', 'tokens.css', 'frame.css', 'scene.ts', 'texture.ts', 'wall.ts', 'backdrop.ts', 'ornaments.ts']) {
+for (const name of ['index.ts', 'tokens.css', 'frame.css', 'scene.ts', 'texture.ts', 'wall.ts', 'backdrop.ts', 'ornaments.ts', 'motes.ts']) {
   const src = read(name);
   if (src && /\p{Extended_Pictographic}/u.test(src.replace(/[©®™]/g, ''))) fail(`${name} contains an emoji or pictograph`);
 }

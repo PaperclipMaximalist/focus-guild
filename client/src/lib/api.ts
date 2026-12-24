@@ -754,6 +754,9 @@ export const api = {
         method: 'POST',
         body: JSON.stringify({ edit, tzOffsetMin: tzOffset(), ...timingBody() }),
       }),
+    /** The quests that could take this block's place, for the Swap sheet. */
+    swapOptions: (blockId: string, clerkId = getCurrentClerkId()) =>
+      request<{ options: SwapOption[] }>(`/schedule/${clerkId}/swap-options?blockId=${encodeURIComponent(blockId)}&tz=${tzOffset()}${timingQuery()}`),
     /** Place one quest into the schedule incrementally. */
     insert: (questId: string, clerkId = getCurrentClerkId()) =>
       request<ScheduleResponse>(`/schedule/${clerkId}/insert/${questId}`, {
@@ -1153,6 +1156,8 @@ export interface ScheduleResponse {
   summary?: { today: TodaySummary };
   /** The plan's days, with the days off marked. */
   days?: PlanDay[];
+  /** After a drag or a swap: what came of it. */
+  outcome?: EditOutcome;
 }
 
 /** Mirrors server lib/scheduler/insights.ts: what the plan can't say by itself. */
@@ -1170,11 +1175,44 @@ export interface EnergyTracePoint {
   meter: number;
 }
 
+/** What a drag or a swap came to (POST /schedule/:id/edit). */
+export interface EditOutcome {
+  blockId: string;
+  /** Where the block is now; null when it left the plan. */
+  start: string | null;
+  pinned: boolean;
+  /** False when the planner had to put it somewhere other than where it was dropped. */
+  asked: boolean;
+  /** A swap: the quest that was there, and when it comes next (null: no time yet). */
+  swappedOut?: { questId: string; start: string | null } | null;
+  /** A drag: the pinned quest it was dropped before, which made way for it. */
+  pushed?: { questId: string; start: string };
+}
+
+/** A quest that could take a block's place (GET /schedule/:id/swap-options). */
+export interface SwapOption {
+  questId: string;
+  title: string;
+  parentTitle: string | null;
+  category: Quest['category'] | null;
+  deadline: string | null;
+  /** Minutes it would take there; 0 when it can't go there. */
+  minutes: number;
+  /** Where it is planned now; null when nowhere. */
+  plannedAt: string | null;
+  /** Why it can't go there; null when it can. */
+  why: string | null;
+}
+
 export type ScheduleEdit =
   | { kind: 'move_block'; blockId: string; newStart: string }
   | { kind: 'swap_blocks'; aId: string; bId: string }
   /** A drag to a new place in the order: just before one block, or just after another. */
-  | { kind: 'reorder_block'; blockId: string; beforeId?: string; afterId?: string }
+  | { kind: 'reorder_block'; blockId: string; beforeId?: string; afterId?: string; /** Keep it where it was dropped. */ hold?: boolean }
+  /** Another quest in this block's place, pinned there; the two trade places. */
+  | { kind: 'swap_quest'; blockId: string; questId: string }
+  /** Back to the plan as it was before the last drag or swap. */
+  | { kind: 'undo_edit' }
   | { kind: 'delete_block'; blockId: string }
   | { kind: 'pin_block'; blockId: string }
   | { kind: 'unpin_block'; blockId: string };

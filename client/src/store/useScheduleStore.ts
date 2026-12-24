@@ -5,6 +5,7 @@ import {
   setTimingSource,
   type ScheduleBlock,
   type ScheduleResponse,
+  type EditOutcome,
   type ScheduleEdit,
   type FeasibilityIssue,
   type PlanInsights,
@@ -80,6 +81,11 @@ interface ScheduleState {
   setRests: (rests: Partial<PlanRests>) => Promise<boolean>;
   insertQuest: (questId: string) => Promise<boolean>;
   applyEdit: (edit: ScheduleEdit) => Promise<boolean>;
+  /**
+   * A drag, a swap or the Undo of one: the server says what came of it. A
+   * refusal is the answer's `message`, not a broken plan, so `error` stays clear.
+   */
+  moveByHand: (edit: ScheduleEdit) => Promise<{ outcome: EditOutcome | null; message: string | null }>;
   /**
    * "Do it today" (contract 6): move the quest's first block still ahead to the
    * front of what is left today. `message` is for a toast: "Planned today
@@ -191,6 +197,14 @@ export const useScheduleStore = create<ScheduleState>((set, get) => ({
   insertQuest: async (questId) => !!(await planRequest(set, () => api.schedule.insert(questId))),
 
   applyEdit: async (edit) => !!(await planRequest(set, () => api.schedule.edit(edit))),
+
+  moveByHand: async (edit) => {
+    const r = await planRequest(set, () => api.schedule.edit(edit), { showLoading: false });
+    if (r) return { outcome: r.outcome ?? null, message: null };
+    const message = get().error ?? NOT_MOVED_TEXT;
+    set({ error: null });
+    return { outcome: null, message };
+  },
 
   doToday: async (questId) => {
     const noTime = () => ({ ok: false, message: noTimeTodayText(get(), questId, Date.now()) });

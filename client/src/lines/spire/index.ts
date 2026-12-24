@@ -15,6 +15,7 @@ import textures from './texture';
 import wall from './wall';
 import backdrop from './backdrop';
 import ornaments from './ornaments';
+import motes from './motes';
 import type { Line } from '../types';
 
 const line: Line = {
@@ -30,6 +31,7 @@ const line: Line = {
   wall,
   backdrop,
   ornaments,
+  motes,
 };
 
 export default line;

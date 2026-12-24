@@ -1,0 +1,119 @@
+/*
+ * Thickness and lift, for every line at once. Colours come from the line's own
+ * tokens, so a plate's edge is always its own material in shade. Flat lines get
+ * hard steps, the way a printed comic draws depth; painted lines keep the soft
+ * shadows of their frame.css.
+ *
+ * Outside the layers, because it has to be able to add to what frame.css and
+ * the utilities set. It never leaves a transform or a filter on a panel, a row
+ * or a page: dialogs are drawn inside them, and position: fixed would be
+ * measured from there.
+ */
+:root {
+  /* Lighter than the plate: on a ground this dark a darker edge cannot be seen. */
+  --edge: color-mix(in srgb, var(--color-border-strong) 48%, var(--color-bg));
+  --cast: color-mix(in srgb, var(--color-bg) 45%, #000);
+  --edge-strong: color-mix(in srgb, var(--color-border-strong) 70%, var(--color-bg));
+  /* The loud card's edge is the accent in shade: it is the one to act on. */
+  --edge-card: color-mix(in srgb, var(--color-primary-d) 52%, var(--color-bg));
+}
+
+/* ── How thick things are (still, always on) ── */
+:root[data-finish="flat"] .panel { box-shadow: 0 4px 0 var(--edge), 0 9px 0 -3px var(--cast); }
+:root[data-finish="painted"] .panel { box-shadow: 0 4px 0 var(--edge), 0 20px 34px -16px #000; }
+.scene-window { margin-bottom: 4px; }
+:root[data-finish="flat"] .scene-window { box-shadow: 0 5px 0 var(--edge-strong), 0 11px 0 -4px var(--cast); }
+:root[data-finish="painted"] .scene-window { box-shadow: 0 5px 0 var(--edge-strong), 0 24px 44px -16px #000; }
+:root[data-finish="flat"] .next-card { box-shadow: 0 7px 0 var(--edge-card), 0 15px 0 -5px var(--cast); }
+:root[data-finish="painted"] .next-card { box-shadow: 0 7px 0 var(--edge-card), 0 28px 44px -16px #000; }
+/* The boarding card wears its ring as an inline shadow; keep both. */
+:root[data-finish] .next-card[style*="inset"] {
+  box-shadow: inset 0 0 0 1.5px var(--color-primary), 0 7px 0 var(--edge-card), 0 15px 0 -5px var(--cast) !important;
+}
+
+/* ── Buttons are keys: they stand up, and go down when pressed ──
+   drop-shadow rather than box-shadow, so a cut corner has a cut edge. */
+.btn-primary, .btn-strong, .btn-quiet {
+  --key: 3px;
+  --key-edge: color-mix(in srgb, var(--color-surface2) 55%, #000);
+  filter: drop-shadow(0 var(--key) 0 var(--key-edge));
+  transition: translate 110ms var(--ease), filter 110ms var(--ease), background-color 120ms var(--ease), opacity 120ms var(--ease);
+}
+.btn-primary { --key-edge: color-mix(in srgb, var(--color-primary-d) 62%, #000); }
+.btn-strong { --key-edge: color-mix(in srgb, var(--color-text) 45%, #000); }
+.btn-quiet { --key: 2px; }
+.btn-primary:not(:disabled):active, .btn-strong:not(:disabled):active, .btn-quiet:not(:disabled):active {
+  translate: 0 var(--key);
+  scale: 1;
+  filter: drop-shadow(0 0 0 var(--key-edge));
+  transition-duration: 40ms;
+}
+
+/* ── The air, and what comes off a finished quest ── */
+.depth-air { position: fixed; inset: 0; z-index: -5; width: 100%; height: 100%; pointer-events: none; }
+.depth-burst { position: fixed; z-index: 480; width: 360px; height: 320px; pointer-events: none; }
+.depth-xp {
+  position: fixed;
+  z-index: 481;
+  pointer-events: none;
+  white-space: nowrap;
+  font-family: var(--font-display);
+  font-size: 1.75rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--color-text);
+  text-shadow: 0 2px 0 var(--color-bg), 0 -1px 0 var(--color-bg), 1px 0 0 var(--color-bg), -1px 0 0 var(--color-bg);
+}
+/* The room is painted a little past the edges, so shifting it never shows one. */
+.line-backdrop { inset: -16px; width: calc(100% + 32px); height: calc(100% + 32px); }
+
+/* ── Movement (off with Scenery, and for reduced motion) ── */
+
+/* A leaning surface gets a layer of its own for as long as it leans, so it is moved rather than drawn again. */
+:root[data-depth="live"] [data-leaning],
+:root[data-depth="live"] .next-card[data-leaning] > *,
+:root[data-depth="live"] .next-card[data-leaning]::after { will-change: transform; }
+
+/* While the loud card leans, what is on it stands off it: the frame a little, the words more, the buttons most. */
+:root[data-depth="live"] :is(.next-card, [data-tilt])[data-leaning] { transform-style: preserve-3d; }
+:root[data-depth="live"] :is(.next-card, [data-tilt])[data-leaning] > * { transform: translateZ(0); transition: transform 200ms var(--ease); }
+:root[data-depth="live"] :is(.next-card, [data-tilt])[data-leaning="up"] > * { transform: translateZ(26px); }
+:root[data-depth="live"] .next-card[data-leaning="up"] > :last-child { transform: translateZ(52px); }
+:root[data-depth="live"] .next-card[data-leaning="up"]::after { transform: translateZ(12px); }
+@starting-style { :root[data-depth="live"] :is(.next-card, [data-tilt])[data-leaning="up"] > * { transform: translateZ(0); } }
+
+@media (hover: hover) and (pointer: fine) {
+  :root[data-depth="live"] :is(.btn-primary, .btn-strong, .btn-quiet):not(:disabled):not(:active):hover {
+    translate: 0 -1px;
+    filter: drop-shadow(0 calc(var(--key) + 1px) 0 var(--key-edge));
+  }
+
+  /* A row you can open or tick comes up off its board. Not while something is
+     open in it: see the note at the top. */
+  :root[data-depth="live"] .rows > :is(a, button, :has(.quest-check)) {
+    transition: translate 140ms var(--ease), box-shadow 140ms var(--ease), background-color 140ms var(--ease);
+  }
+  :root[data-depth="live"] .rows > :is(a, button, :has(.quest-check)):hover:not(:has([role="dialog"], [role="menu"], [aria-expanded="true"], [aria-grabbed="true"])) {
+    position: relative;
+    z-index: 1;
+    translate: 0 -3px;
+    background-color: var(--color-surface2);
+    border-radius: var(--radius-md);
+    box-shadow: 0 3px 0 var(--edge-strong), 0 9px 0 -4px var(--cast);
+  }
+
+  /* The way through the app: the row under the pointer comes toward you. */
+  :root[data-depth="live"] .app-sidebar nav a svg { transition: translate 140ms var(--ease), scale 140ms var(--ease); }
+  :root[data-depth="live"] .app-sidebar nav a:hover svg { translate: 1px -1px; scale: 1.14; }
+}
+
+/* The tab you are on stands up off the bar. */
+.app-tabbar a > span:first-child { transition: translate 180ms var(--ease), filter 180ms var(--ease); }
+.app-tabbar a[aria-current="page"] > span:first-child { translate: 0 -2px; filter: drop-shadow(0 2px 0 color-mix(in srgb, var(--color-primary-d) 50%, #000)); }
+:root[data-depth="live"] .app-tabbar a:active > span:first-child { translate: 0 2px; filter: none; }
+:root[data-depth="live"] .app-fab { transition: translate 110ms var(--ease), box-shadow 110ms var(--ease); }
+:root[data-depth="live"] .app-fab:active { translate: 0 4px; }
+
+/* The picture on an empty page hangs in the air. Slow, small, and there is nothing beside it to read. */
+@keyframes depth-hang { 0%, 100% { translate: 0 0; } 50% { translate: 0 -7px; } }
+:root[data-depth="live"] .line-spot { animation: depth-hang 7s ease-in-out infinite; }

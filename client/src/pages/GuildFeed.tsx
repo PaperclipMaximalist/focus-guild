@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
+import { Fragment, useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { motion, AnimatePresence, useIsPresent } from 'framer-motion';
 import { useScheduleStore } from '../store/useScheduleStore';
@@ -29,6 +29,11 @@ import { useCheckInStore } from '../store/useCheckInStore';
 import type { WorkHours } from '../components/busyDefaults';
 import { useBusyStore, repeatsText } from '../store/useBusyStore';
 import { BusySheet } from '../components/BusySheet';
+import { DragCard, DropSlot, HEAD_NO_TOOLS_CLASS, ROW_NO_TOOLS_CLASS, RowTools } from '../components/plan/DragParts';
+import { SwapSheet } from '../components/plan/SwapSheet';
+import { rowSlide } from '../components/plan/usePlanDrag';
+import { usePlanMoves } from '../components/plan/usePlanMoves';
+import { canDrag } from '../lib/planMoves';
 import { QuestDetail } from '../components/QuestDetail';
 import { QuestModal } from '../components/QuestModal';
 import { PAGES, WORDS, energyWord } from '../lib/names';
@@ -66,7 +71,7 @@ import {
   workUntilChoice,
   workUntilFor,
 } from './planView';
-import { ArrowDown, ArrowUp, BatteryMedium, ChevronsUp, CalendarClock, CalendarDays, CalendarOff, Check, ChevronDown, ChevronUp, Clock, Clock9, CloudSun, Coffee, Diamond, Ellipsis, Hourglass, Lightbulb, ListTree, Minus, MoonStar, Pin, Play, Plus, RefreshCw, Repeat, RotateCw, Scissors, Timer, TriangleAlert, X } from 'lucide-react';
+import { ArrowDown, ArrowLeftRight, ArrowUp, BatteryMedium, ChevronsUp, CalendarClock, CalendarDays, CalendarOff, Check, ChevronDown, ChevronUp, Clock, Clock9, CloudSun, Coffee, Diamond, Ellipsis, Hourglass, Lightbulb, ListTree, Minus, MoonStar, Pin, Play, Plus, RefreshCw, Repeat, RotateCw, Scissors, Timer, TriangleAlert, X } from 'lucide-react';
 
 // ─── Layout constants ─────────────────────────────────────────────────────────
 
@@ -338,14 +343,16 @@ interface BlockTileProps {
   timer: ActiveSession | null;
   /** A past row the member worked in: the minutes worked, its one length (X5.4). Null otherwise. */
   workedMin: number | null;
-  draggable: boolean;
-  isDragOver: boolean;
-  isDragging: boolean;
-  onDragStart: (e: React.DragEvent) => void;
-  onDragEnd: () => void;
-  onDragOver: (e: React.DragEvent) => void;
-  onDragLeave: () => void;
-  onDrop: (e: React.DragEvent) => void;
+  /** The open place it would land in, while its card is in hand. */
+  dropSlot?: React.ReactNode;
+  /** Just dropped or swapped in here. */
+  isLanded: boolean;
+  /** Pick the row up: a mouse anywhere on it, a finger by the handle. Absent when it can't be moved. */
+  onGrab?: (e: React.PointerEvent, handle: boolean) => void;
+  /** One place up or down, from the keyboard. */
+  onStep: (dir: -1 | 1) => void;
+  /** Swap the block for another quest. Absent when it can't be swapped. */
+  onSwap?: () => void;
 }
 
 function BlockTile({
@@ -360,14 +367,11 @@ function BlockTile({
   onTick,
   timer,
   workedMin,
-  draggable,
-  isDragOver,
-  isDragging,
-  onDragStart,
-  onDragEnd,
-  onDragOver,
-  onDragLeave,
-  onDrop,
+  dropSlot,
+  isLanded,
+  onGrab,
+  onStep,
+  onSwap,
 }: BlockTileProps) {
   const hue = blockColor(block, quest);
   const height = blockHeight(block);
@@ -389,7 +393,7 @@ function BlockTile({
   // A quest whose steps are still open is "Rest of" it: the block is its own time, not the whole quest.
   const title = blockTitle(quest as PlanQuest | null, isRoutine ? (block.note ?? WORDS.routine).replace(/^Daily:\s*/, '') : '—');
   const restOf = isRestOf(quest as PlanQuest | null);
-  const showRemove = !isPast && !isActive && draggable;
+  const showRemove = !!onGrab && !block.locked;
   // A routine is always fixed in place; the pin is for work the user pinned.
   const showPin = !!block.locked && !isRoutine && !showRemove;
   const questDone = quest?.status === 'COMPLETE';
@@ -423,30 +427,28 @@ function BlockTile({
 
   return (
     <div
-      draggable={draggable}
-      onDragStart={onDragStart}
-      onDragEnd={onDragEnd}
-      onDragOver={onDragOver}
-      onDragLeave={onDragLeave}
-      onDrop={onDrop}
+      onPointerDown={onGrab && ((e) => onGrab(e, false))}
       className="relative w-full"
       // A floor, not a fixed height: on a phone a title may take two lines.
-      style={{ minHeight: height, cursor: draggable ? 'grab' : 'pointer' }}
+      style={{ minHeight: height, cursor: onGrab ? 'grab' : 'pointer' }}
     >
+      {dropSlot}
       <motion.div
         layout
+        // Only a new time moves a row, never the sliding aside during a drag.
+        layoutDependency={block.start}
         initial={{ opacity: 0 }}
         // A past row is dimmed by its background, not its text, so its small lines stay readable (X5.4).
-        animate={{ opacity: isDragging ? 0.4 : 1 }}
+        animate={{ opacity: 1 }}
         transition={{ duration: 0.15 }}
-        className="group relative grid w-full cursor-pointer items-center gap-3 px-3 text-left max-sm:gap-2 max-sm:py-1.5"
+        className="group relative grid w-full items-center gap-3 px-3 text-left max-sm:gap-2 max-sm:py-1.5"
         style={{
           minHeight: height,
           gridTemplateColumns: `${RAIL_PX}px minmax(0, 1fr) auto`,
           background: isActive ? 'var(--color-surface2)' : isPast ? 'var(--color-bg)' : 'var(--color-surface)',
-          // The block on now is marked in signal yellow; a selected row is outlined.
-          boxShadow: isDragOver
-            ? `inset 0 0 0 2px ${hue}`
+          // The block on now is marked in signal yellow; a selected row is outlined, and so is one just moved here.
+          boxShadow: isLanded
+            ? 'inset 0 0 0 2px var(--color-primary)'
             : isSelected
               ? 'inset 0 0 0 1.5px var(--color-text)'
               : isActive
@@ -456,8 +458,8 @@ function BlockTile({
       >
         {/* The whole row opens the block. A layer over it rather than the row itself, so the
             Remove button beside it is not a control inside a control (a screen reader cannot
-            reach that). A div, not a <button>: a button inside a draggable row will not start
-            a drag in Firefox. The board clips its rows, so the focus ring is drawn inside. */}
+            reach that). A div, not a <button>, so a mouse can drag the row by it.
+            The board clips its rows, so the focus ring is drawn inside. */}
         <div
           role="button"
           tabIndex={0}
@@ -577,7 +579,8 @@ function BlockTile({
           >
             {board.label}
           </span>
-          {showPin && <Pin size={13} className="text-(--color-muted)" aria-hidden />}
+          {/* As wide with a pin, a Remove or neither, so the status words line up. */}
+          {!showRemove && <span className="grid shrink-0 place-items-center lg:w-7">{showPin && <Pin size={13} className="text-(--color-muted)" aria-hidden />}</span>}
           {/* A mouse gets a one-click remove; a finger opens the row, which has Remove. */}
           {showRemove && (
             <button
@@ -590,6 +593,7 @@ function BlockTile({
               <X size={14} aria-hidden />
             </button>
           )}
+          <RowTools title={title} onSwap={onSwap} onGrab={onGrab && ((e) => onGrab(e, true))} onStep={onStep} />
         </div>
 
         {/* Progress along the block that is on now */}
@@ -1023,7 +1027,7 @@ function FeasibilityBanner({
 
 function SelectedDrawer({
   block, quest, status, explanation, loadingExplanation,
-  onClose, onStart, onDone, onNotToday, onPin, onMove, canMoveEarlier, canMoveLater, onDoNext, doNextLabel = 'Do this next', onDoToday, onDelete, onExplain, onOpenSteps, busyEntry,
+  onClose, onStart, onDone, onNotToday, onPin, onSwap, onMove, canMoveEarlier, canMoveLater, onDoNext, doNextLabel = 'Do this next', onDoToday, onDelete, onExplain, onOpenSteps, busyEntry,
 }: {
   block: ScheduleBlock;
   quest: Quest | null;
@@ -1037,6 +1041,8 @@ function SelectedDrawer({
   /** Put the quest off until tomorrow; absent for steps, rounds and finished quests. */
   onNotToday?: () => void;
   onPin: () => void;
+  /** Swap the block for another quest. */
+  onSwap?: () => void;
   /** Move the block one place in the day's order; absent when it can't be moved at all. */
   onMove?: (dir: -1 | 1) => void;
   canMoveEarlier?: boolean;
@@ -1207,6 +1213,16 @@ function SelectedDrawer({
                 style={{ borderColor: 'var(--color-border)', color: 'var(--color-text)' }}
               >
                 <span className="inline-flex items-center gap-1.5"><ChevronsUp size={14} aria-hidden /> {doNextLabel}</span>
+              </button>
+            )}
+            {onSwap && (
+              <button
+                type="button"
+                onClick={onSwap}
+                className="min-h-11 text-sm px-3 py-1.5 rounded-md border transition-colors"
+                style={{ borderColor: 'var(--color-border)', color: 'var(--color-text)' }}
+              >
+                <span className="inline-flex items-center gap-1.5"><ArrowLeftRight size={14} aria-hidden /> Swap</span>
               </button>
             )}
             {status === 'upcoming' && onDoToday && (
@@ -1398,8 +1414,6 @@ export default function GuildFeed() {
   const [selectedBlockId, setSelectedBlockId] = useState<string | null>(null);
   const [explanation, setExplanation] = useState<string | null>(null);
   const [loadingExplanation, setLoadingExplanation] = useState(false);
-  const [draggingId, setDraggingId] = useState<string | null>(null);
-  const [dragOverId, setDragOverId] = useState<string | null>(null);
 
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 1000);
@@ -1747,8 +1761,8 @@ export default function GuildFeed() {
   }, [selectedBusy, removeBusy, pushToast]);
   const selectedStatus = selectedBlock ? statusOf(selectedBlock) : 'upcoming';
 
-  // One place earlier or later in the day's order: what a drag does, for a
-  // finger (touch screens don't drag rows) and for the keyboard.
+  // One place earlier or later in the day's order: what a drag does, for
+  // anyone who would rather not drag.
   const movable = useMemo(
     () => dayBlocks.filter((b) => b.type === 'work' && !b.locked && statusOf(b) === 'upcoming'),
     [dayBlocks, statusOf],
@@ -1902,22 +1916,13 @@ export default function GuildFeed() {
     [notToday, bringBack, markQuestStatus, pushToast, planDays, workDays],
   );
 
-  const handleDrop = useCallback(
-    (targetId: string) => {
-      if (!draggingId || draggingId === targetId) return;
-      const a = schedule.find((b) => b.id === draggingId);
-      const b = schedule.find((bb) => bb.id === targetId);
-      if (!a || !b) return;
-      if (a.type !== 'work' || b.type !== 'work') return;
-      // Dropped on a quest further down, it goes after it; further up, before it.
-      // The planner then lays the day out again in that order.
-      const down = new Date(a.start).getTime() < new Date(b.start).getTime();
-      applyEdit(down ? { kind: 'reorder_block', blockId: a.id, afterId: b.id } : { kind: 'reorder_block', blockId: a.id, beforeId: b.id });
-      setDraggingId(null);
-      setDragOverId(null);
-    },
-    [draggingId, schedule, applyEdit],
+  // Rearranged by hand: a drag, the handle's arrow keys, or a swap.
+  const titleOf = useCallback(
+    (b: ScheduleBlock) => blockTitle((b.taskId ? questById[b.taskId] ?? null : null) as PlanQuest | null, 'This block'),
+    [questById],
   );
+  const { listRef, cardRef, drag, where, begin, isDragClick, step, landedId, swapping, openSwap, closeSwap, swap } = usePlanMoves({ blocks: dayBlocks, statusOf, titleOf });
+  const dragged = drag ? dayBlocks.find((b) => b.id === drag.id) : undefined;
 
   // No plan, no trace (set while rendering, so it clears in the same paint).
   if (schedule.length === 0 && energyTrace.length > 0) setEnergyTrace([]);
@@ -2292,10 +2297,11 @@ export default function GuildFeed() {
                 >
                   <span>Time</span>
                   <span>Quest</span>
-                  <span>Status</span>
+                  <span className={HEAD_NO_TOOLS_CLASS}>Status</span>
                 </div>
                 <div
-                  className="flex flex-col overflow-hidden rounded-b-(--radius-card) bg-(--color-border)"
+                  ref={listRef}
+                  className="relative flex flex-col overflow-hidden rounded-b-(--radius-card) bg-(--color-border)"
                   style={{ gap: 1 }}
                 >
                   <AnimatePresence initial={false}>
@@ -2307,56 +2313,52 @@ export default function GuildFeed() {
                       const restOf = isRestOf(quest as PlanQuest | null);
                       // A merged row is Missed (loud) when any of its pieces is one "Fit them back in" counts.
                       const outcome = boardOutcome(block, restOf ? null : quest, now, outcomeOpts, rowIds(block).some((id) => missedIds.has(id)) ? new Set([block.id]) : missedIds);
+                      const hasTools = block.type === 'work' || block.type === 'fixed';
                       return (
-                        <div key={block.id}>
+                        <Fragment key={block.id}>
                           {renderNow && <NowMarker time={now} />}
-                          {isMealRow(block) ? (
-                            <MealTile block={block} status={status} />
-                          ) : isFixedTime(block) ? (
-                            <BusyTile
-                              block={block}
-                              status={status}
-                              isSelected={selectedBlockId === block.id}
-                              onSelect={() => setSelectedBlockId(selectedBlockId === block.id ? null : block.id)}
-                            />
-                          ) : isBreak && block.type === 'break' && block.durationMin >= BREAK_SLOT_MIN ? (
-                            <BreakTile block={block} status={status} />
-                          ) : isBreak ? (
-                            <BreakLine block={block} />
-                          ) : (
-                            <BlockTile
-                              block={block}
-                              quest={quest}
-                              status={status}
-                              now={now}
-                              isSelected={selectedBlockId === block.id}
-                              onSelect={() => setSelectedBlockId(selectedBlockId === block.id ? null : block.id)}
-                              onQuickDelete={() => handleDelete(block.id)}
-                              board={rowStatus(block, quest?.deadline, now, outcome, nextId, onNow.has(block.id))}
-                              onTick={quest && block.type === 'work' && !restOf && quest.status !== 'COMPLETE' ? () => handleDone(quest) : undefined}
-                              timer={timerActive}
-                              workedMin={outcome === 'worked' && Math.round(block.workedMin ?? 0) > 0 ? Math.round(block.workedMin ?? 0) : null}
-                              draggable={block.type === 'work' && status === 'upcoming' && !block.locked}
-                              isDragging={draggingId === block.id}
-                              isDragOver={dragOverId === block.id && draggingId !== block.id}
-                              onDragStart={(e) => {
-                                setDraggingId(block.id);
-                                e.dataTransfer.effectAllowed = 'move';
-                                e.dataTransfer.setData('text/plain', block.id);
-                              }}
-                              onDragEnd={() => { setDraggingId(null); setDragOverId(null); }}
-                              onDragOver={(e) => {
-                                if (draggingId && block.type === 'work' && status !== 'past' && draggingId !== block.id) {
-                                  e.preventDefault();
-                                  e.dataTransfer.dropEffect = 'move';
-                                  if (dragOverId !== block.id) setDragOverId(block.id);
-                                }
-                              }}
-                              onDragLeave={() => { if (dragOverId === block.id) setDragOverId(null); }}
-                              onDrop={(e) => { e.preventDefault(); handleDrop(block.id); }}
-                            />
-                          )}
-                        </div>
+                          <div
+                            data-plan-row={block.id}
+                            data-plan-kind={block.type}
+                            data-plan-begun={status !== 'upcoming'}
+                            className={hasTools ? undefined : ROW_NO_TOOLS_CLASS}
+                            style={rowSlide(drag, block.id)}
+                          >
+                            {isMealRow(block) ? (
+                              <MealTile block={block} status={status} />
+                            ) : isFixedTime(block) ? (
+                              <BusyTile
+                                block={block}
+                                status={status}
+                                isSelected={selectedBlockId === block.id}
+                                onSelect={() => setSelectedBlockId(selectedBlockId === block.id ? null : block.id)}
+                              />
+                            ) : isBreak && block.type === 'break' && block.durationMin >= BREAK_SLOT_MIN ? (
+                              <BreakTile block={block} status={status} />
+                            ) : isBreak ? (
+                              <BreakLine block={block} />
+                            ) : (
+                              <BlockTile
+                                block={block}
+                                quest={quest}
+                                status={status}
+                                now={now}
+                                isSelected={selectedBlockId === block.id}
+                                onSelect={() => { if (!isDragClick()) setSelectedBlockId(selectedBlockId === block.id ? null : block.id); }}
+                                onQuickDelete={() => handleDelete(block.id)}
+                                board={rowStatus(block, quest?.deadline, now, outcome, nextId, onNow.has(block.id))}
+                                onTick={quest && block.type === 'work' && !restOf && quest.status !== 'COMPLETE' ? () => handleDone(quest) : undefined}
+                                timer={timerActive}
+                                workedMin={outcome === 'worked' && Math.round(block.workedMin ?? 0) > 0 ? Math.round(block.workedMin ?? 0) : null}
+                                dropSlot={drag?.id === block.id ? <DropSlot where={where} settling={drag.settling} /> : undefined}
+                                isLanded={landedId === block.id}
+                                onGrab={canDrag(block, status) ? (e, handle) => begin(e, block.id, handle) : undefined}
+                                onStep={(dir) => void step(block.id, dir)}
+                                onSwap={block.type === 'work' && status !== 'past' && quest?.status !== 'COMPLETE' ? () => openSwap(block) : undefined}
+                              />
+                            )}
+                          </div>
+                        </Fragment>
                       );
                     })}
                     {nowMarkerIdx === boardRows.length && <NowMarker time={now} />}
@@ -2476,6 +2478,11 @@ export default function GuildFeed() {
                 : undefined
             }
             onPin={() => void handlePin(selectedBlock)}
+            onSwap={
+              selectedBlock.type === 'work' && selectedStatus !== 'past' && selectedQuest?.status !== 'COMPLETE'
+                ? () => { setSelectedBlockId(null); openSwap(selectedBlock); }
+                : undefined
+            }
             onMove={selectedAt >= 0 ? moveSelected : undefined}
             onDoNext={doNext}
             doNextLabel={doNextLabel}
@@ -2497,6 +2504,29 @@ export default function GuildFeed() {
                 ? { repeats: repeatsText(selectedBusy), onRemove: () => void removeSelectedBusy(), removing: removingBusy }
                 : null
             }
+          />
+        )}
+      </AnimatePresence>
+
+      {/* A block in hand, and the sheet that swaps one for another quest. */}
+      <DragCard
+        drag={drag}
+        cardRef={cardRef}
+        title={dragged ? titleOf(dragged) : ''}
+        where={where}
+        minutes={dragged?.durationMin ?? 0}
+        hue={dragged ? blockColor(dragged, (dragged.taskId ? questById[dragged.taskId] : null) ?? null) : FIXED_COLOR}
+      />
+      <AnimatePresence>
+        {swapping && (
+          <SwapSheet
+            key={swapping.id}
+            block={swapping}
+            title={titleOf(swapping)}
+            category={swapping.taskId ? questById[swapping.taskId]?.category : null}
+            hueOf={(c) => CATEGORY_COLOR[c ?? 'deep_work'] ?? CATEGORY_COLOR.deep_work!}
+            onSwap={(option) => swap(swapping, option)}
+            onClose={closeSwap}
           />
         )}
       </AnimatePresence>

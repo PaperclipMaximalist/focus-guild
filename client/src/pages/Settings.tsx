@@ -572,7 +572,7 @@ function ExperienceSection() {
       <LinePicker />
       <Toggle
         label="Scenery"
-        hint={`The window on Today, the object in the sidebar and the specks drifting behind the page. ${line.windowHint} Off removes all of it and its motion.`}
+        hint={`The window on Today, the object in the sidebar and what drifts behind the page, plus cards that lift, lean and float up. ${line.windowHint} Off removes all of it and its motion.`}
         on={scene}
         onChange={(v) => { setSceneEnabled(v); setScene(v); }}
       />
