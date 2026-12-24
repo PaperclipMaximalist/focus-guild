@@ -68,6 +68,7 @@ import {
   type SaveState,
 } from './settingsForm';
 import { PAGES } from '../lib/names';
+import { TourRow } from '../tour/TourRow';
 import { WEEK } from '../store/useBusyStore';
 
 // Clerk is mounted only on the website, and only with a key (main.tsx). Its
@@ -474,6 +475,8 @@ export default function Settings() {
 
       {/* Experience (client-side, saved instantly to this device) */}
       <ExperienceSection />
+
+      <TourRow />
 
       {/* Set up once and left alone, so it sits last and stays quiet. */}
       <Link

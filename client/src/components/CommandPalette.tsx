@@ -32,8 +32,10 @@ import { openQuestSheet } from './questSheet';
 import { HOUR_LOG_DETAIL, hourLogEntries, openSteps, parentsWithOpenSteps, stepDetail, type StepEntry } from './paletteIndex';
 import { requestHourLog } from './hourLogOpen';
 import { PAGE_ICONS } from './pageIcons';
+import { useUserStore } from '../store/useUserStore';
+import { useTourStore } from '../tour/useTourStore';
 import type { PageKey } from './navModel';
-import { ArrowDownUp, Bot, CircleCheck, ListTree, NotebookPen, Dices, Palette, Plus, Repeat, Search, SlidersHorizontal, Sparkles, Swords, Volume2 } from 'lucide-react';
+import { ArrowDownUp, Bot, CircleCheck, Compass, ListTree, NotebookPen, Dices, Palette, Plus, Repeat, Search, SlidersHorizontal, Sparkles, Swords, Volume2 } from 'lucide-react';
 
 interface Command {
   id: string;
@@ -158,6 +160,13 @@ export function CommandPalette() {
       { id: 'tracker-presets', label: `${PAGES.expeditions.label}: presets`, icon: SlidersHorizontal, keywords: 'domains status labels review', run: go('/tracker/presets') },
       { id: 'tracker-markdown', label: `${PAGES.expeditions.label}: export and import`, icon: ArrowDownUp, keywords: 'markdown download backup', run: go('/tracker/markdown') },
       { id: 'ai-bundle', label: 'Copy the AI bundle', detail: PAGES.records.label, icon: Sparkles, keywords: 'claude context export permafile', run: go(`${PAGES.records.path}?tab=bundle`) },
+      { id: 'tour', label: 'Take the tour again', icon: Compass, keywords: 'tutorial help guide start how',
+        run: () => {
+          const userId = useUserStore.getState().user?.id;
+          if (!userId) return;
+          navigate(PAGES.today.path);
+          useTourStore.getState().restart(userId);
+        } },
       { id: 'toggle-sound', label: `${isSfxEnabled() ? 'Mute' : 'Turn on'} sound effects`, icon: Volume2, keywords: 'audio mute volume',
         run: () => setSfxEnabled(!isSfxEnabled()) },
       { id: 'toggle-mascot', label: `${useMascotStore.getState().enabled ? 'Hide' : 'Show'} Tock`, icon: Bot, keywords: 'mascot tock robot courier pep talk',
