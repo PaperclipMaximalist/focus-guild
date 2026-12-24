@@ -37,6 +37,20 @@ against a throwaway database" at the end.
 4. Must: nothing on the first screen is an error, a zero-filled dashboard
    or a red mark.
 
+### 1b. The first-open tour (all)
+1. Open the app signed in on an account with nothing on it. Must: the tour
+   opens by itself over Today, once Today's lists have loaded.
+2. Go through it: jot two quests, pick energy and time, see the plan, finish
+   a two-minute quest. Must: the quests, the energy check, the plan and the XP
+   are all there on Today afterwards.
+3. Reload half way. Must: it carries on at the same step with the same list.
+4. Skip it (the button or Esc). Must: the notice offers Go back, it does not
+   return on a reload, and Today's own welcome guide is there instead.
+5. Pick "None today", or run it late in the evening. Must: the plan screen
+   names the day it shows, and never calls tomorrow today.
+6. Open an account that has quests or XP. Must: no tour. "Take the tour
+   again" in Settings opens it.
+
 ### 2. Jot a quest (Sam, Kai)
 1. Type "Call the dentist" in the quick-add box and press Enter.
 2. Must: the box is labelled (a screen reader names it), and pressing Enter

@@ -12,6 +12,10 @@ name: iOS sign-in, from the signed-in app
     label: The signed-in app is showing (Today's welcome guide)
     visible: "(?i)Welcome to the Guild"
     timeout: 120000
+# The first-open tour (src/tour) greets a new member with the same words; past it is Today.
+- tapOn:
+    label: Skip the first-open tour
+    text: "(?i)Skip the tour"
 - assertVisible:
     label: The tab bar is showing
     text: "(?i)Route"
