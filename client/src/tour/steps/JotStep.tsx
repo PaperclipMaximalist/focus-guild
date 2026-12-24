@@ -136,7 +136,7 @@ export function JotStep() {
       {jots.length > 0 ? (
         <ul className="panel rows mt-1 overflow-hidden" aria-label="What you have added">
           {jots.map((j) => (
-            <li key={j.id} className="animate-pop-in flex min-h-12 items-center gap-3 py-3 pl-3.5 pr-2">
+            <li key={j.id} className="tour-drop flex min-h-12 items-center gap-3 py-3 pl-3.5 pr-2">
               {j.kind === 'busy' ? (
                 <CalendarClock size={16} className="shrink-0 text-(--color-muted)" aria-hidden />
               ) : (
@@ -160,7 +160,7 @@ export function JotStep() {
         <div className="mt-4">
           <p className="text-[13px] text-(--color-muted)">Mind gone blank? Tap one and make it yours.</p>
           <div className="mt-2 flex flex-wrap gap-2">
-            {starters.map((s) => (
+            {starters.map((s, i) => (
               <button
                 key={s}
                 type="button"
@@ -168,7 +168,8 @@ export function JotStep() {
                   setText(s);
                   input.current?.focus({ preventScroll: true });
                 }}
-                className="min-h-10 rounded-md border border-(--color-border-strong) px-3 text-left text-[13px] transition-colors hover:bg-(--color-surface2) max-lg:min-h-11"
+                className="tour-rise min-h-10 rounded-md border border-(--color-border-strong) bg-(--color-surface) px-3 text-left text-[13px] transition-colors hover:bg-(--color-surface2) max-lg:min-h-11"
+                style={{ animationDelay: `${200 + i * 70}ms` }}
               >
                 {s}
               </button>
@@ -178,7 +179,7 @@ export function JotStep() {
       )}
 
       <div className="h-6 lg:hidden" />
-      <StepFoot back="hello" next={() => go('energy')} disabled={quests === 0 && already === 0} hint={hint} />
+      <StepFoot back="world" next={() => go('energy')} disabled={quests === 0 && already === 0} hint={hint} />
     </>
   );
 }

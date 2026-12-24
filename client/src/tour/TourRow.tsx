@@ -22,7 +22,7 @@ export function TourRow() {
       <Compass size={18} aria-hidden style={{ color: 'var(--color-muted)' }} />
       <span className="flex-1">
         <span className="block text-sm font-semibold" style={{ color: 'var(--color-text)' }}>Take the tour again</span>
-        <span className="block text-xs" style={{ color: 'var(--color-muted)' }}>Two minutes with Tock, using your own quests</span>
+        <span className="block text-xs" style={{ color: 'var(--color-muted)' }}>A few minutes, with your own quests, and every world to pick from</span>
       </span>
       <ChevronRight size={16} aria-hidden style={{ color: 'var(--color-muted)' }} />
     </button>

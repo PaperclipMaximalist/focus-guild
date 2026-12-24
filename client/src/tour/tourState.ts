@@ -10,11 +10,11 @@
  * account is no longer empty by then.
  */
 
-export const TOUR_STEPS = ['hello', 'jot', 'energy', 'plan', 'win', 'done'] as const;
+export const TOUR_STEPS = ['pitch', 'cost', 'hello', 'world', 'jot', 'energy', 'plan', 'win', 'done'] as const;
 export type TourStep = (typeof TOUR_STEPS)[number];
 
-/** The steps that are counted for the member: "2 of 4". Hello and the last screen are not work. */
-export const COUNTED_STEPS: readonly TourStep[] = ['jot', 'energy', 'plan', 'win'];
+/** The steps that are counted for the member: "2 of 5". The pitch before them and the last screen are not work. */
+export const COUNTED_STEPS: readonly TourStep[] = ['world', 'jot', 'energy', 'plan', 'win'];
 
 /** Something the member jotted during the tour, as its list shows it. */
 export interface TourJot {
@@ -39,7 +39,7 @@ export interface TourRecord {
   tiny: TourTiny | null;
 }
 
-export const FRESH_TOUR: TourRecord = { done: false, step: 'hello', jots: [], tiny: null };
+export const FRESH_TOUR: TourRecord = { done: false, step: TOUR_STEPS[0], jots: [], tiny: null };
 
 type Store = Pick<Storage, 'getItem' | 'setItem'>;
 
@@ -58,7 +58,7 @@ export function readTour(userId: string, store: Store | null = device()): TourRe
   try {
     const raw = JSON.parse(store?.getItem(keyFor(userId)) ?? 'null') as Partial<TourRecord> | null;
     if (!raw || typeof raw !== 'object') return null;
-    const step = TOUR_STEPS.find((s) => s === raw.step) ?? 'hello';
+    const step = TOUR_STEPS.find((s) => s === raw.step) ?? TOUR_STEPS[0];
     return {
       done: raw.done === true,
       step,

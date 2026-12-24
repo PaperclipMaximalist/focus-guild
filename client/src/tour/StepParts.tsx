@@ -44,7 +44,7 @@ export function StepFoot({
 }) {
   const go = useTourStore((s) => s.go);
   return (
-    <div className="sticky bottom-0 mt-auto bg-(--color-bg) pb-4 pt-3 lg:static lg:mt-8 lg:p-0 edge:max-lg:pb-[calc(1rem+var(--safe-bottom))]">
+    <div className="sticky bottom-0 -mx-4 mt-auto bg-(--color-bg) px-4 pb-4 pt-3 sm:-mx-6 sm:px-6 lg:static lg:mx-0 lg:mt-8 lg:bg-transparent lg:p-0 edge:max-lg:pb-[calc(1rem+var(--safe-bottom))]">
       {hint && (
         <p id="tour-hint" className="mb-2 text-[13px] text-(--color-muted)">
           {hint}
@@ -64,7 +64,7 @@ export function StepFoot({
           aria-describedby={hint ? 'tour-hint' : undefined}
           className={`${quiet ? 'btn-quiet' : 'btn-primary'} min-h-11 px-5 max-lg:flex-1`}
         >
-          {nextLabel} {!busy && <ArrowRight size={16} aria-hidden />}
+          {nextLabel} {!busy && <ArrowRight size={16} aria-hidden className="shrink-0" />}
         </button>
       </div>
     </div>

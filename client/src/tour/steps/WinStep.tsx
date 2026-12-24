@@ -5,13 +5,13 @@
  * back if the member picks another or moves on without doing it.
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { Check, GlassWater, LampDesk, PersonStanding } from 'lucide-react';
-import type { TockPose } from '../../components/mascot/tockShapes';
 import { useCompleteQuest } from '../../lib/useCompleteQuest';
 import { errorText } from '../../lib/api';
 import { useQuestStore } from '../../store/useQuestStore';
 import { StepFoot, StepHeading } from '../StepParts';
+import type { GuidePose } from '../guide';
 import { useTourStore } from '../useTourStore';
 
 const TINY = [
@@ -23,8 +23,9 @@ const TINY_MIN = 2;
 /** Long enough to see the stamp land and the XP arrive before the last screen. */
 const SAVOUR_MS = 1700;
 const STAMP_MS = 900;
+const SPARKS = 10;
 
-export function WinStep({ onSeal }: { onSeal: (pose: TockPose | null) => void }) {
+export function WinStep({ onSeal }: { onSeal: (pose: GuidePose | null) => void }) {
   const go = useTourStore((s) => s.go);
   const tiny = useTourStore((s) => s.record.tiny);
   const setTiny = useTourStore((s) => s.setTiny);
@@ -64,7 +65,7 @@ export function WinStep({ onSeal }: { onSeal: (pose: TockPose | null) => void })
 
   const tick = async () => {
     if (!tiny || ticked) return;
-    // The tick fills and Tock stamps at the tap; the server catches up.
+    // The tick fills and the guide stamps at the tap; the server catches up.
     setTicked(true);
     onSeal('stamp');
     try {
@@ -102,8 +103,15 @@ export function WinStep({ onSeal }: { onSeal: (pose: TockPose | null) => void })
               onClick={() => void tick()}
               aria-label={`Complete ${current.title}`}
               aria-pressed={ticked}
-              className="grid h-14 w-14 shrink-0 place-items-center"
+              className="relative grid h-14 w-14 shrink-0 place-items-center"
             >
+              {ticked && (
+                <span className="tour-burst" aria-hidden>
+                  {Array.from({ length: SPARKS }, (_, i) => (
+                    <i key={i} style={{ '--turn': `${(360 / SPARKS) * i}deg` } as CSSProperties} />
+                  ))}
+                </span>
+              )}
               <span
                 className={`quest-check grid h-10 w-10 place-items-center rounded-full border-2 transition-colors ${ticked ? 'is-done' : ''}`}
                 style={
@@ -128,8 +136,8 @@ export function WinStep({ onSeal }: { onSeal: (pose: TockPose | null) => void })
         </div>
       ) : (
         <ul className="panel rows mt-6 overflow-hidden">
-          {TINY.map(({ title, Icon }) => (
-            <li key={title}>
+          {TINY.map(({ title, Icon }, i) => (
+            <li key={title} className="tour-rise" style={{ animationDelay: `${120 + i * 90}ms` }}>
               <button
                 type="button"
                 onClick={() => void pick(title)}

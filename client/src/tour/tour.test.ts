@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import type { ScheduleBlock } from '../lib/api';
 import { FRESH_TOUR, isNewcomer, opensByItself, readTour, writeTour } from './tourState';
 import { loseTime, minutesToLose, planPreview } from './tourPlan';
+import { runsTo, spanText, TIME_FACTS, wakingDays } from './pitch';
+import { worldsOf } from './worlds';
+import type { Line } from '../lines/types';
 
 const memory = () => {
   const kept: Record<string, string> = {};
@@ -100,5 +103,38 @@ describe('loseTime (the pretend slip)', () => {
   it('loses less of a short day', () => {
     expect(minutesToLose(rows, at(24, 17))).toBe(30);
     expect(minutesToLose(rows, at(24, 16, 30))).toBe(15);
+  });
+});
+
+describe('what the opening says about time', () => {
+  it('counts up to the number its source gives', () => {
+    expect(TIME_FACTS.map((f) => f.at(1))).toEqual(['8h 15m', '47 sec', '25 min', '33%+']);
+    expect(TIME_FACTS.map((f) => f.at(0))).toEqual(['0h 00m', '0 sec', '0 min', '0%+']);
+    for (const f of TIME_FACTS) expect(f.source.url).toMatch(/^https:/);
+  });
+  it('turns minutes a day into waking days a year', () => {
+    expect(wakingDays(0)).toBe(0);
+    expect(wakingDays(30)).toBe(11);
+    expect(wakingDays(120)).toBe(46);
+    // Every waking minute is every day.
+    expect(wakingDays(16 * 60)).toBe(365);
+  });
+  it('says the date those days run to', () => {
+    expect(runsTo(31)).toBe('January 31');
+    expect(runsTo(46)).toBe('February 15');
+    expect(runsTo(365)).toBe('December 31');
+  });
+  it('writes a length the way the app does', () => {
+    expect([0, 45, 60, 90].map(spanText)).toEqual(['0m', '45m', '1h', '1h 30m']);
+  });
+});
+
+describe('the worlds on offer', () => {
+  const line = (id: string, order: number) => ({ id, order, name: `${id} line`, journey: `${id} journey` }) as Line;
+  it('has a mood for each, and still offers one it has no words for', () => {
+    const worlds = worldsOf([line('night', 0), line('brandnew', 9), line('spire', 5)]);
+    expect(worlds.map((w) => w.id)).toEqual(['spire', 'night', 'brandnew']);
+    expect(worlds[1]).toMatchObject({ mood: 'Quiet', name: 'night line' });
+    expect(worlds[2]).toMatchObject({ mood: 'brandnew line', feel: 'brandnew journey' });
   });
 });

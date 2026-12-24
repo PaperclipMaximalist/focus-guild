@@ -1,19 +1,22 @@
+import { PileToPlan } from '../PileToPlan';
 import { StepFoot, StepHeading } from '../StepParts';
+import { GUIDE_NAME, GUIDE_ROLE } from '../guide';
 import { useTourStore } from '../useTourStore';
 
+/** The turn: from what it costs to what to do about it, and who will help. */
 export function HelloStep() {
   const go = useTourStore((s) => s.go);
   return (
     <>
-      <StepHeading title="Welcome to the Guild">
-        I’m Tock, the guild’s courier. Give me the pile in your head and I’ll hand it back as a day: one thing at a
-        time, in an order that fits your time and energy.
+      <StepHeading title="It isn’t laziness. It’s a pile with no order.">
+        I’m {GUIDE_NAME}, {GUIDE_ROLE}. Hand me the pile and I’ll hand back a day, with one clear thing to do now. In studies,
+        once something unfinished had a specific plan, it stopped taking up room in people’s heads.
       </StepHeading>
-      <p className="mt-3 max-w-[34rem] text-[15px] leading-relaxed text-(--color-muted)">
-        Let’s do it for real, with your own things. It takes about two minutes, and you leave with a plan.
-      </p>
-      <div className="h-6 lg:hidden" />
-      <StepFoot next={() => go('jot')} nextLabel="Let’s go" />
+      <div className="mt-5">
+        <PileToPlan />
+      </div>
+      <div className="h-4 lg:hidden" />
+      <StepFoot back="cost" next={() => go('world')} nextLabel="Get my day together" />
     </>
   );
 }

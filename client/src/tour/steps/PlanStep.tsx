@@ -15,7 +15,6 @@ import { loseTime, minutesToLose, planPreview } from '../tourPlan';
 import { useTourStore } from '../useTourStore';
 
 const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-const EASE = [0.22, 1, 0.36, 1] as const;
 
 export function PlanStep() {
   const go = useTourStore((s) => s.go);
@@ -81,9 +80,10 @@ export function PlanStep() {
           return (
             <motion.li
               key={row.id}
-              initial={{ opacity: 0, y: 14 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.28, delay: 0.12 + i * 0.13, ease: EASE }}
+              // Off the pile and into its place, the way the example did it.
+              initial={{ opacity: 0, x: i % 2 ? 44 : -44, y: 60, rotate: i % 2 ? 7 : -7, scale: 0.92 }}
+              animate={{ opacity: 1, x: 0, y: 0, rotate: 0, scale: 1 }}
+              transition={{ type: 'spring', stiffness: 190, damping: 20, delay: 0.15 + i * 0.13 }}
               className="flex min-h-14 items-center gap-3.5 px-3.5 py-3"
             >
               <span

@@ -1,14 +1,18 @@
 /**
- * The first-open tour: Tock walks a new member from a full head to a real
- * plan and a first finished quest, in about two minutes.
+ * The first-open tour: from "where does the time go?" to a real plan and a
+ * first finished quest, in a few minutes. Why it is built the way it is:
+ * docs/FIRST_OPEN_TOUR.md.
  *
- * It is done, not read. What is jotted becomes the member's own quests, the
+ * After the pitch it is done, not read. What is jotted becomes the member's own quests, the
  * energy check is today's energy check, the plan is the planner's, and the
  * XP at the end is earned. So whoever finishes it is already set up, and
  * nothing has to be cleaned away. The one pretend thing, "Pretend I lost 30
  * minutes", says so and touches nothing.
  *
- *   hello   who Tock is, and what the Guild does
+ *   pitch   where time goes, in four published numbers
+ *   cost    what that is for this member, on their own number
+ *   hello   the way out: a pile becomes a day, and who does it
+ *   world   which look to focus in, by feel
  *   jot     get it out of your head, one line each
  *   energy  how much is in the tank, and how much time there is
  *   plan    the day in order, and what happens when it slips
@@ -26,29 +30,33 @@ import { useDialog } from '../lib/useDialog';
 import { useMascotStore } from '../store/useMascotStore';
 import { useQuestStore } from '../store/useQuestStore';
 import { useToastStore } from '../components/toastStore';
-import { isSceneEnabled } from '../lib/scene';
-import { SceneWindow } from '../lines/SceneWindow';
+import { allLines } from '../lines/current';
+import { Backdrop } from '../lines/Dressing';
 import { PAGES } from '../lib/names';
-import { Tock } from '../components/mascot/Tock';
-import type { TockFace, TockPose } from '../components/mascot/tockShapes';
+import { Guide, type GuideFace, type GuidePose } from './guide';
 import { COUNTED_STEPS, type TourStep } from './tourState';
 import { useTourStore } from './useTourStore';
+import { CostStep } from './steps/CostStep';
 import { DoneStep } from './steps/DoneStep';
 import { EnergyStep } from './steps/EnergyStep';
 import { HelloStep } from './steps/HelloStep';
 import { JotStep } from './steps/JotStep';
+import { PitchStep } from './steps/PitchStep';
 import { PlanStep } from './steps/PlanStep';
 import { WinStep } from './steps/WinStep';
-
-/** The ears stay off on the main page (Alex's call), so here too. Spread, so the tour does not care whether Tock still has any. */
-const NO_EARS = { ears: false };
+import { WorldStep } from './steps/WorldStep';
+import './tour.css';
 
 interface Mood {
-  face: TockFace;
-  pose?: TockPose;
+  face: GuideFace;
+  pose?: GuidePose;
 }
 
-const MOOD: Record<TourStep, Mood> = {
+/** How the guide stands on each screen. The pitch and the worlds have the screen to themselves. */
+const MOOD: Record<TourStep, Mood | null> = {
+  pitch: null,
+  cost: null,
+  world: null,
   hello: { face: 'happy' },
   jot: { face: 'idle' },
   energy: { face: 'idle' },
@@ -81,9 +89,10 @@ function Progress({ step }: { step: TourStep }) {
 export default function Tour() {
   const step = useTourStore((s) => s.record.step);
   const finish = useTourStore((s) => s.finish);
+  const forward = useTourStore((s) => s.forward);
   const mascotOn = useMascotStore((s) => s.enabled);
-  // The win step's tick makes Tock stamp, then cheer.
-  const [sealed, setSealed] = useState<TockPose | null>(null);
+  // The win step's tick makes the guide stamp, then cheer.
+  const [sealed, setSealed] = useState<GuidePose | null>(null);
 
   /** Off the screen, with the two-minute quest taken back if it was picked and never done. */
   const leave = () => {
@@ -114,11 +123,14 @@ export default function Tour() {
   useEffect(() => {
     box.current?.scrollTo({ top: 0 });
   }, [step, box]);
+  // The worlds are fetched while the screen before them is read, so they are there to be picked from.
+  useEffect(() => {
+    if (step === 'hello') void allLines();
+  }, [step]);
 
-  const mood = MOOD[step];
-  const tock = (size: number) => (
-    <Tock size={size} face={sealed ? 'delighted' : mood.face} pose={sealed ?? mood.pose ?? 'hero'} wave={step === 'hello'} {...NO_EARS} />
-  );
+  const mood = mascotOn ? MOOD[step] : null;
+  const guide = (size: number) =>
+    mood && <Guide size={size} face={sealed ? 'delighted' : mood.face} pose={sealed ?? mood.pose ?? 'hero'} wave={step === 'hello'} />;
 
   return (
     <div
@@ -127,9 +139,11 @@ export default function Tour() {
       aria-modal="true"
       aria-labelledby="tour-title"
       tabIndex={-1}
-      className="fixed inset-0 z-[190] overflow-y-auto overscroll-contain bg-(--color-bg)"
-      style={{ outline: 'none' }}
+      className="fixed inset-0 z-[190] overflow-y-auto overflow-x-hidden overscroll-contain bg-(--color-bg)"
+      // Its own stack, so the world's backdrop lies on this ground and under these words.
+      style={{ outline: 'none', isolation: 'isolate' }}
     >
+      <Backdrop />
       <div className="mx-auto flex min-h-full w-full max-w-[60rem] flex-col px-4 pt-3 sm:px-6 lg:pt-6 edge:pt-[calc(0.75rem+var(--safe-top))]">
         <div className="flex min-h-11 items-center gap-3">
           <Progress step={step} />
@@ -140,30 +154,29 @@ export default function Tour() {
           )}
         </div>
 
-        {/* The view from the guild's window: the first thing a new member sees of this place. */}
-        {step === 'hello' && isSceneEnabled() && (
-          <div className="mt-2" aria-hidden>
-            <SceneWindow />
-          </div>
-        )}
-
-        <div className="flex flex-1 flex-col lg:my-auto lg:grid lg:flex-none lg:grid-cols-[232px_minmax(0,1fr)] lg:items-center lg:gap-12 lg:py-8">
-          {mascotOn && (
+        <div
+          className={`flex flex-1 flex-col lg:my-auto lg:flex-none lg:py-8 ${
+            mood ? 'lg:grid lg:grid-cols-[232px_minmax(0,1fr)] lg:items-center lg:gap-12' : ''
+          }`}
+        >
+          {mood && (
             <>
-              <div className="hidden justify-center lg:flex">{tock(250)}</div>
-              <div className="flex justify-center pt-1 lg:hidden">
-                {tock(step === 'hello' ? 150 : step === 'done' ? 130 : 104)}
-              </div>
+              <div className="tour-rise hidden justify-center lg:flex">{guide(250)}</div>
+              <div className="tour-rise flex justify-center pt-1 lg:hidden">{guide(step === 'done' ? 130 : 104)}</div>
             </>
           )}
           <motion.div
             key={step}
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-            className={`flex min-w-0 flex-1 flex-col ${mascotOn ? '' : 'lg:col-span-2'}`}
+            // Each screen swings in from the side it lies on.
+            initial={{ opacity: 0, x: forward ? 56 : -56, rotateY: forward ? 9 : -9, transformPerspective: 1100 }}
+            animate={{ opacity: 1, x: 0, rotateY: 0, transformPerspective: 1100 }}
+            transition={{ duration: 0.36, ease: [0.22, 1, 0.36, 1] }}
+            className="flex min-w-0 flex-1 flex-col"
           >
+            {step === 'pitch' && <PitchStep />}
+            {step === 'cost' && <CostStep />}
             {step === 'hello' && <HelloStep />}
+            {step === 'world' && <WorldStep />}
             {step === 'jot' && <JotStep />}
             {step === 'energy' && <EnergyStep />}
             {step === 'plan' && <PlanStep />}

@@ -1,0 +1,98 @@
+/*
+ * The tour's own movement. Everything here is transform and opacity (the
+ * year's cells change colour), so it runs the same in every world, and the
+ * app's reduced-motion rule in index.css stills all of it. Colours are the
+ * line's tokens only: a new world needs nothing here.
+ */
+
+@keyframes tour-float {
+  0%, 100% { transform: translateY(0) rotate(-0.6deg); }
+  50% { transform: translateY(-9px) rotate(0.6deg); }
+}
+.tour-float { animation: tour-float 4.6s ease-in-out infinite; }
+
+/* A card turning over to its face. */
+@keyframes tour-flip {
+  from { transform: perspective(900px) rotateX(-82deg) translateY(-18px); opacity: 0; }
+  60% { opacity: 1; }
+  to { transform: none; opacity: 1; }
+}
+.tour-flip { animation: tour-flip 0.6s cubic-bezier(0.22, 1.2, 0.36, 1) both; transform-origin: 50% 0; }
+
+/* The small drawings over the four numbers. */
+.tour-motif { display: block; width: 100%; max-width: 9rem; height: auto; overflow: visible; }
+.tour-hour { fill: var(--color-border-strong); }
+.tour-hour.is-gone { animation: tour-spend 0.4s ease-out both; }
+@keyframes tour-spend { from { fill: var(--color-border-strong); } to { fill: var(--color-primary); } }
+.tour-tab { fill: var(--color-border-strong); animation: tour-hop 2.7s steps(1) infinite; }
+@keyframes tour-hop { 0% { fill: var(--color-primary); } 17%, 100% { fill: var(--color-border-strong); } }
+.tour-line { fill: none; stroke: var(--color-border-strong); stroke-width: 2.5; stroke-linecap: round; }
+.tour-line.is-lost { stroke: var(--color-primary); stroke-dasharray: 0.045 0.06; }
+.tour-dot { fill: var(--color-text); offset-path: path('M0 12H28C34 -4 42 26 50 10S62 24 68 12H96'); animation: tour-wander 5s ease-in-out infinite; }
+@keyframes tour-wander { 0% { offset-distance: 0%; } 18% { offset-distance: 22%; } 82% { offset-distance: 78%; } 100% { offset-distance: 100%; } }
+.tour-day { fill: var(--color-border-strong); }
+.tour-bite { fill: var(--color-primary); transform-origin: 0 0; animation: tour-grow 1.3s 1.4s cubic-bezier(0.22, 1, 0.36, 1) both; }
+@keyframes tour-grow { from { transform: scaleX(0); } }
+
+/* A year of days, a month to a row. */
+.tour-year { display: grid; grid-template-columns: 0.9rem repeat(31, minmax(0, 1fr)); gap: 2px; align-items: center; }
+.tour-year i, .tour-key { display: block; aspect-ratio: 1; border-radius: 1px; background: transparent; box-shadow: inset 0 0 0 1px var(--color-border-strong); transition: background-color 0.25s; }
+.tour-year i.is-lit { background: color-mix(in srgb, var(--color-text) 74%, var(--color-bg)); box-shadow: none; }
+.tour-year i.is-back, .tour-key { background: var(--color-green); box-shadow: none; animation: tour-breathe 1.8s ease-in-out infinite; }
+.tour-key { width: 0.8rem; margin-top: 0.2rem; flex-shrink: 0; }
+@keyframes tour-breathe { 50% { opacity: 0.45; } }
+
+/* A world to pick: a small picture that leans toward the pointer. */
+.tour-world {
+  --lift: 0px;
+  position: relative;
+  overflow: hidden;
+  text-align: left;
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  outline: 1px solid var(--color-border-strong);
+  transform: rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg)) translateY(var(--lift));
+  transition: transform 0.18s ease-out;
+  animation: tour-deal 0.5s cubic-bezier(0.22, 1.1, 0.36, 1) backwards;
+}
+@keyframes tour-deal { from { transform: rotateX(38deg) translateY(46px) scale(0.9); opacity: 0; } }
+@media (hover: hover) { .tour-world:hover { --lift: -4px; } }
+.tour-world:active { --lift: 2px; }
+/* A line of its own inside the picture's edge, so the focus ring stays free for the keyboard. */
+.tour-world.is-on::after { content: ''; position: absolute; inset: 0; border: 3px solid var(--color-primary); border-radius: inherit; }
+.tour-world.is-dice { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.5rem; min-height: 6rem; color: var(--color-muted); }
+@media (hover: hover) { .tour-world.is-dice:hover { color: var(--color-text); } }
+
+/* Changing worlds: the new one opens out from where it was tapped. */
+:root[data-tour-reveal]::view-transition-old(root) { animation: none; }
+:root[data-tour-reveal]::view-transition-new(root) { animation: tour-open 0.65s cubic-bezier(0.5, 0, 0.2, 1) both; mix-blend-mode: normal; }
+:root[data-tour-reveal]::view-transition-image-pair(root) { isolation: auto; }
+@keyframes tour-open {
+  from { clip-path: circle(0 at var(--tour-x) var(--tour-y)); }
+  to { clip-path: circle(150vmax at var(--tour-x) var(--tour-y)); }
+}
+
+/* Something jotted, dropped onto the list. */
+@keyframes tour-drop {
+  from { transform: perspective(700px) translateY(-34px) rotateX(64deg) scale(1.04); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+.tour-drop { animation: tour-drop 0.42s cubic-bezier(0.22, 1.25, 0.36, 1) both; transform-origin: 50% 0; }
+
+/* Things that arrive one after another: set animation-delay on each. */
+@keyframes tour-rise { from { transform: translateY(18px); opacity: 0; } }
+.tour-rise { animation: tour-rise 0.42s cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+
+/* The time chosen, as half hours filling up. */
+.tour-slot { height: 0.6rem; flex: 1; border-radius: 1px; background: var(--color-border); transition: background-color 0.2s, transform 0.3s cubic-bezier(0.3, 1.8, 0.5, 1); transform: scaleY(0.6); }
+.tour-slot.is-full { background: var(--color-primary); transform: none; }
+
+/* The first quest ticked: rings and sparks out of the circle. */
+.tour-burst { position: absolute; inset: 0; pointer-events: none; }
+.tour-burst::before { content: ''; position: absolute; inset: 0; border-radius: 9999px; border: 3px solid var(--color-green); animation: tour-ring 0.8s ease-out both; }
+.tour-burst i { position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px; background: var(--color-primary); animation: tour-spark 0.85s cubic-bezier(0.1, 0.8, 0.3, 1) both; }
+@keyframes tour-ring { from { transform: scale(0.6); opacity: 1; } to { transform: scale(2.6); opacity: 0; } }
+@keyframes tour-spark {
+  from { transform: rotate(var(--turn)) translateX(8px) scale(1.2); opacity: 1; }
+  to { transform: rotate(var(--turn)) translateX(74px) rotate(180deg) scale(0.2); opacity: 0; }
+}

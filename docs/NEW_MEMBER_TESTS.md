@@ -39,16 +39,19 @@ against a throwaway database" at the end.
 
 ### 1b. The first-open tour (all)
 1. Open the app signed in on an account with nothing on it. Must: the tour
-   opens by itself over Today, once Today's lists have loaded.
-2. Go through it: jot two quests, pick energy and time, see the plan, finish
+   opens by itself over Today, once Today's lists have loaded, on "Where does
+   the time go?" with four numbers and their sources.
+2. Move the slider. Must: the days, the date and the year of squares agree.
+   Pick another world. Must: the whole screen changes, and the app keeps it.
+3. Go through the rest: jot two quests, pick energy and time, see the plan, finish
    a two-minute quest. Must: the quests, the energy check, the plan and the XP
    are all there on Today afterwards.
-3. Reload half way. Must: it carries on at the same step with the same list.
-4. Skip it (the button or Esc). Must: the notice offers Go back, it does not
+4. Reload half way. Must: it carries on at the same step with the same list.
+5. Skip it (the button or Esc). Must: the notice offers Go back, it does not
    return on a reload, and Today's own welcome guide is there instead.
-5. Pick "None today", or run it late in the evening. Must: the plan screen
+6. Pick "None today", or run it late in the evening. Must: the plan screen
    names the day it shows, and never calls tomorrow today.
-6. Open an account that has quests or XP. Must: no tour. "Take the tour
+7. Open an account that has quests or XP. Must: no tour. "Take the tour
    again" in Settings opens it.
 
 ### 2. Jot a quest (Sam, Kai)

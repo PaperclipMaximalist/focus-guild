@@ -22,11 +22,14 @@ const TIMES = [
   { minutes: 0, label: 'None today' },
 ] as const;
 
+/** Half hours drawn under the times; the longest choice fills them all. */
+const SLOTS = 8;
+
 const choice = (on: boolean) =>
-  `min-h-11 rounded-lg border text-sm transition-colors ${
+  `min-h-11 rounded-lg border text-sm transition active:scale-95 ${
     on
-      ? 'border-(--color-primary) bg-(--color-primary)/15 font-semibold text-(--color-text)'
-      : 'border-(--color-border-strong) text-(--color-muted) hover:text-(--color-text)'
+      ? 'border-(--color-primary) bg-(--color-primary)/15 -translate-y-0.5 font-semibold text-(--color-text)'
+      : 'border-(--color-border-strong) bg-(--color-surface) text-(--color-muted) hover:text-(--color-text)'
   }`;
 
 export function EnergyStep() {
@@ -71,7 +74,7 @@ export function EnergyStep() {
             return (
               <button key={label} type="button" aria-pressed={energy === i + 1} onClick={() => setEnergy(i + 1)} className={`${choice(energy === i + 1)} px-1 py-3`}>
                 <span className="flex flex-col items-center gap-1">
-                  <Icon size={20} aria-hidden />
+                  <Icon key={String(energy === i + 1)} size={20} aria-hidden className={energy === i + 1 ? 'animate-pop-in text-(--color-primary)' : ''} />
                   {label}
                 </span>
               </button>
@@ -89,6 +92,11 @@ export function EnergyStep() {
             <button key={t.minutes} type="button" aria-pressed={minutes === t.minutes} onClick={() => setMinutes(t.minutes)} className={`${choice(minutes === t.minutes)} px-4`}>
               {t.label}
             </button>
+          ))}
+        </div>
+        <div className="mt-3 flex max-w-[24rem] gap-1" aria-hidden>
+          {Array.from({ length: SLOTS }, (_, i) => (
+            <span key={i} className={`tour-slot ${(minutes ?? 0) > i * 30 ? 'is-full' : ''}`} style={{ transitionDelay: `${i * 45}ms` }} />
           ))}
         </div>
         <p className="mt-2 text-[13px] text-(--color-muted)">
