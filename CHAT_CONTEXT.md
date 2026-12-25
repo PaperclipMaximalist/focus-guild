@@ -52,6 +52,9 @@ now, and cheers when you do it.
 ## Where things stand (December 2026)
 - Live as a website/PWA; the **iPhone app is built** and waits on Alex's steps for
   the App Store (Apple Developer account, public-page details, a real iPhone, submission).
+- **New accounts open on a tour** (December 24): it pitches the app with sourced
+  numbers on lost time, lets them pick a world by mood, and leaves them with a real
+  plan and a first finished quest.
 - Alex uses it every day, but **no one else has used it yet**. Simulation labs
   (thousands of simulated people) made it stable; they can't show whether real
   people keep using it.

@@ -96,6 +96,8 @@ export interface MountOptions<F extends Frame> {
   fps?: number;
   /** The most device pixels per CSS pixel worth paying for. */
   maxDpr?: number;
+  /** Paint at this size instead of the one it has on screen (a small picture of a scene composed for a large one). */
+  size?: { w: number; h: number };
   /** Draw one frame and stop, whatever the motion setting. */
   still?: boolean;
   /** Called once the loop is running (never for a still). */
@@ -138,9 +140,10 @@ export function mountLayers<F extends Frame>(o: MountOptions<F>): () => void {
 
   const layout = () => {
     const rect = canvas.getBoundingClientRect();
+    const { w, h } = o.size ?? { w: rect.width, h: rect.height };
     const dpr = Math.min(o.maxDpr ?? 2, window.devicePixelRatio || 1);
-    W = rect.width;
-    H = rect.height;
+    W = w;
+    H = h;
     canvas.width = Math.round(W * dpr);
     canvas.height = Math.round(H * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);

@@ -11,6 +11,13 @@ its README says how to change him); the app shows pictures of it. Same poses, fa
 rings and stamp as before; no ears anywhere. Three more robots in the same style
 (conductor, engineer, knight) are for the intro film. No server change, no migration.
 
+**Status 2026-12-24:** `main` gained the first-open tour for new accounts, at the
+owner's word ("afterwards just deploy it"): a pitch with sourced numbers, a pick
+of the seven worlds, and a set-up done with the member's own quests. Client
+only, no migration. `docs/FIRST_OPEN_TOUR.md`. Open: whether real new people
+finish it, a try on a real phone, and the mascot's new name and look
+(`client/src/tour/guide.tsx`).
+
 **Status 2026-12-05:** `main` moved again, at the owner's word ("you need to deploy
 the previous rounds of changes, with the new mascot and major bug fixes into the
 actual website first"). It is the branch `live-fix` (worktree
