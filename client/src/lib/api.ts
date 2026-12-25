@@ -548,6 +548,110 @@ export interface CompleteQuestResult {
   newMultiplier: number;
   totalXP: number;
   newlyUnlocked?: UnlockedAchievement[];
+  /** Part of xpAwarded: today's bounty, when this quest was the one picked for it. */
+  bounty?: number;
+  /** How the member's time call went, when they made one; its XP is part of xpAwarded. */
+  call?: TimeCallResult | null;
+  /** Stations of the journey this XP reached. */
+  arrived?: number[];
+}
+
+/** What the member said a quest would take, and what the timer says it took (server lib/timeCall.ts). */
+export interface TimeCall {
+  called: number;
+  actual: number;
+}
+export interface TimeCallResult extends TimeCall {
+  tier: 'dead-on' | 'close' | 'off';
+  xp: number;
+}
+export interface CallHabitDTO {
+  calls: number;
+  landed: number;
+  /** Actual over called, the middle one; null until there are five calls. */
+  ratio: number | null;
+}
+
+/** The railway line quests move the train along (server lib/journey.ts). 1 km is 1 XP. */
+export interface JourneyDTO {
+  startedAt: string;
+  km: number;
+  stops: Array<{ index: number; km: number; arrivedAt: string; quests: Array<{ title: string; xp: number }>; more: number }>;
+  next: { index: number; km: number; toGo: number; fromKm: number };
+  /** Open quests any one of which would reach the next station, shortest first. */
+  reach: Array<{ id: string; title: string; minutes: number; xp: number }>;
+  typicalXP: number | null;
+  totals: { finished: number; first: { title: string; at: string } | null };
+  calls: CallHabitDTO;
+}
+
+export interface BountyOfferDTO {
+  id: string;
+  title: string;
+  /** What it asks for: the whole quest, or the length of the sitting. */
+  minutes: number;
+  /** Too long for one day: `minutes` of focus on it claim the bounty, finished or not. */
+  sitting: boolean;
+  parentTitle: string | null;
+  why: string;
+}
+/** Paid when logged focus time brought a sitting's bounty home. */
+export interface SittingClaimDTO {
+  xp: number;
+  totalXP: number;
+  newStreak: number;
+  newMultiplier: number;
+  arrived: number[];
+}
+export interface BountyDTO {
+  state: 'open' | 'taken' | 'claimed' | 'empty';
+  xp: number;
+  /** `done`: minutes focused on a sitting so far. */
+  mark: (BountyOfferDTO & { done: number }) | null;
+  offers: BountyOfferDTO[];
+}
+
+/** What is in the way of a quest, and the small ways in (server lib/stuck.ts). */
+export type Blocker = 'boring' | 'big' | 'unclear' | 'worried' | 'tired';
+export type Way = 'pair' | 'race' | 'sliver' | 'first' | 'look' | 'rough' | 'five' | 'easier';
+export interface WayRecordDTO {
+  way: Way;
+  tried: number;
+  /** Times it got them going: five focused minutes or finishing it, within a day. */
+  worked: number;
+}
+export interface SmallQuestDTO {
+  id: string;
+  title: string;
+  minutes: number;
+}
+export interface StuckDTO {
+  /** Best first, by the member's own record. */
+  ways: Record<Blocker, WayRecordDTO[]>;
+  easier: SmallQuestDTO | null;
+}
+export interface CoachTodayDTO {
+  /** Whole days since anything was done here; 0 unless it is worth a welcome back. */
+  away: number;
+  small: SmallQuestDTO | null;
+  /** A paused streak: its days, the days still to go before it comes back, and whether today is counted already. */
+  repair: { was: number; toGo: number; today: boolean } | null;
+}
+export interface LetterDTO {
+  /** The Monday it starts on, YYYY-MM-DD. */
+  week: string;
+  finished: number;
+  moreThanLastWeek: number;
+  minutes: number;
+  days: number;
+  km: number;
+  stations: number[];
+  longWait: { title: string; days: number; putOff: number; finishedAt: number } | null;
+  noticed: {
+    hours: { from: number; to: number; count: number; of: number } | null;
+    way: (WayRecordDTO & { blocker: Blocker }) | null;
+    calls: CallHabitDTO | null;
+  };
 }
 
 /** A completion taken back (server lib/undoCompletion.ts): the quest and totals as they are again. */
@@ -590,6 +694,23 @@ export const api = {
         method: 'DELETE',
         body: JSON.stringify({ confirm: 'DELETE' }),
       }),
+  },
+  journey: {
+    get: () => request<JourneyDTO>('/journey'),
+    /** Today's bounty board: quests that keep being put off, and the one picked, if any. */
+    bounty: () => request<BountyDTO>('/journey/bounty'),
+    takeBounty: (questId: string) => request<BountyDTO>('/journey/bounty', { method: 'POST', body: JSON.stringify({ questId }) }),
+  },
+  coach: {
+    today: () => request<CoachTodayDTO>('/coach/today'),
+    repairStreak: () => request<{ totalXP: number; currentStreak: number; multiplier: number }>('/coach/streak', { method: 'POST' }),
+    letter: () => request<LetterDTO | null>('/coach/letter'),
+    stuck: (questId: string) => request<StuckDTO>(`/coach/quests/${questId}/stuck`),
+    pickWay: (questId: string, body: { blocker: Blocker; way: Way; first?: string; startId?: string }) =>
+      request<{ minutes: number }>(`/coach/quests/${questId}/stuck`, { method: 'POST', body: JSON.stringify(body) }),
+    note: (questId: string) => request<{ text: string; at: string } | null>(`/coach/quests/${questId}/note`),
+    leaveNote: (questId: string, text: string) =>
+      request<{ text: string; at: string } | null>(`/coach/quests/${questId}/note`, { method: 'PUT', body: JSON.stringify({ text }) }),
   },
   quests: {
     list: (clerkId = getCurrentClerkId()) =>
@@ -669,10 +790,10 @@ export const api = {
         QuestSchedulerHints & { parentQuestId?: string | null; openEnded?: boolean },
     ) => request<Quest>(`/quests/${id}`, { method: 'PATCH', body: JSON.stringify(fields) }),
     // `tz`: trophies like Night Owl are judged on the member's clock, not the server's.
-    complete: (id: string) =>
-      request<CompleteQuestResult>(`/quests/${id}/complete?tz=${tzOffset()}`, { method: 'POST' }),
-    completeDaily: (id: string) =>
-      request<CompleteQuestResult>(`/quests/${id}/complete-daily?tz=${tzOffset()}`, { method: 'POST' }),
+    complete: (id: string, call?: TimeCall) =>
+      request<CompleteQuestResult>(`/quests/${id}/complete?tz=${tzOffset()}`, { method: 'POST', ...(call ? { body: JSON.stringify({ call }) } : {}) }),
+    completeDaily: (id: string, call?: TimeCall) =>
+      request<CompleteQuestResult>(`/quests/${id}/complete-daily?tz=${tzOffset()}`, { method: 'POST', ...(call ? { body: JSON.stringify({ call }) } : {}) }),
     /** Take back a completion made in the last few minutes (a mis-tap). */
     uncomplete: (id: string) =>
       request<UncompleteQuestResult>(`/quests/${id}/uncomplete?tz=${tzOffset()}`, { method: 'POST' }),
@@ -682,7 +803,7 @@ export const api = {
     /** Log focused minutes against a quest (feeds progress and estimate calibration). */
     /** `idempotencyKey`: one per session (crypto.randomUUID()), so a retried send is not counted twice. */
     focus: (id: string, minutes: number, idempotencyKey?: string) =>
-      request<Quest>(`/quests/${id}/focus`, {
+      request<Quest & { bountyClaim?: SittingClaimDTO | null }>(`/quests/${id}/focus`, {
         method: 'POST',
         body: JSON.stringify(idempotencyKey ? { minutes, idempotencyKey } : { minutes }),
       }),

@@ -10,18 +10,18 @@ describe('navModel', () => {
   });
 
   it('More lists the rest, each with a line saying what it is for', () => {
-    expect(labels(MORE_ROWS)).toEqual(['Late quests', 'Expeditions', 'Journal', 'Trophies', 'Energy check', 'Settings', 'Advanced']);
+    expect(labels(MORE_ROWS)).toEqual(['Late quests', 'Journey', 'Expeditions', 'Journal', 'Trophies', 'Energy check', 'Settings', 'Advanced']);
     for (const k of MORE_ROWS) expect(rowLine(k)).not.toBe('');
   });
 
   it('the sidebar shows every page, grouped as on the phone', () => {
     expect(labels(SIDEBAR_MAIN)).toEqual(['Today', 'Plan', 'Quests', 'Progress']);
-    expect(labels(SIDEBAR_MORE)).toEqual(['Late quests', 'Expeditions', 'Journal', 'Trophies', 'Energy check', 'Settings', 'Advanced']);
+    expect(labels(SIDEBAR_MORE)).toEqual(['Late quests', 'Journey', 'Expeditions', 'Journal', 'Trophies', 'Energy check', 'Settings', 'Advanced']);
   });
 
   it('every address in the navigation is unchanged', () => {
     expect([...PHONE_TABS, ...MORE_ROWS].map((k) => PAGES[k].path)).toEqual([
-      '/', '/feed', '/quests', '/stats', '/more', '/rescue', '/tracker', '/chronicle', '/trophies', '/checkin', '/settings', '/advanced',
+      '/', '/feed', '/quests', '/stats', '/more', '/rescue', '/journey', '/tracker', '/chronicle', '/trophies', '/checkin', '/settings', '/advanced',
     ]);
   });
 

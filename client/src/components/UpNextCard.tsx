@@ -33,6 +33,7 @@ import {
   todayLists,
 } from '../pages/todayPlan';
 import { AddTimeNow } from './AddTimeNow';
+import { LeftOff } from '../coach/PickUpNote';
 import { PAGES, WORDS } from '../lib/names';
 import { CalendarClock, CalendarDays, ChevronRight, Play, Timer } from 'lucide-react';
 
@@ -158,6 +159,7 @@ export function UpNextCard({ hideWhenEmpty, quietWhenNoTime }: Props) {
           {/* Not rounded: Time available and the energy check show the same minutes (N4.8). */}
           You have {spellMinutes(minutesLeft)} left today{due ? ` · ${due}` : ''}
         </p>
+        {!!offer.actualMinutes && <LeftOff questId={offer.id} className="mt-2" />}
         <div className="mt-3.5 flex items-center gap-2">
           {timerActive?.questId === offer.id ? (
             <button type="button" onClick={showTimer} className="btn-primary max-lg:min-h-11">
@@ -281,6 +283,7 @@ export function UpNextCard({ hideWhenEmpty, quietWhenNoTime }: Props) {
         </p>
         <p className="mt-1.5 text-[17px] font-bold leading-snug">{quest.title}</p>
         <p className="tnum mt-0.5 text-[13px] text-(--color-muted)">{subtitle}</p>
+        {!!quest.actualMinutes && <LeftOff questId={quest.id} className="mt-2" />}
         {missedFor !== null && (
           <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5" role="status">
             <p className="min-w-0 flex-1 text-[13px] font-semibold" style={{ color: 'var(--color-gold)' }}>

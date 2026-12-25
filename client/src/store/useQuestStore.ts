@@ -10,6 +10,7 @@ import {
   type CompleteQuestResult,
   type QuestSchedulerHints,
   type UncompleteQuestResult,
+  type TimeCall,
 } from '../lib/api';
 import { planInputsChanged } from '../lib/planEvents';
 import { duckReact } from './useMascotStore';
@@ -75,8 +76,8 @@ interface QuestState {
     fields: Partial<Pick<Quest, 'title' | 'estimatedMinutes' | 'mentalLoad' | 'impact' | 'deadline' | 'tags'>> &
       QuestSchedulerHints & { parentQuestId?: string | null; openEnded?: boolean },
   ) => Promise<Quest>;
-  complete: (id: string) => Promise<CompleteQuestResult>;
-  completeDaily: (id: string) => Promise<CompleteQuestResult>;
+  complete: (id: string, call?: TimeCall) => Promise<CompleteQuestResult>;
+  completeDaily: (id: string, call?: TimeCall) => Promise<CompleteQuestResult>;
   /**
    * Take back a fresh completion (a mis-tap). The server reopens the steps it
    * closed, so the lists are reloaded rather than patched by hand.
@@ -331,12 +332,12 @@ export const useQuestStore = create<QuestState>((set, get) => {
       return quest;
     },
 
-    complete: async (id) => {
+    complete: async (id, call) => {
       // The seal plays at the tap, not after the server answers (round3 contract 5).
       window.dispatchEvent(new CustomEvent('fg:departed', { detail: { id } }));
       let result: CompleteQuestResult;
       try {
-        result = await api.quests.complete(id);
+        result = await api.quests.complete(id, call);
       } catch (err) {
         window.dispatchEvent(new CustomEvent('fg:departed-failed', { detail: { id } }));
         throw err;
@@ -366,8 +367,8 @@ export const useQuestStore = create<QuestState>((set, get) => {
       return result;
     },
 
-    completeDaily: async (id) => {
-      const result = await api.quests.completeDaily(id);
+    completeDaily: async (id, call) => {
+      const result = await api.quests.completeDaily(id, call);
       duckReact('questDone');
       // Flip doneToday locally so the row dims instantly.
       set({

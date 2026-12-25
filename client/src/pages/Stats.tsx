@@ -3,6 +3,7 @@ import { useUserStore } from '../store/useUserStore';
 import { useQuestStore } from '../store/useQuestStore';
 import { useAchievementsStore } from '../store/useAchievementsStore';
 import { ProgressLevel } from './ProgressLevel';
+import { LetterPanel } from '../coach/WeekLetter';
 import { StreakHeatmap } from '../components/StreakHeatmap';
 import { LEVELS } from '../lib/levels';
 import { api, type XPEventDTO } from '../lib/api';
@@ -164,6 +165,8 @@ export default function Stats() {
           </Link>
         </div>
       )}
+
+      <LetterPanel />
 
       {/* Headline stat row */}
       <div className="panel grid grid-cols-2 gap-y-4 py-4 sm:grid-cols-4">

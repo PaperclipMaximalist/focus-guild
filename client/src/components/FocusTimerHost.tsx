@@ -76,12 +76,12 @@ export function FocusTimerHost() {
     <FocusTimer
       open={screenOpen}
       onClose={hide}
-      onComplete={async (questId) => {
+      onComplete={async (questId, call) => {
         // The session says whether it is a round; the loaded list is the fallback for a session started before it did.
         const daily = useTimerStore.getState().active?.daily ?? recurring.some((q) => q.id === questId);
         // Asked before completing: a finished top-level quest leaves the open list.
         const step = isStepSession(questId);
-        await complete(questId, { daily, sub: 'Focus block complete' });
+        await complete(questId, { daily, sub: 'Focus block complete', call });
         // Pages that count finished quests (Progress) read the list, which may never have been loaded here.
         void useQuestStore.getState().loadCompleted();
         // A step is not in the quest list (GET /quests is top level), so finishing one leaves its parent's

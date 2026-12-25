@@ -50,6 +50,15 @@ export interface ActiveSession {
   pauseCount?: number;
   /** One random id per session, the base of its idempotency keys. Absent on sessions saved before it existed: made on first log. */
   sendKey?: string;
+  /** A sitting on a long quest, started as today's bounty: reaching `durationMin` claims it (journey/SittingRow.tsx). */
+  sitting?: boolean;
+  /**
+   * Started from "I'm stuck": what was agreed, in one line. `partial` when the
+   * deal is only a piece of the quest, so stopping at the end is the plan.
+   */
+  deal?: { line: string; partial: boolean };
+  /** How long the member said it would really take, in minutes (journey/TimeCallRow.tsx). */
+  called?: number;
 }
 
 /** A random id for a session: crypto.randomUUID() where there is one (every supported browser and the app). */
@@ -106,7 +115,9 @@ interface TimerState {
   open: boolean;
   show: () => void;
   hide: () => void;
-  start: (input: { questId: string; questTitle: string; durationMin: number; daily?: boolean }) => void;
+  start: (input: { questId: string; questTitle: string; durationMin: number; daily?: boolean; sitting?: boolean; deal?: ActiveSession['deal'] }) => void;
+  /** Call the session's time, or take the call back with null. */
+  callTime: (minutes: number | null) => void;
   pause: () => void;
   resume: () => void;
   stop: () => void;
@@ -176,6 +187,8 @@ export const useTimerStore = create<TimerState>((set, get) => ({
       questTitle: input.questTitle,
       durationMin: input.durationMin,
       daily: input.daily ?? false,
+      sitting: input.sitting ?? false,
+      deal: input.deal,
       startedAt: Date.now(),
       pausedAt: null,
       pausedTotalMs: 0,
@@ -186,6 +199,14 @@ export const useTimerStore = create<TimerState>((set, get) => ({
     saveToStorage(session);
     set({ active: session, open: true });
     scheduleEnd(session);
+  },
+
+  callTime: (minutes) => {
+    const s = get().active;
+    if (!s) return;
+    const next = { ...s, called: minutes ?? undefined };
+    saveToStorage(next);
+    set({ active: next });
   },
 
   pause: () => {

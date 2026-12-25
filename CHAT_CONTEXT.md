@@ -36,6 +36,12 @@ to-dos lowers that barrier and makes starting easy.
 - One-offs, routines, deadlines, multi-step quests and open-ended hour logging in one plan.
 - Gamification already built: quests, XP, streaks that pause instead of breaking,
   ranks, trophies, and Tock (a small courier robot who stamps finished quests).
+  Built 2026-12-24, on a branch and not live yet: a train journey that finished
+  quests move from station to station (postcards and one story), a bounty board
+  for quests that keep being put off, and calling how long a quest will take. On the
+  same branch, from research into motivation: a way in when you can't get started,
+  a one-line note for next time, a welcome back after days away with a paused
+  streak that can be earned back, and a weekly letter with a picture to share.
 - No-shame language: Quest not Task, Rescue not Overdue, Streak Paused not Failed.
   At most 5 quests on the default view.
 

@@ -6,6 +6,7 @@
  * ellipsis.
  */
 
+import { callText } from '../journey/journeyWords';
 import { achievementName } from './achievementCatalog';
 import { ApiRequestError, errorText, type CompleteQuestResult } from './api';
 
@@ -30,7 +31,7 @@ const xpOf = (n: number | undefined) => (n && n > 0 ? ` +${n} XP` : '');
 
 export function completionNotice(
   result: Pick<CompleteQuestResult, 'quest' | 'xpAwarded' | 'streakEvent' | 'newStreak' | 'newlyUnlocked'> &
-    Partial<Pick<CompleteQuestResult, 'totalXP'>>,
+    Partial<Pick<CompleteQuestResult, 'totalXP' | 'bounty' | 'call'>>,
   context?: string,
 ): CompletionNotice {
   const name = result.quest.title.trim() || 'Quest';
@@ -57,7 +58,9 @@ export function completionNotice(
   }
 
   const total = typeof result.totalXP === 'number' ? `${result.totalXP} XP total` : undefined;
-  const sub = [context, streak, total].filter((x): x is string => !!x && x.trim() !== '').join(' · ');
+  // A bounty or a time call is the news; the running total and where it was ticked can wait for next time.
+  const extra = [result.bounty ? `Bounty claimed, +${result.bounty} XP` : undefined, result.call ? callText(result.call) : undefined].filter(Boolean);
+  const sub = (extra.length ? [...extra, streak] : [context, streak, total]).filter((x): x is string => !!x && x.trim() !== '').join(' · ');
   return { title, sub, streak, trophies, trophyNotice };
 }
 

@@ -21,6 +21,8 @@ import { chronicle } from './routes/chronicle.js';
 import { integrations } from './routes/integrations.js';
 import { manifest } from './routes/manifest.js';
 import { ai } from './routes/ai.js';
+import { journey } from './routes/journey.js';
+import { coach } from './routes/coach.js';
 import { inbox } from './routes/inbox.js';
 import { calendarFeed } from './routes/calendarFeed.js';
 import { appLinkReturn } from './routes/appLinkReturn.js';
@@ -97,6 +99,9 @@ app.route('/chronicle', chronicle);
 app.route('/integrations', integrations);
 app.route('/manifest', manifest);
 app.route('/ai', ai);
+// The railway line XP travels, the bounty board and time calls.
+app.route('/journey', journey);
+app.route('/coach', coach);
 
 // 404 catch-all
 app.notFound((c) =>

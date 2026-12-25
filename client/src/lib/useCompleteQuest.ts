@@ -4,7 +4,9 @@ import { useUserStore } from '../store/useUserStore';
 import { useAchievementsStore } from '../store/useAchievementsStore';
 import { useLevelUpStore } from '../store/useLevelUpStore';
 import { useToastStore } from '../components/toastStore';
-import { errorText, type CompleteQuestResult } from './api';
+import { useJourneyStore } from '../store/useJourneyStore';
+import { announceArrival } from '../journey/arrival';
+import { errorText, type CompleteQuestResult, type TimeCall } from './api';
 import { duckReact } from '../store/useMascotStore';
 import { achievementIcon } from './achievementCatalog';
 import { completionNotice, undoFailedText } from './completionNotice';
@@ -36,13 +38,13 @@ export function useCompleteQuest() {
   const addUnlockedToStore = useAchievementsStore((s) => s.addUnlocked);
   const removeUnlockedFromStore = useAchievementsStore((s) => s.removeUnlocked);
 
-  return async (id: string, opts?: { daily?: boolean; sub?: string }): Promise<CompleteQuestResult> => {
+  return async (id: string, opts?: { daily?: boolean; sub?: string; call?: TimeCall }): Promise<CompleteQuestResult> => {
     const user = useUserStore.getState().user;
     if (!user) throw new Error('No member');
     const prevLevel = levelFromXP(user.totalXP).level;
     let result: CompleteQuestResult;
     try {
-      result = opts?.daily ? await completeDaily(id) : await complete(id);
+      result = opts?.daily ? await completeDaily(id, opts.call) : await complete(id, opts?.call);
     } catch (e) {
       // The row puts its tick back; say why.
       pushToast({ icon: TriangleAlert, title: 'Could not complete that quest', sub: `Nothing changed. ${errorText(e)}`, variant: 'error' });
@@ -62,6 +64,7 @@ export function useCompleteQuest() {
     const undo = async () => {
       if (levelUpTimer) clearTimeout(levelUpTimer);
       if (trophySoundTimer) clearTimeout(trophySoundTimer);
+      if (arrivalTimer) clearTimeout(arrivalTimer);
       if (newLevel > prevLevel && useLevelUpStore.getState().level === newLevel) {
         useLevelUpStore.getState().dismiss();
       }
@@ -72,6 +75,7 @@ export function useCompleteQuest() {
         if (back.relockedAchievements?.length) removeUnlockedFromStore(back.relockedAchievements);
         duckReact('undo');
         pushToast({ icon: Undo2, title: 'Taken back', sub: `${name} is on your list again`, variant: 'xp' });
+        void useJourneyStore.getState().load();
         window.dispatchEvent(new CustomEvent('fg:quest-uncompleted', { detail: { questId: id } }));
       } catch (e) {
         pushToast({ icon: TriangleAlert, title: 'Could not take that back', sub: undoFailedText(e, name, opts?.daily), variant: 'error' });
@@ -108,6 +112,11 @@ export function useCompleteQuest() {
         spawnConfetti();
       }, 500);
     }
+
+    // The train moved. A station is announced after the XP (and any trophy) has
+    // had its moment, and waits on the Journey page if the notice is missed.
+    void useJourneyStore.getState().load();
+    const arrivalTimer = announceArrival(result.arrived, notice.trophyNotice || newLevel > prevLevel ? 4000 : 1200);
     return result;
   };
 }

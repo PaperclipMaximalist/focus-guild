@@ -30,6 +30,11 @@ export function stopLabel(unlogged: number): string {
   return unlogged >= 1 ? `Stop for now, save ${unlogged} min` : 'Stop for now';
 }
 
+/** The main button of a sitting (today's bounty on a long quest): the time counts, the quest stays open. */
+export function sittingButton(unlogged: number): string {
+  return unlogged >= 1 ? `Save ${unlogged} min and stop` : 'Stop for now';
+}
+
 /** What finishing does: a step finishes only itself and its quest goes on. */
 export function completeText(step: { isStep: boolean; parentTitle?: string | null }): { button: string; note: string | null } {
   if (!step.isStep) return { button: 'Complete', note: null };

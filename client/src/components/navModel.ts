@@ -14,7 +14,7 @@ export type PageKey = keyof typeof PAGES;
 export const PHONE_TABS: readonly PageKey[] = ['today', 'plan', 'quests', 'progress', 'more'];
 
 /** The rows of the More page, in order. */
-export const MORE_ROWS: readonly PageKey[] = ['late', 'expeditions', 'journal', 'trophies', 'energy', 'settings', 'advanced'];
+export const MORE_ROWS: readonly PageKey[] = ['late', 'journey', 'expeditions', 'journal', 'trophies', 'energy', 'settings', 'advanced'];
 
 /**
  * The sidebar on a wide screen: everything, all visible. The main group is the

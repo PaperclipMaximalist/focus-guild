@@ -21,6 +21,7 @@ import {
   ScrollText,
   SettingsIcon,
   SlidersHorizontal,
+  TrainFront,
   Trophy,
 } from 'lucide-react';
 import type { PageKey } from './navModel';
@@ -34,6 +35,7 @@ export const PAGE_ICONS: Record<PageKey, LucideIcon> = {
   late: LifeBuoy,
   expeditions: MapIcon,
   journal: NotebookPen,
+  journey: TrainFront,
   trophies: Trophy,
   energy: BatteryMedium,
   settings: SettingsIcon,
