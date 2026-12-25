@@ -12,13 +12,10 @@ export const GUIDE_ROLE = 'the guild’s courier';
 export type GuideFace = TockFace;
 export type GuidePose = TockPose;
 
-/** The ears stay off on the main page (Alex's call), so here too. Spread, so the tour does not care whether Tock still has any. */
-const NO_EARS = { ears: false };
-
 export function Guide({ size, face, pose = 'hero', wave }: { size: number; face: GuideFace; pose?: GuidePose; wave?: boolean }) {
   return (
     <div className="tour-float">
-      <Tock size={size} face={face} pose={pose} wave={wave} {...NO_EARS} />
+      <Tock size={size} face={face} pose={pose} wave={wave} />
     </div>
   );
 }

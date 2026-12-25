@@ -35,7 +35,7 @@ to-dos lowers that barrier and makes starting easy.
 - Learns how long things really take from logged focus time.
 - One-offs, routines, deadlines, multi-step quests and open-ended hour logging in one plan.
 - Gamification already built: quests, XP, streaks that pause instead of breaking,
-  ranks, trophies, and Tock (a small floating clockwork robot with a glass dome head who stamps finished quests).
+  ranks, trophies, and two mascots: Tock (a small courier robot with a glass dome head, who stamps completed quests while five little worlds orbit him) and Latch (a treasure chest that eats completed quests).
 - No-shame language: Quest not Task, Rescue not Overdue, Streak Paused not Failed.
   At most 5 quests on the default view.
 

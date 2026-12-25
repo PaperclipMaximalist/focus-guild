@@ -1,75 +1,62 @@
 /**
- * Written by design/mascots/tock3d/bake.py: where each of Tock's pictures sits in
- * his frame. Do not edit; change the model and bake again.
+ * Written by design/mascots/pairs/bake_app.py: Tock's and Latch's pictures, and where
+ * each one sits. Do not edit; change the model and bake again.
  */
 
-import heroBody from './art/hero-body.webp?no-inline';
-import heroFar from './art/hero-far.webp?no-inline';
-import heroNear from './art/hero-near.webp?no-inline';
-import heroFace from './art/hero-face.webp?no-inline';
-import waveBody from './art/wave-body.webp?no-inline';
-import waveFar from './art/wave-far.webp?no-inline';
-import waveNear from './art/wave-near.webp?no-inline';
-import waveFace from './art/wave-face.webp?no-inline';
-import windupBody from './art/windup-body.webp?no-inline';
-import windupFar from './art/windup-far.webp?no-inline';
-import windupNear from './art/windup-near.webp?no-inline';
-import windupFace from './art/windup-face.webp?no-inline';
-import stampBody from './art/stamp-body.webp?no-inline';
-import stampFar from './art/stamp-far.webp?no-inline';
-import stampNear from './art/stamp-near.webp?no-inline';
-import stampFace from './art/stamp-face.webp?no-inline';
-import cheerBody from './art/cheer-body.webp?no-inline';
-import cheerFar from './art/cheer-far.webp?no-inline';
-import cheerNear from './art/cheer-near.webp?no-inline';
-import cheerFace from './art/cheer-face.webp?no-inline';
+import ringBack from './art/ring-back.webp?no-inline';
+import ringFront from './art/ring-front.webp?no-inline';
+import body from './art/body.webp?no-inline';
+import head from './art/head.webp?no-inline';
+import farSlip from './art/far-slip.webp?no-inline';
+import farOpen from './art/far-open.webp?no-inline';
+import nearHold from './art/near-hold.webp?no-inline';
+import nearUp from './art/near-up.webp?no-inline';
+import nearDown from './art/near-down.webp?no-inline';
+import legs from './art/legs.webp?no-inline';
+import eyes from './art/eyes.webp?no-inline';
+import mouth from './art/mouth.webp?no-inline';
+import worlds from './art/worlds.webp?no-inline';
+import mark from './art/mark.webp?no-inline';
+import markEyes from './art/mark-eyes.webp?no-inline';
+import markMouth from './art/mark-mouth.webp?no-inline';
+import latchPeek from './art/latch-peek.webp?no-inline';
+import latchCalm from './art/latch-calm.webp?no-inline';
+import latchFed from './art/latch-fed.webp?no-inline';
 
-/** A picture and its box: left, top, width, height, in percent of the frame. */
+/** Left, top, width, height, in percent of the frame. */
+export type Box = readonly [number, number, number, number];
 export interface ArtPiece {
   src: string;
-  at: readonly [number, number, number, number];
+  at: Box;
 }
-export type ArtPart = 'body' | 'far' | 'near' | 'face';
 
-/** The frame every pose is drawn in, in the pictures' own pixels. */
-export const FRAME = { w: 528, h: 600 } as const;
+/** Tock's frame, in the pictures' own pixels. */
+export const FRAME = { w: 704, h: 608 } as const;
 
-/** The day's three rings under him: centre x, centre y, radius x, radius y. */
-export const RING_AT = [[264.0, 560.1, 164.5, 48.2], [264.0, 541.1, 131.1, 37.4], [264.0, 522.4, 97.6, 27.2]] as const;
+/** The layers, each cut from the frame. */
+export const ART = {
+  ringBack: { src: ringBack, at: [5.97, 1.64, 94.03, 46.38] },
+  ringFront: { src: ringFront, at: [6.25, 26.64, 93.75, 51.97] },
+  body: { src: body, at: [19.6, 41.94, 53.69, 31.41] },
+  head: { src: head, at: [23.3, 0.16, 59.09, 55.1] },
+  farSlip: { src: farSlip, at: [13.92, 20.07, 23.15, 38.65] },
+  farOpen: { src: farOpen, at: [15.91, 21.05, 21.59, 32.4] },
+  nearHold: { src: nearHold, at: [61.08, 46.71, 28.69, 50.99] },
+  nearUp: { src: nearUp, at: [61.08, 19.9, 36.36, 40.95] },
+  nearDown: { src: nearDown, at: [61.65, 46.71, 25.0, 52.3] },
+  legs: { src: legs, at: [33.52, 50.16, 35.51, 49.51] },
+  eyes: { src: eyes, at: [34.66, 9.87, 36.93, 29.28] },
+  mouth: { src: mouth, at: [34.09, 10.53, 36.65, 31.25] },
+} as const satisfies Record<string, ArtPiece>;
 
-/** `face` is a strip of every face, in the order of TOCK_FACES. */
-export const ART: Record<'hero' | 'wave' | 'windup' | 'stamp' | 'cheer', Record<ArtPart, ArtPiece>> = {
-  hero: {
-    body: { src: heroBody, at: [9.85, 5.33, 71.21, 82.17] },
-    far: { src: heroFar, at: [9.28, 48.67, 18.56, 26.0] },
-    near: { src: heroNear, at: [64.96, 60.5, 27.46, 29.67] },
-    face: { src: heroFace, at: [34.85, 24.33, 33.52, 24.5] },
-  },
-  wave: {
-    body: { src: waveBody, at: [10.8, 5.33, 70.27, 82.17] },
-    far: { src: waveFar, at: [9.28, 48.0, 14.58, 17.33] },
-    near: { src: waveNear, at: [64.96, 60.5, 27.46, 29.67] },
-    face: { src: waveFace, at: [38.45, 23.67, 32.95, 24.83] },
-  },
-  windup: {
-    body: { src: windupBody, at: [8.14, 3.17, 67.23, 81.67] },
-    far: { src: windupFar, at: [16.67, 65.17, 12.12, 12.17] },
-    near: { src: windupNear, at: [65.72, 34.5, 27.08, 28.67] },
-    face: { src: windupFace, at: [26.14, 17.83, 32.39, 25.33] },
-  },
-  stamp: {
-    body: { src: stampBody, at: [16.1, 14.0, 72.92, 72.67] },
-    far: { src: stampFar, at: [7.39, 48.67, 17.23, 16.0] },
-    near: { src: stampNear, at: [71.59, 65.33, 27.46, 29.67] },
-    face: { src: stampFace, at: [47.73, 30.67, 33.33, 24.0] },
-  },
-  cheer: {
-    body: { src: cheerBody, at: [9.28, 0.83, 69.51, 84.17] },
-    far: { src: cheerFar, at: [10.23, 42.5, 14.77, 17.5] },
-    near: { src: cheerNear, at: [67.99, 35.5, 25.95, 29.0] },
-    face: { src: cheerFace, at: [34.09, 18.5, 33.14, 24.5] },
-  },
-};
+/** How many pictures the legs take to fold into the ball, side by side in one strip. */
+export const FOLD_STEPS = 12;
 
-/** The small head mark's frame, and its face's box in it. */
-export const MARK = { w: 168, h: 144, face: [24.4, 32.64, 54.76, 47.92] as const } as const;
+/** The five worlds in one sheet: unlit above, lit below. `size` is one of them, in percent of the frame. */
+export const WORLDS = { src: worlds, size: [27.27, 31.58] } as const;
+
+/** The small head mark, and its eyes and mouth in it. */
+export const MARK = { w: 149, h: 120, src: mark, eyes: { src: markEyes, at: [16.11, 15.83, 69.13, 59.17] }, mouth: { src: markMouth, at: [14.77, 16.67, 68.46, 63.33] } } as const;
+
+/** Latch, the guild's chest: peeking out, lid up, and fed. */
+export const LATCH = { w: 366, h: 431, peek: latchPeek, calm: latchCalm, fed: latchFed } as const;

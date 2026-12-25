@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CLOSED_FEW, MASCOT_EVENTS, PANEL_LINES, PANEL_LINES_WITH, greetingFor, linesFor, panelLine, type MascotEvent, type PanelState } from './mascotLines';
+import { MASCOT_EVENTS, PANEL_LINES, PANEL_LINES_WITH, greetingFor, linesFor, panelLine, type MascotEvent, type PanelState } from './mascotLines';
 
 const events = Object.keys(MASCOT_EVENTS) as MascotEvent[];
 const panelStates = Object.keys(PANEL_LINES) as PanelState[];
@@ -99,7 +99,7 @@ describe('mascot lines', () => {
     // only a running timer gets "i'm keeping the time"
     for (const s of panelStates.filter((x) => x !== 'timing')) for (const l of PANEL_LINES[s]) expect(l).not.toMatch(/keeping the time/);
     expect(PANEL_LINES.timing).toEqual(['steady work. i’m keeping the time.']);
-    expect(PANEL_LINES.goingFocus).toEqual(['time logged. the rings are filling.']);
+    expect(PANEL_LINES.goingFocus).toEqual(['time logged. it counts toward today.']);
     for (const l of PANEL_LINES.goingFocus) expect(l).not.toMatch(/stamp/);
   });
 
@@ -172,7 +172,7 @@ describe('the greeting fits the day (X4.5, N4.12)', () => {
 describe('time logged has its own lines (S4.13)', () => {
   it('says the time, and never says sealed', () => {
     expect(linesFor('timeLogged', 75)).toContain('1h 15m in. nice.');
-    expect(linesFor('timeLogged', 30)).toContain('30m logged. the rings are filling.');
+    expect(linesFor('timeLogged', 30)).toContain('30m logged. it counts toward today.');
     expect(linesFor('timeLogged', undefined)).toContain('time logged. nice.');
     for (const n of [undefined, 1, 45, 600]) for (const l of linesFor('timeLogged', n)) expect(l).not.toMatch(/seal|stamp|\{/);
     expect(MASCOT_EVENTS.timeLogged.priority).toBe(MASCOT_EVENTS.questDone.priority);
@@ -180,15 +180,9 @@ describe('time logged has its own lines (S4.13)', () => {
 });
 
 describe('the closed line', () => {
-  it('says "all three rings" only when all three rings asked something', () => {
-    for (let seed = 0; seed < 4; seed++) {
-      expect(PANEL_LINES.closed).toContain(panelLine('closed', seed, { asked: 3 }));
-      expect(PANEL_LINES.closed).toContain(panelLine('closed', seed));
-      for (const asked of [1, 2]) {
-        const line = panelLine('closed', seed, { asked });
-        expect(CLOSED_FEW).toContain(line);
-        expect(line).not.toMatch(/three/);
-      }
-    }
+  it('says the worlds are lit, whatever the day was made of', () => {
+    for (let seed = 0; seed < 4; seed++) expect(PANEL_LINES.closed).toContain(panelLine('closed', seed));
+    // Tock carries worlds now, not rings: no line of his may name a ring he does not have.
+    for (const s of panelStates) for (const l of PANEL_LINES[s]) expect(l).not.toMatch(/\brings?\b/);
   });
 });

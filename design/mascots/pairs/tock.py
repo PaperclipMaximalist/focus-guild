@@ -2,7 +2,8 @@
 the day's five worlds travel along. Options: mood; lit = worlds done; phase = how far round they are (0 to 1);
 legs = 0 standing, 1 folded into the ball; sway = the cloth (0 to 1); wide = how open the eyes are; hands = slip keeps
 the slip up in every mood; face = led|lens; ears = 1 brings the old neon ears back;
-part = all|body, or one layer (back|front of the ring, low, head, hand); alone = 1 is the head by itself, for icons. anim.py makes the moving loop."""
+far = slip|open and near = hold|up|down are the two hands;
+part = all|body, or one layer (see the end of build); alone = 1 is the head by itself, for icons. anim.py makes the moving loop."""
 from kit import *
 import tock_skin
 CAM = dict(target=(0, 0, 1.52), dist=16.4, up=5)
@@ -32,19 +33,24 @@ def lamps(front, cx, cz, inside, w, h, m, parent, pitch=.030, gap=.72, lift=0):
             if b - a < .012: a, b = a - .008, b + .008
             tube('led', [front.at(cx + a + (b - a) * k / 6, cz + z, lift) for k in range(7)], pitch * gap / 2, m, parent, seg=6, up=(0, 1, 0))
 def led_face(h, mood, wide=1.0):
+    before = set(bpy.data.objects); draw_face(h, mood, wide)
+    for x in set(bpy.data.objects) - before: x['face'] = 1
+def draw_face(h, mood, wide):
     f = Front((.75, .66, 1.02), 2.2, 2.4); m = neon('#FF9AD2', 1.75); hot = neon('#FFE3F3', 2.2); z0 = .10
     for sx in (-1, 1):
         s = {'calm': (rrect(.125, .195), .125, .195), 'focus': (lambda x, z, sx=sx: rrect(.135, .16)(x, z) and z < .045, .135, .16), 'happy': (arch(.175, .20, .42), .175, .20),
-             'delighted': (starry(.21), .21, .24), 'asleep': (arch(.165, .13, .50, -1), .165, .13), 'worry': (rrect(.105, .135), .105, .135), 'wink': (rrect(.125, .195), .125, .195) if sx < 0 else (arch(.16, .15, .45, -1), .16, .15)}[mood]
+             'delighted': (starry(.21), .21, .24), 'asleep': (arch(.165, .13, .50, -1), .165, .13), 'proud': (arch(.17, .15, .44, -1), .17, .15), 'worry': (rrect(.105, .135), .105, .135), 'wink': (rrect(.125, .195), .125, .195) if sx < 0 else (arch(.16, .15, .45, -1), .16, .15)}[mood]
         if wide < 1: s = ((lambda x, z, q=s[0]: q(x, z / wide)), s[1], s[2] * wide)
-        lamps(f, sx * .30, z0, *s, m, h)
+        was = set(bpy.data.objects); lamps(f, sx * .30, z0, *s, m, h)
         if wide > .4 and (mood in ('calm', 'worry') or (mood == 'wink' and sx < 0)): blob('catch', (.036, .012, .050), hot, h, f.at(sx * .30 - .045, z0 + s[2] * .45, .02), square=3)
-        if mood in ('calm', 'happy', 'delighted', 'wink'):
+        for x in set(bpy.data.objects) - was: x['eyes'] = 1
+        if mood in ('calm', 'happy', 'delighted', 'wink', 'proud'):
             for k in range(3): stroke('blush', f, [(sx * .50 - .035 + k * .045 - .012, -.165), (sx * .50 - .035 + k * .045 + .012, -.105)], .009, neon(PINK), h)
         if mood == 'worry': stroke('brow', f, [(sx * .20, z0 + .27), (sx * .38, z0 + .20)], .015, m, h)
-    if mood in ('delighted', 'happy'): lamps(f, 0, -.17, lambda x, z: z < .045 and (x / .10) ** 2 + ((z - .045) / .13) ** 2 < 1, .10, .10, m, h, pitch=.026)
+    if mood in ('delighted', 'happy', 'proud') and mood != 'proud': lamps(f, 0, -.17, lambda x, z: z < .045 and (x / .10) ** 2 + ((z - .045) / .13) ** 2 < 1, .10, .10, m, h, pitch=.026)
     elif mood == 'worry': stroke('m', f, [(-.09, -.17), (-.045, -.14), (0, -.17), (.045, -.14), (.09, -.17)], .015, m, h)
     elif mood == 'asleep': stroke('m', f, [(-.03, -.16), (.03, -.16)], .017, m, h)
+    elif mood == 'proud': stroke('m', f, [(-.10, -.115), (-.055, -.16), (0, -.175), (.055, -.16), (.10, -.115)], .018, m, h)
     elif mood == 'focus': stroke('m', f, [(-.06, -.16), (.06, -.15)], .015, m, h)
     else: stroke('m', f, [(-.10, -.115), (-.085, -.155), (-.045, -.165), (0, -.12), (.045, -.165), (.085, -.155), (.10, -.115)], .017, m, h)
 def lens_face(h, mood, brass, enamel, o):
@@ -58,7 +64,7 @@ def lens_face(h, mood, brass, enamel, o):
     f = Front((.75, .66, 1.02), 2.2, 2.4); stroke('m', f, [(-.09, -.245), (-.07, -.28), (-.035, -.285), (0, -.25), (.035, -.285), (.07, -.28), (.09, -.245)], .015, neon('#FF9AD2', 1.75), h)
 
 # ── the orbit ──
-ORBIT, RAD, TILT = Vector((0, 0, 1.66)), 1.72, (36, -13, 0)
+ORBIT, RAD, TILT = Vector((0, 0, 1.62)), 1.58, (36, -13, 0)
 COLS = ['#FF3D98', '#38C8F8', '#FFA51E', '#8A66FF', '#35CF8C']; MIX = ['#FFC0DC', '#E6FAFF', '#FFE79A', '#DCCBFF', '#D8FFE9']; SIZE = [.165, .125, .185, .14, .155]
 def on_ring(a, r=1.0): return ORBIT + Euler([R(v) for v in TILT]).to_matrix() @ Vector((RAD * r * math.cos(a), RAD * r * math.sin(a), 0))
 def orbit(k, phase):
@@ -162,23 +168,25 @@ def build(o):
         for i in range(2, len(c) - 1, 2): d = (c[i + 1] - c[i - 1]).normalized(); hp = hoop('rib', .068, .068, .018, brass, b, c[i], seg=8); hp.rotation_mode = 'QUATERNION'; hp.rotation_quaternion = d.to_track_quat('Z', 'Y')
         sphere('elbow', .092, brass, b, e); tube('fore', [e, e + (w - e) * .5, w], lambda t: .072 + .030 * t, shell, b, seg=20); m = e + (w - e) * .45; d = (w - e).normalized(); hp = hoop('band', .092, .092, .018, enamel, b, m, seg=8); hp.rotation_mode = 'QUATERNION'; hp.rotation_quaternion = d.to_track_quat('Z', 'Y'); return glv
     up = mood in ('happy', 'delighted') and o.get('hands') != 'slip'
-    if up: arm((-.52, -.10, -.10), (-.92, -.16, -.02), (-1.10, -.26, .34), 0); gl = glove((-1.13, -.29, .47), (6, -12, 6), False)
-    else: arm((-.50, -.06, -.10), (-.90, -.20, -.26), (-1.02, -.40, .06), 0); gl = glove((-1.04, -.44, .18), (10, -8, 8), True)
+    if o.get('far', 'open' if up else 'slip') == 'open': up = True; arm((-.52, -.10, -.10), (-.92, -.16, -.02), (-1.10, -.26, .34), 0); gl = glove((-1.13, -.29, .47), (6, -12, 6), False)
+    else: up = False; arm((-.50, -.06, -.10), (-.90, -.20, -.26), (-1.02, -.40, .06), 0); gl = glove((-1.04, -.44, .18), (10, -8, 8), True)
     paper = stuff('paper', '#F6EEFF', '#DCD0F4', rough=.75, scale=5)
     if not up:
         s = blob('slip', (.185, .012, .265), paper, gl, (-.01, -.03, .30), (-4, -8, 0), square=7)
         for j in range(3): blob('ln', (.120 - .045 * (j == 2), .006, .015), enamel, s, (-.045 * (j == 2), -.013, .045 - .075 * j), square=5)
         blob('sq', (.050, .008, .042), neon(PINK), s, (-.07, -.013, .155), square=5)
-    near = {x for x in set(bpy.data.objects) - seen if x.name.split('.')[0] not in ('up', 'rib', 'elbow')}
-    arm((.46, -.04, -.06), (.90, -.10, -.30), (1.02, -.30, -.52), 0)
-    g2 = group('fist', b, (1.06, -.42, -.60), (4, -6, 14)); blob('palm', (.115, .10, .125), shell, g2, square=2.8)
+    far = set(bpy.data.objects) - seen; near = {x for x in far if x.name.split('.')[0] not in ('up', 'rib', 'elbow')}; seen = set(bpy.data.objects)
+    elbow, wrist, fist = {'hold': ((.90, -.10, -.30), (1.02, -.30, -.52), (1.06, -.42, -.60)), 'up': ((.98, -.14, .06), (1.18, -.30, .50), (1.22, -.42, .62)), 'down': ((.94, -.26, -.42), (.92, -.52, -.58), (.94, -.66, -.66))}[o.get('near', 'hold')]
+    arm((.46, -.04, -.06), elbow, wrist, 0)
+    g2 = group('fist', b, fist, (4, -6, 14)); blob('palm', (.115, .10, .125), shell, g2, square=2.8)
     for k in range(4): tube('f', smooth_path([(-.10, -.02, .085 - k * .056), (-.070, -.100, .085 - k * .056), (.03, -.118, .085 - k * .056), (.095, -.085, .085 - k * .056)], 12), .032, shell, g2, seg=12)
     tube('th', smooth_path([(.10, -.03, .06), (.06, -.12, .12), (-.03, -.13, .12)], 10), .034, shell, g2, seg=12)
     sphere('should', .155, shell, b, (.50, -.05, -.05)); hoop('sl', .150, .150, .014, neon(PINK), b, (.525, -.055, -.10), (0, 52, 0))
     # the guild's seal, carried like a lantern
-    sl = group('seal', b, (1.05, -.50, -.64), (0, -7 + 5 * math.sin(sway + .6), -10)); sphere('knob', .125, stuff('lac', '#7A2350', '#5B1A3C', rough=.18, coat=1), sl, (0, .07, .27)); lathe('hd', [(.045, .10), (.040, -.10), (.09, -.16), (.17, -.20), (.18, -.24)], brass, sl)
+    sl = group('seal', b, tuple(Vector(fist) + Vector((-.01, -.08, -.04))), (0, -7 + 5 * math.sin(sway + .6), -10)); sphere('knob', .125, stuff('lac', '#7A2350', '#5B1A3C', rough=.18, coat=1), sl, (0, .07, .27)); lathe('hd', [(.045, .10), (.040, -.10), (.09, -.16), (.17, -.20), (.18, -.24)], brass, sl)
     blob('blk', (.235, .20, .125), enamel, sl, (0, 0, -.34), square=5); blob('rim', (.26, .225, .040), brass, sl, (0, 0, -.46), square=5); blob('face', (.225, .19, .035), neon(PINK, 1.9), sl, (0, 0, -.50), square=5)
     hoop('e1', .042, .042, .010, neon(CYAN), sl, (-.028, -.205, -.34), (90, 0, 0)); hoop('e2', .042, .042, .010, neon(PINK), sl, (.028, -.208, -.34), (90, 0, 0)); lamp((0, -.02, -.66), 9, (1, .25, .62), .12, sl)
+    seal = set(bpy.data.objects) - seen; seen = set(bpy.data.objects)
     # ── legs that fold away: the boots swing up under a cup, and two shells close round them into one ball ──
     ez = lambda x: (lambda v: v * v * (3 - 2 * v))(max(0, min(1, x))); up_, shut = ez(fold / .62), ez((fold - .38) / .62); BC, BR = Vector((.03 * up_, -.03 * up_, -.50 - .30 * ez(fold / .8))), .43 + .05 * up_
     def lune(name, r, a0, a1, m, th=.022):                                                     # a slice of a hollow ball, hinged left to right
@@ -207,12 +215,18 @@ def build(o):
             blob('toe', (.165, .27, .125), shell, k, (0, -.12, -.17), square=2.7); blob('cap', (.168, .13, .10), enamel, k, (0, -.275, -.185), square=2.6); hoop('strap', .168, .168, .026, enamel, k, (0, 0, -.03), flat=1.6); blob('buck', (.045, .022, .04), brass, k, (0, -.178, -.03), square=5)
             blob('sole', (.185, .30, .052), enamel, k, (0, -.12, -.285), square=3.2); blob('lightline', (.192, .307, .020), sole, k, (0, -.12, -.315), square=3.2)
             if up_ < .6: lamp((0, -.12, -.42), 3.5 * (1 - up_), (.35, .85, 1), .1, k)
+    legs = set(bpy.data.objects) - seen
     # what is lit inside
     lamp((0, -.30, -.15), 7, (1, .35, .75), .12, h)
     if o.get('rings', '0') == '1':
         for r, c, fill, z in ((.42, PINK, .55, -.10), (.60, VIOLET, .40, -.13), (.80, CYAN, .72, -.16)):
             n = 128; m = int(n * fill); full = [(r * 1.25 * math.sin(2 * math.pi * i / n), -r * .95 * math.cos(2 * math.pi * i / n), z) for i in range(n)]; tube('track', full, .008, mat('trk' + c, c, glow=.18), root, closed=True, seg=8); tube('arc', full[:m], .017, neon(c, 1.8), root, seg=10); sphere('dot', .038, neon('#FFFFFF', 2), root, full[m - 1])
-    if part in ('head', 'hand', 'low'):                                                        # one layer: the rest still casts its light and shade
-        top = set(h.children_recursive); mine = {'head': top, 'hand': near, 'low': set(bpy.data.objects) - top - near}[part]
+    top = set(h.children_recursive); face = {x for x in top if x.get('face')}; eyes = {x for x in face if x.get('eyes')}; body = set(b.children_recursive) - far - seal - legs
+    show, cut = {'head': (top, ()), 'hand': (near, ()), 'low': (set(b.children_recursive) - near, ()),                     # the three layers of the film
+        'skull': (top - face, ()), 'eyes': (eyes, ()), 'mouth': (face - eyes, ()), 'cape': (body, ()), 'legs': (legs, ()),        # and the finer ones of the app
+        'far': (far, body | top), 'near': (seal, body)}.get(part, (None, ()))
+    if show is not None:                                                                       # the rest still casts its light and shade; what is in front cuts its shape out
         for x in bpy.data.objects:
-            if x.type == 'MESH' and x not in mine: x.visible_camera = False
+            if x.type != 'MESH' or x in show: continue
+            if x in cut: x.is_holdout = True
+            else: x.visible_camera = False

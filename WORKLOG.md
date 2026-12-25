@@ -387,6 +387,7 @@ Rebuilt from file timestamps; the phase log lists Phases 2–6 as done this day.
 - 2026-12-24: Alex found the second version mediocre and the name Tock boring, and asked for research and two mascots: a drastically better robot and a magical guild creature. Four candidates are modelled in `design/mascots/pairs` (Tycho, Wick, Quint, Latch); a paper dragon and a robot in a wheel were tried and dropped. None is in the app until Alex picks.
 - 2026-12-24, later: Alex chose Latch, turned down Wick, and asked for Tycho to be merged into the original Tock. `design/mascots/pairs/tock.py` is that robot in 3D (LED cat face, neon ears, poncho, seal, and a halo ring with five worlds); Latch gained light, stars and a happier fed face. Still not in the app.
 - 2026-12-25: at Alex's word the cat ears came off, the five worlds now orbit Tock on one ring, and the legs fold up into a ball. `design/mascots/pairs/anim.py` draws it as a ten-second loop in layers. Still not in the app.
+- 2026-12-25, later: Alex said to build both into the app and keep the name Tock. Tock moves in layers (`design/mascots/pairs/bake_app.py`): worlds orbit him and light up as quests are completed, his legs fold into a ball, he stamps, cheers and waves. Latch sits by the completed list on Today and in the Trophy Room. Client only.
 - Not done by a person yet: nobody has seen him on a real phone.
 
 

@@ -3,11 +3,14 @@ import { useQuestStore } from '../store/useQuestStore';
 import { Check, ChevronDown, ChevronRight, Trash2, Undo2 } from 'lucide-react';
 import { reopenQuest } from './reopenQuest';
 import { finishedToday } from '../pages/todayPlan';
+import { useMascotStore } from '../store/useMascotStore';
+import { Latch } from './mascot/Latch';
 
 export function CompletedSection() {
   const completed = useQuestStore((s) => s.completed);
   // Delete with Undo, the app's rule: never an instant, permanent delete from a list.
   const removeWithUndo = useQuestStore((s) => s.removeWithUndo);
+  const mascotOn = useMascotStore((s) => s.enabled);
   const [open, setOpen] = useState(false);
   // The rows being reopened, so a second tap does not send a second request.
   const [reopening, setReopening] = useState<ReadonlySet<string>>(new Set());
@@ -31,18 +34,22 @@ export function CompletedSection() {
 
   return (
     <div className="mt-5">
-      <button
-        type="button"
-        onClick={() => {
-          setNow(Date.now());
-          setOpen((o) => !o);
-        }}
-        aria-expanded={open}
-        className="flex cursor-pointer items-center gap-1.5 border-0 bg-transparent py-1.5 text-sm text-(--color-muted) transition hover:text-(--color-text)"
-      >
-        {open ? <ChevronDown size={16} aria-hidden /> : <ChevronRight size={16} aria-hidden />}
-        <span>{open ? 'Hide' : 'Show'} completed ({completed.length})</span>
-      </button>
+      <div className="flex items-end gap-2.5">
+        {/* Latch keeps what is completed: he opens up when a quest is, wherever on the page it was ticked. */}
+        {mascotOn && <Latch size={72} mood="calm" eats />}
+        <button
+          type="button"
+          onClick={() => {
+            setNow(Date.now());
+            setOpen((o) => !o);
+          }}
+          aria-expanded={open}
+          className="flex cursor-pointer items-center gap-1.5 border-0 bg-transparent py-1.5 text-sm text-(--color-muted) transition hover:text-(--color-text)"
+        >
+          {open ? <ChevronDown size={16} aria-hidden /> : <ChevronRight size={16} aria-hidden />}
+          <span>{open ? 'Hide' : 'Show'} completed ({completed.length})</span>
+        </button>
+      </div>
 
       {open && (
         <div className="panel rows mt-2 overflow-hidden">

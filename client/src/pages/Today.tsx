@@ -239,7 +239,7 @@ export default function Today() {
       return c.getFullYear() === t.getFullYear() && c.getMonth() === t.getMonth() && c.getDate() === t.getDate();
     }).length;
   })();
-  // Quests (not routines) sealed today: the done part of Tock's quest ring, which the heading counts (decision 10).
+  // Quests (not routines) sealed today: the done part of Tock's worlds, which the heading counts (decision 10).
   const questsDoneToday = (() => {
     const t = new Date();
     const routineIds = new Set(recurring.map((q) => q.id));
@@ -818,7 +818,7 @@ export default function Today() {
           </div>
 
           <aside aria-label={PAGES.progress.label} className="flex min-w-0 flex-col gap-4">
-            {/* Tock, the guild's courier, with the day's three rings; on a phone the compact row near the top stands in. */}
+            {/* Tock, the guild's courier, with the day's quests as worlds round him; on a phone the compact row near the top stands in. */}
             <div className="hidden lg:block">
               <TockPanel />
             </div>

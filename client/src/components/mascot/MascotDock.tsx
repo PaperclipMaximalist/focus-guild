@@ -35,7 +35,7 @@
  * through each of those handlers, the dock listens to the toast stream for
  * those three variants. Everything else calls the mascot where it happens.
  *
- * The head mark is two small pictures, about 20 kB. The full figure is only
+ * The head mark is two small pictures, about 60 kB. The full figure is only
  * on Today (TockPanel).
  */
 

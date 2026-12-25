@@ -1,5 +1,8 @@
 # Tock and the guild's robots, in 3D
 
+**Replaced on 2026-12-25** by `../pairs/tock.py`, which is what the app shows. Kept because `../pairs` uses its mesh kit
+(`shapes.py`) and the intro film uses these four robots. The app's bake script moved to `../pairs/bake_app.py`.
+
 Tock is a clock that grew hands: a glass bell on a riveted brass collar, his face
 floating inside a hollow toothed ring with clockwork behind it, a pocket watch's
 crown and bow on top. Under the collar and a pink scarf, his body is three hollow
@@ -18,7 +21,6 @@ There is no .blend file. The model is code, so a change is a line you can read.
 | `shapes.py` | Rounded solids, tubes, cloth, gears, glass, and marks that lie on the curved glass |
 | `robots.py` | The body, eight faces, five poses, and four costumes: `tock`, `conductor`, `engineer`, `knight` |
 | `render.py` | The camera and lights, and taking a picture in layers |
-| `bake.py` | Everything the app shows: `client/src/components/mascot/art/` and `tockArt.ts` |
 | `sheet.py` | Whole pictures of any robot, pose and face (the intro film, a slide) |
 | `export_glb.py` | The robots as `.glb` models, for three.js (plain see-through glass, a talking face) |
 
@@ -28,7 +30,6 @@ Python 3.13 and `pip install bpy pillow numpy` (Blender as a library, no
 graphics card needed), then from this folder:
 
     python sheet.py /tmp/out tock:hero:idle knight:wave:happy     # a look, seconds each
-    python bake.py                                                # the app's pictures, about 4 minutes
 
 Poses: `hero`, `wave`, `windup`, `stamp`, `cheer`. Faces: `FACES` in `robots.py`;
 their order is also the order in every face strip, and a client test holds the
