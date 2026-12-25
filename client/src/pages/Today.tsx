@@ -28,6 +28,7 @@ import { AvailableTime } from '../components/AvailableTime';
 import { QuickAddBar } from '../components/QuickAddBar';
 import { WelcomeGuide } from '../components/WelcomeGuide';
 import { TodayJourney } from '../journey/TodayJourney';
+import { ComebackCard } from '../coach/ComebackCard';
 import { OldFeedLinkNotice } from '../components/OldFeedLinkNotice';
 import { markPlanSeen, markWelcomeStarted, planSeen as readPlanSeen, showWelcome, subscribePlanSeen, welcomeHidden, welcomeStarted } from '../lib/welcome';
 import { dayQuestIds } from '../components/mascot/tockDay';
@@ -520,6 +521,8 @@ export default function Today() {
 
         <div className="mt-5 grid gap-8 lg:grid-cols-[minmax(0,1fr)_288px]">
           <div className="min-w-0">
+            {hasQuests && !showGuide && <ComebackCard />}
+
             {/* What should I do right now? The plan answers first, always. */}
             <UpNextCard onCompleteQuest={handleComplete} quietWhenNoTime={(missed.count > 0 && noTime) || dueNoTime.length > 0} />
 

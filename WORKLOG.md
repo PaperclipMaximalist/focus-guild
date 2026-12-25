@@ -386,6 +386,15 @@ Rebuilt from file timestamps; the phase log lists Phases 2–6 as done this day.
 - Checked on a throwaway database: a bounty taken, finished and undone (XP, streak and board all back), a journey run to the last station and past it, a new member at 0 km, the page with the server unreachable, desktop and an emulated iPhone. Not tried on a real phone.
 - Later the same day: quests over 90 minutes, the ones most put off, could not be bounties. They are offered as a 25-minute sitting now, and the timer for one saves and stops by default instead of finishing the quest.
 
+### Thu 2026-12-24, evening: Getting going again (same branch; hours not measured)
+Asked for as "research user psychology, marketing and more, find more, smart
+features to add in". Read studies and product write-ups, then built the
+four ideas with the best evidence that needed no new table: "Can't get started?",
+the note for next time, the welcome back with streak repair, and the weekly letter
+with a picture to share. Sources, effect sizes and the ideas left out are in
+`docs/MOTIVATION_RESEARCH.md`. Tried on a throwaway database in an emulated
+iPhone 13 and at 1440 px. Not tried on a real phone or by a real person.
+
 ## Phases, as named in the project's own log
 
 | Phase | What | When |

@@ -405,4 +405,19 @@ describe('planUndo: a later completion exists (WD4)', () => {
     if (!d.ok) throw new Error('refused');
     expect(d.plan.streak).toEqual({ currentStreak: 3, multiplier: 1.64 });
   });
+
+  it('a streak brought back since is kept, on top of what the streak would have been', () => {
+    const d = planUndo(
+      later({
+        later: [],
+        eventsSince: [
+          { id: 'ev1', createdAt: at(0), reason: 'quest_complete' },
+          { id: 'evH', createdAt: at(30_000), reason: 'hours_logged' },
+          { id: 'evR', createdAt: at(40_000), reason: 'streak_repair:9' },
+        ],
+      }),
+    );
+    if (!d.ok) throw new Error('refused');
+    expect(d.plan.streak).toEqual({ currentStreak: 13, multiplier: 2.5 });
+  });
 });

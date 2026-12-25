@@ -611,6 +611,49 @@ export interface BountyDTO {
   offers: BountyOfferDTO[];
 }
 
+/** What is in the way of a quest, and the small ways in (server lib/stuck.ts). */
+export type Blocker = 'boring' | 'big' | 'unclear' | 'worried' | 'tired';
+export type Way = 'pair' | 'race' | 'sliver' | 'first' | 'look' | 'rough' | 'five' | 'easier';
+export interface WayRecordDTO {
+  way: Way;
+  tried: number;
+  /** Times it got them going: five focused minutes or finishing it, within a day. */
+  worked: number;
+}
+export interface SmallQuestDTO {
+  id: string;
+  title: string;
+  minutes: number;
+}
+export interface StuckDTO {
+  /** Best first, by the member's own record. */
+  ways: Record<Blocker, WayRecordDTO[]>;
+  easier: SmallQuestDTO | null;
+}
+export interface CoachTodayDTO {
+  /** Whole days since anything was done here; 0 unless it is worth a welcome back. */
+  away: number;
+  small: SmallQuestDTO | null;
+  /** A paused streak: its days, the days still to go before it comes back, and whether today is counted already. */
+  repair: { was: number; toGo: number; today: boolean } | null;
+}
+export interface LetterDTO {
+  /** The Monday it starts on, YYYY-MM-DD. */
+  week: string;
+  finished: number;
+  moreThanLastWeek: number;
+  minutes: number;
+  days: number;
+  km: number;
+  stations: number[];
+  longWait: { title: string; days: number; putOff: number; finishedAt: number } | null;
+  noticed: {
+    hours: { from: number; to: number; count: number; of: number } | null;
+    way: (WayRecordDTO & { blocker: Blocker }) | null;
+    calls: CallHabitDTO | null;
+  };
+}
+
 /** A completion taken back (server lib/undoCompletion.ts): the quest and totals as they are again. */
 export interface UncompleteQuestResult {
   quest: Quest;
@@ -657,6 +700,17 @@ export const api = {
     /** Today's bounty board: quests that keep being put off, and the one picked, if any. */
     bounty: () => request<BountyDTO>('/journey/bounty'),
     takeBounty: (questId: string) => request<BountyDTO>('/journey/bounty', { method: 'POST', body: JSON.stringify({ questId }) }),
+  },
+  coach: {
+    today: () => request<CoachTodayDTO>('/coach/today'),
+    repairStreak: () => request<{ totalXP: number; currentStreak: number; multiplier: number }>('/coach/streak', { method: 'POST' }),
+    letter: () => request<LetterDTO | null>('/coach/letter'),
+    stuck: (questId: string) => request<StuckDTO>(`/coach/quests/${questId}/stuck`),
+    pickWay: (questId: string, body: { blocker: Blocker; way: Way; first?: string; startId?: string }) =>
+      request<{ minutes: number }>(`/coach/quests/${questId}/stuck`, { method: 'POST', body: JSON.stringify(body) }),
+    note: (questId: string) => request<{ text: string; at: string } | null>(`/coach/quests/${questId}/note`),
+    leaveNote: (questId: string, text: string) =>
+      request<{ text: string; at: string } | null>(`/coach/quests/${questId}/note`, { method: 'PUT', body: JSON.stringify({ text }) }),
   },
   quests: {
     list: (clerkId = getCurrentClerkId()) =>

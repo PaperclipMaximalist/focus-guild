@@ -53,7 +53,9 @@ import { findStep, stepAsQuest } from './stepTree';
 import { QuestModal } from './QuestModal';
 import { sheetHistory } from './sheetHistory';
 import { useDialog } from '../lib/useDialog';
-import { ArrowLeft, CalendarCheck, CalendarClock, Check, Pencil, Play, RotateCcw, Timer, Trash2, TriangleAlert, Undo2, WandSparkles, X } from 'lucide-react';
+import { LeftOff } from '../coach/PickUpNote';
+import { useCoachStore } from '../store/useCoachStore';
+import { ArrowLeft, CalendarCheck, Bookmark, CalendarClock, Check, DoorOpen, Pencil, Play, RotateCcw, Timer, Trash2, TriangleAlert, Undo2, WandSparkles, X } from 'lucide-react';
 
 interface Props {
   open: boolean;
@@ -91,6 +93,8 @@ export function QuestDetail({ open, quest: parentQuest, onClose, onEdit, onCompl
   const pushToast = useToastStore((s) => s.push);
   const startTimer = useTimerStore((s) => s.start);
   const showTimer = useTimerStore((s) => s.show);
+  const openStuck = useCoachStore((s) => s.openStuck);
+  const openNote = useCoachStore((s) => s.openNote);
   const timerRunning = useTimerStore((s) => !!s.active);
   // The plan's days and which are off (round3 contract 2), for "back Monday".
   const planDays = useScheduleStore((s) => s.days);
@@ -501,6 +505,8 @@ export function QuestDetail({ open, quest: parentQuest, onClose, onEdit, onCompl
               {totalXP > 0 && <span className="font-normal" style={{ color: 'var(--color-muted)' }}>{` · ${totalXP} XP earned`}</span>}
             </p>
 
+            {!finished && !!quest.actualMinutes && <LeftOff questId={quest.id} className="-mt-2 mb-4" />}
+
             {/* Tags */}
             {quest.tags && quest.tags.length > 0 && (
               <div className="mb-4 flex flex-wrap gap-1.5">
@@ -706,6 +712,18 @@ export function QuestDetail({ open, quest: parentQuest, onClose, onEdit, onCompl
                   </>
                 )}
               </div>
+              {!finished && !timerRunning && (
+                <div className="flex flex-wrap items-center gap-x-4">
+                  <button type="button" onClick={() => { onClose(); openStuck(quest); }} aria-haspopup="dialog" className="inline-flex min-h-11 items-center gap-1.5 text-[13px] font-semibold text-(--color-muted) underline-offset-2 hover:underline">
+                    <DoorOpen size={14} aria-hidden /> Can’t get started?
+                  </button>
+                  {!!quest.actualMinutes && (
+                    <button type="button" onClick={() => { onClose(); openNote(quest); }} aria-haspopup="dialog" className="inline-flex min-h-11 items-center gap-1.5 text-[13px] font-semibold text-(--color-muted) underline-offset-2 hover:underline">
+                      <Bookmark size={14} aria-hidden /> Note for next time
+                    </button>
+                  )}
+                </div>
+              )}
               <div className="flex flex-wrap items-center gap-2">
                 {offerToday ? (
                   <button type="button" onClick={() => void handleDoToday()} disabled={movingToday} className="btn-quiet disabled:opacity-50">

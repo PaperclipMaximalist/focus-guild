@@ -52,6 +52,11 @@ export interface ActiveSession {
   sendKey?: string;
   /** A sitting on a long quest, started as today's bounty: reaching `durationMin` claims it (journey/SittingRow.tsx). */
   sitting?: boolean;
+  /**
+   * Started from "I'm stuck": what was agreed, in one line. `partial` when the
+   * deal is only a piece of the quest, so stopping at the end is the plan.
+   */
+  deal?: { line: string; partial: boolean };
   /** How long the member said it would really take, in minutes (journey/TimeCallRow.tsx). */
   called?: number;
 }
@@ -110,7 +115,7 @@ interface TimerState {
   open: boolean;
   show: () => void;
   hide: () => void;
-  start: (input: { questId: string; questTitle: string; durationMin: number; daily?: boolean; sitting?: boolean }) => void;
+  start: (input: { questId: string; questTitle: string; durationMin: number; daily?: boolean; sitting?: boolean; deal?: ActiveSession['deal'] }) => void;
   /** Call the session's time, or take the call back with null. */
   callTime: (minutes: number | null) => void;
   pause: () => void;
@@ -183,6 +188,7 @@ export const useTimerStore = create<TimerState>((set, get) => ({
       durationMin: input.durationMin,
       daily: input.daily ?? false,
       sitting: input.sitting ?? false,
+      deal: input.deal,
       startedAt: Date.now(),
       pausedAt: null,
       pausedTotalMs: 0,

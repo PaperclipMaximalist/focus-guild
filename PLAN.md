@@ -13,8 +13,11 @@ finish it, a try on a real phone, and the mascot's new name and look
 
 **On a branch 2026-12-24, not merged:** three pieces of gamification, asked for by
 the owner ("genuinely interesting gamification features"): the Journey, the bounty
-board and calling your time (feature map in `FocusGuildInstructions.md`). No
-migration. Nobody but simulated members has used them, so whether they bring
+board and calling your time (feature map in `FocusGuildInstructions.md`). Then four
+more, asked for as "research user psychology, marketing and more, find more, smart
+features to add in": a way in when a quest is hard to start, a note for next time,
+a welcome back with a streak that can be earned back, and a weekly letter. What the
+research says and what was left out: `docs/MOTIVATION_RESEARCH.md`. No migration. Nobody but simulated members has used them, so whether they bring
 people back is still a question for the first testers. Not tried on a real phone.
 
 **Status 2026-12-05:** `main` moved again, at the owner's word ("you need to deploy

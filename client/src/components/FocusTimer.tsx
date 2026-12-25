@@ -6,7 +6,7 @@
  *   - Complete (or "Complete step") — logs the session's time once, then completes.
  *     For "Rest of <title>" (a quest whose steps are still open) it only saves
  *     the time and says so: completing would close every open step (timerFinish.ts)
- *     For a sitting (today's bounty on a long quest) it saves the time and stops,
+ *     For a sitting (today's bounty on a long quest) or an agreed piece ("I'm stuck") it saves the time and stops,
  *     and finishing the whole quest is the small button under it.
  *   - Discard N min — ends the session without logging; Undo in the toast
  *   - Stop for now, save N min — logs the time and ends the session; on a failed
@@ -31,6 +31,9 @@ import { finishMode, restText } from './timerFinish';
 import { announceSitting } from '../journey/arrival';
 import { SittingRow } from '../journey/SittingRow';
 import { TimeCallRow } from '../journey/TimeCallRow';
+import { DealRow } from '../coach/DealRow';
+import { LeftOff } from '../coach/PickUpNote';
+import { useCoachStore } from '../store/useCoachStore';
 import { useJourneyStore } from '../store/useJourneyStore';
 
 interface Props {
@@ -94,8 +97,10 @@ export function FocusTimer({ open, onClose, onComplete }: Props) {
   if (!open || !active) return null;
   const ms = remainingMs();
   const overrun = ms < 0;
+  // Only a piece of the quest was agreed (a sitting, or a way in after "I'm stuck"): stopping is the plan.
+  const piece = !!active.sitting || !!active.deal?.partial;
   // Past the end of a sitting is a good place to be, not an alarm.
-  const alarm = overrun && !active.sitting;
+  const alarm = overrun && !piece;
   const totalMs = active.durationMin * 60_000;
   const pctDone = Math.min(100, Math.max(0, ((totalMs - ms) / totalMs) * 100));
   const paused = active.pausedAt !== null;
@@ -129,7 +134,7 @@ export function FocusTimer({ open, onClose, onComplete }: Props) {
       stop();
       onClose();
       if (logged > 0) {
-        pushToast({ icon: Clock, title: `${logged} min saved`, sub: `Logged on ${title}`, variant: 'xp' });
+        if (!useCoachStore.getState().askNote({ id: active.questId, title }, logged)) pushToast({ icon: Clock, title: `${logged} min saved`, sub: `Logged on ${title}`, variant: 'xp' });
         // Time saved, nothing finished: Tock's time line, never the seal (contract 9).
         duckReact('timeLogged');
       }
@@ -223,7 +228,7 @@ export function FocusTimer({ open, onClose, onComplete }: Props) {
           className="text-center"
         >
           <p className="text-xs uppercase tracking-widest mb-2" style={{ color: 'var(--color-muted)' }}>
-            {paused ? 'Paused' : overrun ? (active.sitting ? 'Still going' : 'Overtime') : 'Focusing'}
+            {paused ? 'Paused' : overrun ? (piece ? 'Still going' : 'Overtime') : 'Focusing'}
           </p>
           <p
             className="text-sm font-semibold mb-6 max-w-md mx-auto px-4"
@@ -236,6 +241,8 @@ export function FocusTimer({ open, onClose, onComplete }: Props) {
               {[done.note, pauses].filter(Boolean).join(' · ')}
             </p>
           )}
+
+          <LeftOff questId={active.questId} className="-mt-3 mb-6 max-w-md justify-center px-4" />
 
           {/* Big countdown */}
           <motion.div
@@ -277,7 +284,7 @@ export function FocusTimer({ open, onClose, onComplete }: Props) {
           </div>
         </motion.div>
 
-        {sittingNeeds !== null ? <SittingRow session={active} now={now} needs={sittingNeeds} /> : mode !== 'rest' && !partOfMore && <TimeCallRow session={active} now={now} />}
+        {sittingNeeds !== null ? <SittingRow session={active} now={now} needs={sittingNeeds} /> : active.deal ? <DealRow deal={active.deal} kept={overrun} /> : mode !== 'rest' && !partOfMore && <TimeCallRow session={active} now={now} />}
 
         <div className="mt-10 flex flex-wrap items-center justify-center gap-3 px-4">
           {paused ? (
@@ -298,13 +305,13 @@ export function FocusTimer({ open, onClose, onComplete }: Props) {
             </button>
           )}
           <button
-            onClick={active.sitting ? handleKeepProgress : handleDone}
+            onClick={piece ? handleKeepProgress : handleDone}
             disabled={completing}
             aria-busy={completing}
             className="min-h-11 rounded-md px-6 py-2.5 text-sm font-semibold text-(--color-on-primary) disabled:opacity-50"
             style={{ background: 'var(--color-green)' }}
           >
-            <span className="inline-flex items-center gap-2"><Check size={16} strokeWidth={2.5} aria-hidden /> {completing ? 'Saving…' : active.sitting ? sittingButton(unlogged) : done.button}</span>
+            <span className="inline-flex items-center gap-2"><Check size={16} strokeWidth={2.5} aria-hidden /> {completing ? 'Saving…' : piece ? sittingButton(unlogged) : done.button}</span>
           </button>
           <button
             onClick={() => fire('drop', handleDiscard)}
@@ -321,12 +328,12 @@ export function FocusTimer({ open, onClose, onComplete }: Props) {
         {/* For "Rest of" the main button already saves and stops: a second one saying the same is left out. */}
         {mode !== 'rest' && (
           <button
-            onClick={active.sitting ? handleDone : handleKeepProgress}
+            onClick={piece ? handleDone : handleKeepProgress}
             disabled={completing}
             className="mt-1 min-h-11 px-3 text-xs font-semibold underline-offset-2 hover:underline disabled:opacity-50"
             style={{ color: 'var(--color-muted)' }}
           >
-            {active.sitting ? 'The whole quest is finished' : stopLabel(unlogged)}
+            {piece ? 'The whole quest is finished' : stopLabel(unlogged)}
           </button>
         )}
         {error && (

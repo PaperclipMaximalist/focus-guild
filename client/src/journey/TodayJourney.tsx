@@ -8,6 +8,7 @@ import { Link } from 'react-router-dom';
 import { ChevronRight, Mail } from 'lucide-react';
 import { PAGES } from '../lib/names';
 import { unreadStops, useJourneyStore } from '../store/useJourneyStore';
+import { LetterRow } from '../coach/WeekLetter';
 import { BountyBoard } from './BountyBoard';
 import { PlacePicture } from './PlacePicture';
 import { TrackLine } from './TrackLine';
@@ -36,6 +37,7 @@ export function TodayJourney() {
         </Link>
       </div>
       <div className="panel rows overflow-hidden">
+        <LetterRow unreadOnly />
         {newest !== undefined && (
           <button
             type="button"

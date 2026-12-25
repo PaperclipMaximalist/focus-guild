@@ -39,7 +39,7 @@
  */
 
 import { ACHIEVEMENTS, type AchievementContext } from './achievements.js';
-import { updateStreak } from './streak.js';
+import { computeMultiplier, updateStreak } from './streak.js';
 import type { HoursWindow } from './scheduler/tz.js';
 import { memberDay } from './memberDay.js';
 
@@ -50,6 +50,12 @@ export const UNDO_WINDOW_MS = 10 * 60_000;
 export const SITTING_REASON = 'bounty_sitting';
 /** XP events whose write also moved the streak (lib/streak.ts updateStreak was called for them). */
 export const STREAK_REASONS: readonly string[] = ['quest_complete', 'recurring_complete', 'hours_logged', SITTING_REASON];
+
+/**
+ * A paused streak brought back (lib/comeback.ts) is an XP event worth 0 whose
+ * reason ends in the days it gave back: `streak_repair:9`.
+ */
+export const STREAK_REPAIR = 'streak_repair:';
 
 export type QuestStatus = 'ACTIVE' | 'COMPLETE' | 'NOT_TODAY' | 'RESCUE';
 const OPEN_STATUSES: readonly QuestStatus[] = ['ACTIVE', 'NOT_TODAY', 'RESCUE'];
@@ -332,6 +338,10 @@ function replayWithout(
         workingHours: clock.workingHours,
       });
       state = { currentStreak: res.newStreak, multiplier: res.newMultiplier };
+    }
+    if (e.reason?.startsWith(STREAK_REPAIR)) {
+      const currentStreak = state.currentStreak + (Number(e.reason.slice(STREAK_REPAIR.length)) || 0);
+      state = { currentStreak, multiplier: computeMultiplier(currentStreak) };
     }
     if (l) streakAfter.set(l.entryId, state.currentStreak);
     last = e.createdAt;

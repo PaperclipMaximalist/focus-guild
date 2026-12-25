@@ -5,17 +5,19 @@
  */
 
 import { useState } from 'react';
-import { Check, ChevronDown, Play, Target, Timer, TriangleAlert } from 'lucide-react';
+import { Check, ChevronDown, DoorOpen, Play, Target, Timer, TriangleAlert } from 'lucide-react';
 import { errorText, type BountyDTO, type BountyOfferDTO } from '../lib/api';
 import { sfxClick } from '../lib/sfx';
 import { useToastStore } from '../components/toastStore';
 import { sittingText } from './journeyWords';
+import { useCoachStore } from '../store/useCoachStore';
 import { useJourneyStore } from '../store/useJourneyStore';
 import { useTimerStore } from '../store/useTimerStore';
 
 export function BountyBoard({ bounty, compact = false }: { bounty: BountyDTO; compact?: boolean }) {
   const take = useJourneyStore((s) => s.take);
   const load = useJourneyStore((s) => s.load);
+  const openStuck = useCoachStore((s) => s.openStuck);
   const pushToast = useToastStore((s) => s.push);
   const [open, setOpen] = useState(!compact);
   const [busy, setBusy] = useState<string | null>(null);
@@ -56,6 +58,9 @@ export function BountyBoard({ bounty, compact = false }: { bounty: BountyDTO; co
           title={mark.title}
           sub={`Today’s bounty, +${xp} XP ${mark.sitting ? sittingText(mark) : 'when you finish it'}${mark.parentTitle ? `. A step of ${mark.parentTitle}` : ''}`}
         >
+          <button type="button" onClick={() => openStuck(mark)} aria-haspopup="dialog" aria-label={`Stuck on ${mark.title}?`} className="icon-btn shrink-0">
+            <DoorOpen size={17} aria-hidden />
+          </button>
           <StartButton offer={mark} />
           {others.length > 0 && <Fold open={open} onClick={() => setOpen((v) => !v)} label="Swap the bounty for another quest" />}
         </Row>
@@ -83,11 +88,12 @@ export function BountyBoard({ bounty, compact = false }: { bounty: BountyDTO; co
 }
 
 export function StartButton({ offer }: { offer: Pick<BountyOfferDTO, 'id' | 'title' | 'minutes'> & { sitting?: boolean; done?: number } }) {
-  const running = useTimerStore((s) => s.active?.questId === offer.id);
+  // One session at a time: with the timer on something else, this opens it rather than ending it.
+  const running = useTimerStore((s) => s.active?.questTitle);
   const start = useTimerStore((s) => s.start);
   const show = useTimerStore((s) => s.show);
   return running ? (
-    <button type="button" onClick={show} className="btn-quiet shrink-0" aria-label={`Open the timer for ${offer.title}`}>
+    <button type="button" onClick={show} className="btn-quiet shrink-0" aria-label={`Open the timer, running on ${running}`}>
       <Timer size={14} aria-hidden /> Timer
     </button>
   ) : (

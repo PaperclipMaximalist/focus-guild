@@ -58,6 +58,7 @@ import { CommandPalette } from './components/CommandPalette';
 import { QuestOpenHost } from './components/QuestOpenHost';
 import { FAB } from './components/FAB';
 import { PostcardHost } from './journey/PostcardHost';
+import { CoachHosts } from './coach/CoachHosts';
 import { pageNameFor, showsAddButton } from './components/navModel';
 import { PAGES } from './lib/names';
 import { RankThemeController } from './components/RankThemeController';
@@ -345,6 +346,8 @@ function AuthenticatedApp() {
         <QuestOpenHost />
         {/* The journey's open postcard, from a notice, Today or the Journey page. */}
         <PostcardHost />
+        {/* "I'm stuck", the note for next time, and the weekly letter. */}
+        <CoachHosts />
         {/* The phone's one floating add button, on every main page (navModel.showsAddButton). After main, so a page's own takes precedence (fabOwner.ts). */}
         <MainPageFAB />
         <ToastContainer />
