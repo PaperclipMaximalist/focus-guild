@@ -4,6 +4,13 @@ The living roadmap: what's done, what's open, in priority order. Current
 state and how to run everything: `FocusGuildInstructions.md` → "Current
 Build Phase". History with hours: `WORKLOG.md`.
 
+**Status 2026-12-24:** `main` gained the first-open tour for new accounts, at the
+owner's word ("afterwards just deploy it"): a pitch with sourced numbers, a pick
+of the seven worlds, and a set-up done with the member's own quests. Client
+only, no migration. `docs/FIRST_OPEN_TOUR.md`. Open: whether real new people
+finish it, a try on a real phone, and the mascot's new name and look
+(`client/src/tour/guide.tsx`).
+
 **Status 2026-12-23, the intro film:** built on branch `claude/project-thread-awzylp`
 (draft pull request, not merged, not deployed). A film of 3:00 that is the pitch and
 the website's first screen for a signed-out visitor; their own words become its first

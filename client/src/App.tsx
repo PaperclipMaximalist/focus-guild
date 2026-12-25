@@ -62,6 +62,7 @@ import { pageNameFor, showsAddButton } from './components/navModel';
 import { PAGES } from './lib/names';
 import { RankThemeController } from './components/RankThemeController';
 import { MascotDock } from './components/mascot/MascotDock';
+import { TourHost } from './tour/TourHost';
 import { Backdrop } from './lines/Dressing';
 
 const CLERK_ENABLED = Boolean(import.meta.env.VITE_CLERK_PUBLISHABLE_KEY);
@@ -366,6 +367,8 @@ function AuthenticatedApp() {
         <Backdrop />
         <MascotDock />
         <BottomNav />
+        {/* A new member's first visit: the tour, over everything but notices (tour/). */}
+        <TourHost />
       </Shell>
     </BrowserRouter>
     </MotionConfig>
