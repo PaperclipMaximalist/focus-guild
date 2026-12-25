@@ -207,3 +207,22 @@ def reflections(strength=1.6, warm='#FFD9A0', cool='#5A62D8', dark='#0C0A22'):
     for p,c in ((.38,cool),(.47,dark),(.60,dark),(.68,warm)): e.new(p).color=srgb(c)
     b=N('ShaderNodeBackground'); b.inputs[1].default_value=strength; L(r.outputs[0],b.inputs[0])
     lp=N('ShaderNodeLightPath'); m=N('ShaderNodeMixShader'); L(lp.outputs['Is Glossy Ray'],m.inputs[0]); L(bg.outputs[0],m.inputs[1]); L(b.outputs[0],m.inputs[2]); L(m.outputs[0],out.inputs[0])
+
+
+def bloom(s, path, strength=1.0):
+    """A second picture with every lamp off but the lit parts, blurred and laid back as light in the air."""
+    from PIL import Image, ImageChops, ImageFilter
+    lamps_=[o for o in s.objects if o.type=='LIGHT']; w=s.world.node_tree; bgs=[n for n in w.nodes if n.type=='BACKGROUND']; keep=[(n.inputs[1].default_value) for n in bgs]
+    for o in lamps_: o.hide_render=True
+    for n in bgs: n.inputs[1].default_value=0
+    rx,ry,sm=s.render.resolution_x,s.render.resolution_y,s.cycles.samples; s.render.resolution_x,s.render.resolution_y,s.cycles.samples=max(1,rx//2),max(1,ry//2),8; t=path+'.glow.png'; shot(s,t)
+    s.render.resolution_x,s.render.resolution_y,s.cycles.samples=rx,ry,sm
+    for o in lamps_: o.hide_render=False
+    for n,v in zip(bgs,keep): n.inputs[1].default_value=v
+    im=Image.open(path).convert('RGBA'); g=Image.open(t).convert('RGBA'); os.remove(t); flat=Image.new('RGB',g.size); flat.paste(g,(0,0),g); k=ry/1000
+    air=None
+    for r,a in ((5,.55),(16,.60),(46,.60)):
+        q=flat.filter(ImageFilter.GaussianBlur(r*k/2)).point(lambda v,a=a:int(min(255,v*a*strength))); air=q if air is None else ImageChops.add(air,q)
+    air=air.resize(im.size,Image.BICUBIC); A=np.asarray(im).astype(np.float32)/255; L=np.asarray(air).astype(np.float32)/255
+    al=A[...,3:]; la=L.max(-1,keepdims=True); front=A[...,:3]*al; col=1-(1-front)*(1-L); out=np.maximum(al,la+al*(1-la)); rgb=np.where(out>1e-4,col/np.maximum(out,1e-4),0)
+    Image.fromarray((np.clip(np.concatenate([rgb,out],-1),0,1)*255+.5).astype(np.uint8)).save(path)
