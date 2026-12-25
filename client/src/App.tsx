@@ -2,7 +2,7 @@ import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { MotionConfig } from 'framer-motion';
 import { BrowserRouter, Routes, Route, useLocation } from 'react-router-dom';
 import { SignedIn, SignedOut, SignIn, useAuth, useClerk, useUser } from '@clerk/clerk-react';
-import { PenLine, Route as RouteIcon, Trophy } from 'lucide-react';
+import { PenLine, Play, Route as RouteIcon, Trophy } from 'lucide-react';
 import { useUserStore } from './store/useUserStore';
 import { onSessionEnded, setAuthTokenGetter, setCurrentClerkId } from './lib/api';
 import { startPageLifecycle } from './lib/webResume';
@@ -20,6 +20,8 @@ import {
   APP_LINK_PATH,
   type LinkRequest,
 } from './native/linkRequest';
+import { Intro } from './intro/Intro';
+import { introSeen, markIntroSeen, wantsIntro } from './intro/seen';
 import AppLink from './pages/AppLink';
 import Today from './pages/Today';
 import CheckIn from './pages/CheckIn';
@@ -235,6 +237,14 @@ function Pitch() {
 function SignInLanding({ redirectUrl }: { redirectUrl?: string }) {
   // Said once, when Delete account is what brought the member back here.
   const [notice] = useState(readDeletedNotice);
+  // The film, once, for a stranger at the front door; never on the app's own sign-in.
+  const [intro, setIntro] = useState(
+    () => !redirectUrl && !notice && wantsIntro(window.location, introSeen(), document.documentElement.classList.contains('standalone')),
+  );
+  const closeIntro = () => {
+    markIntroSeen();
+    setIntro(false);
+  };
   useEffect(() => {
     document.title = 'Sign in · Focus Guild';
     clearDeletedNotice();
@@ -248,7 +258,15 @@ function SignInLanding({ redirectUrl }: { redirectUrl?: string }) {
           </p>
         )}
         <Pitch />
+        {!redirectUrl && (
+          <p className="mx-auto mt-5 max-w-md lg:mx-0">
+            <button type="button" onClick={() => setIntro(true)} className="btn-quiet">
+              <Play size={16} aria-hidden /> Watch the intro
+            </button>
+          </p>
+        )}
       </div>
+      {intro && <Intro onClose={closeIntro} />}
       <SignIn
         routing="hash"
         {...(redirectUrl ? { forceRedirectUrl: redirectUrl, signUpForceRedirectUrl: redirectUrl } : {})}

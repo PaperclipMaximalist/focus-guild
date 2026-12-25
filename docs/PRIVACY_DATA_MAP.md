@@ -92,6 +92,8 @@ Logged afterwards: Ask stores the question text in the activity log (`chronicle.
 | Pending sign-in (PKCE verifier, state) | sessionStorage, minutes only | `auth.ts:59,84-120` |
 | Active focus timer session (quest id, **quest title**, duration, start/pause times) | localStorage `focusGuild.activeSession` | `client/src/store/useTimerStore.ts:47-62` |
 | End-of-day reflections (text, rating) by date | localStorage `focusGuild.reflections` (also posted to the server's journal) | `client/src/components/EndOfDayReflection.tsx:13-40,88-91` |
+| What a signed-out visitor types into the intro film ("What have you been putting off?"), as the quick-add box's draft; gone when the tab closes, and only sent if they sign up and add it themselves | sessionStorage, the quick-add draft | `client/src/intro/Intro.tsx`, `client/src/components/quickAddDraft.ts` |
+| Whether the intro film has been seen | localStorage `fg:intro` | `client/src/intro/seen.ts` |
 | Unsent journal draft | localStorage `fg:journal-draft` | `client/src/pages/Chronicle.tsx:35-56` |
 | Which AI features the member allowed, for which provider (`own:openai|breakDown`, `guild:anthropic|askGuild`…); no text, no key | localStorage `fg:ai-consent`, cleared by "Ask me again before sending" | `client/src/lib/aiConsent.ts` |
 | "Your account and everything in it was deleted." (app, after Delete account) | sessionStorage `focusGuild.authNotice`, read once by the sign-in screen | `client/src/native/auth.ts` (`deleteAccountFromApp`) |

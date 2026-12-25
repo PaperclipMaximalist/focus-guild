@@ -11,6 +11,18 @@ only, no migration. `docs/FIRST_OPEN_TOUR.md`. Open: whether real new people
 finish it, a try on a real phone, and the mascot's new name and look
 (`client/src/tour/guide.tsx`).
 
+**Status 2026-12-23, the intro film:** built on branch `claude/project-thread-awzylp`
+(draft pull request, not merged, not deployed). A film of 3:00 that is the pitch and
+the website's first screen for a signed-out visitor; their own words become its first
+quest. This is the fourth cut. The third answered Alex's notes on the second: the opening is light pencil
+on dark paper again, a hole opens in the laptop and pulls him in, the new world has no
+colour but his (faded) and the slimes', his quests go round the crystal, and nobody speaks
+aloud any more (music, sound effects and written lines). The fourth, after "make parts of the video cooler", has a focus machine
+that really works, a mirror floor and brass rings inside the crystal, and giant wheels on
+the horizon. No server, database or
+deploy-setting change. Open: Alex's verdict on it, and a try on a real phone. Everything
+about it: `design/intro/README.md`.
+
 **Status 2026-12-05:** `main` moved again, at the owner's word ("you need to deploy
 the previous rounds of changes, with the new mascot and major bug fixes into the
 actual website first"). It is the branch `live-fix` (worktree
