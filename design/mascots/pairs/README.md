@@ -6,15 +6,19 @@ creature. These are Python code for Blender (`pip install bpy pillow numpy`) and
 
 ## Where it stands
 Alex chose **Latch** ("I love Latch"), turned down Wick ("the 3d fuzz makes it look a bit annoying"), and asked for the
-idea of Tycho to be merged into the original Tock, whose "unique vibes" fit the sci-fi themes better. That is `tock.py`:
-the courier's dome, LED cat face, neon ears, brass collar, poncho, seal and boots from `../tock/`, with Tycho's hollow
-ring behind the head as a clock halo. Its five worlds light up, one per finished quest on Today.
+idea of Tycho to be merged into the original Tock. That is `tock.py`: the courier's dome, LED face, brass collar, poncho,
+seal and boots from `../tock/`, inside one of Tycho's hollow rings. On 2026-12-25 Alex asked for three changes, all in:
 
-Options: `mood=calm|happy|delighted|focus|worry|asleep|wink`, `lit=0..5` worlds lit, `ears=0|1`, `face=led|lens` (Tycho's
-eyes in the dome), `sky=halo|gyro` (one ring or two), `part=head` for icons. The LED face and one ring won side by side:
-the lens eyes hide the character and a second ring crosses the ears. `tock_skin.py` draws the print on the poncho.
+- **The worlds orbit Tock.** Five of them, one per quest on Today, lit when it is complete; they pass behind and in front.
+- **The legs fold away.** The boots swing up under a cup and two shells close round them into a ball (`legs=0..1`).
+- **No cat ears.** `ears=1` still brings them back.
 
-    python run.py tock out.png 620 24 mood=happy lit=4 ears=1
+The options are listed at the top of `tock.py`. `tock_skin.py` draws the print on the poncho. `anim.py` draws the moving
+loop in layers (ring behind, low body, head, hand, ring in front, worlds), about 100 small pictures and 10 minutes on four
+cores; the app can use the same layers.
+
+    python run.py tock out.png 620 24 mood=happy lit=4 legs=1 phase=.2
+    python anim.py render DIR 0 2 & python anim.py render DIR 1 2; python anim.py film DIR out.mp4
     python pair.py C out.png 1800 40
 
 ## All five models

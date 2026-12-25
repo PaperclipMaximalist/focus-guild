@@ -386,6 +386,7 @@ Rebuilt from file timestamps; the phase log lists Phases 2–6 as done this day.
 - The first 3D version had a round white helmet and a dark visor. Alex: "this looks too much like many other designs"; wanted hollow rings, mechanical parts and the old glass dome. The second version is a clock under a glass bell with a body of floating hollow rings, and the other three robots follow it.
 - 2026-12-24: Alex found the second version mediocre and the name Tock boring, and asked for research and two mascots: a drastically better robot and a magical guild creature. Four candidates are modelled in `design/mascots/pairs` (Tycho, Wick, Quint, Latch); a paper dragon and a robot in a wheel were tried and dropped. None is in the app until Alex picks.
 - 2026-12-24, later: Alex chose Latch, turned down Wick, and asked for Tycho to be merged into the original Tock. `design/mascots/pairs/tock.py` is that robot in 3D (LED cat face, neon ears, poncho, seal, and a halo ring with five worlds); Latch gained light, stars and a happier fed face. Still not in the app.
+- 2026-12-25: at Alex's word the cat ears came off, the five worlds now orbit Tock on one ring, and the legs fold up into a ball. `design/mascots/pairs/anim.py` draws it as a ten-second loop in layers. Still not in the app.
 - Not done by a person yet: nobody has seen him on a real phone.
 
 
