@@ -11,7 +11,7 @@ for each quest on Today (shared out when there are more), and one lights up when
 completed; now and then, and after a seal, his legs fold up into a ball. **Latch** is a
 living treasure chest who eats completed quests: by the completed list on Today, and in the
 Trophy Room. Both are models written as code (`design/mascots/pairs`; its README says how to
-change and bake them); the app shows pictures and moves them with CSS. The three glowing
+change and bake them); the app shows pictures and moves them itself (`drift.ts`). The three glowing
 rings on the floor under Tock are gone; the three counts are still beside him. Client only,
 no migration. Open: a try on a real phone.
 
