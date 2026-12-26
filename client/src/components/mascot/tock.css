@@ -4,6 +4,7 @@
 
 .tock-art {
   position: relative;
+  isolation: isolate;
   -webkit-user-select: none;
   user-select: none;
 }
@@ -37,18 +38,23 @@
   animation: tock-bob 3.4s ease-in-out infinite;
 }
 
-/* ── The orbit. A world's box is no bigger than the world: each one is a
-   layer the phone has to blend on every frame. It is there twice, behind him and in front, and each
-   copy shows for its own half of the trip. */
+/* ── The orbit. A world's box is no bigger than the world: each one is a layer
+   the phone has to blend on every frame. Tock.tsx says which side of him it
+   is on (data-side), at the moment it crosses. */
 .tock-world {
   position: absolute;
+  z-index: 3;
   pointer-events: none;
-  animation-name: tock-orbit, tock-behind;
-  animation-timing-function: linear, step-end;
-  animation-iteration-count: infinite;
+  animation: tock-orbit linear infinite;
 }
-.tock-world[data-side='front'] {
-  animation-name: tock-orbit, tock-before;
+.tock-world[data-side='back'] {
+  z-index: 0;
+}
+.tock-lean {
+  z-index: 1;
+}
+.tock-ring-front {
+  z-index: 2;
 }
 .tock-world i {
   position: absolute;
@@ -58,14 +64,6 @@
 /* A world lights up. */
 .tock-world i[data-lit] {
   animation: tock-lit 700ms cubic-bezier(0.2, 0.9, 0.3, 1.2);
-}
-@keyframes tock-behind {
-  0% { opacity: 1; }
-  50%, 100% { opacity: 0; }
-}
-@keyframes tock-before {
-  0% { opacity: 0; }
-  50%, 100% { opacity: 1; }
 }
 @keyframes tock-lit {
   0% { transform: scale(0.5); }

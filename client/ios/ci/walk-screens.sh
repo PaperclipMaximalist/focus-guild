@@ -24,6 +24,12 @@
 #   WALK_WAIT_SCALE   multiplies every wait for the console (default 1; may be 0.05)
 #   WALK_BLIND_SLEEP  seconds to wait per screen in mode C (default 8)
 #   SIM_NAME          printed in the summary when set
+#   WALK_MINUTES      stop walking after this long (default 25; a good walk takes about 10)
+#
+# A walk that goes wrong stops itself, because a Mac that is starved for long
+# enough drops off GitHub and takes every log with it: after WALK_MINUTES, or
+# after three screens in a row that never answered. Each line says what the app
+# was using, so a slow walk can be explained afterwards.
 set -euo pipefail
 
 udid="$1"
@@ -38,6 +44,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 screens_file="${SCREENS_FILE:-$here/screens.tsv}"
 scale="${WALK_WAIT_SCALE:-1}"
 blind_sleep="${WALK_BLIND_SLEEP:-8}"
+walk_minutes="${WALK_MINUTES:-25}"
 
 console_log="$out/demo-console.log"
 results="$out/.walk-results.txt"
@@ -47,6 +54,7 @@ mkdir -p "$out/screens-png" "$out/screens" "$out/store"
 touch "$out/.started"
 
 launch_pid=""
+watchdog_pid=""
 
 collect_logs() {
   # The app's own log lines from the simulator, and any crash report.
@@ -60,6 +68,7 @@ collect_logs() {
 cleanup() {
   local status=$?
   if [ -n "$launch_pid" ]; then kill "$launch_pid" 2>/dev/null || true; fi
+  if [ -n "$watchdog_pid" ]; then kill "$watchdog_pid" 2>/dev/null || true; fi
   if [ "$status" -ne 0 ]; then collect_logs; fi
   rm -f "$out/.started"
   exit "$status"
@@ -168,6 +177,16 @@ app_alive() {
   esac
 }
 
+# What the app's processes are using now: "web 45% 310MB, gpu 80% 120MB, swap 0.00M".
+usage() {
+  ps -Ao pcpu=,rss=,comm= 2>/dev/null | awk '
+    /WebKit.WebContent/ { wc += $1; wm += $2 }
+    /WebKit.GPU/        { gc += $1; gm += $2 }
+    /backboardd|SimRenderServer|SimMetalHost/ { rc += $1; rm += $2 }
+    END { printf "web %d%% %dMB, gpu %d%% %dMB, screen %d%% %dMB", wc, wm/1024, gc, gm/1024, rc, rm/1024 }' || true
+  sysctl -n vm.swapusage 2>/dev/null | awk '{ printf ", swap %s", $6 }' || true
+}
+
 # --- 1. is this a demo build -------------------------------------------------
 
 if [ ! -f "$app/public/demo-route.json" ]; then
@@ -235,6 +254,18 @@ if [ "$console_works" -eq 0 ]; then
   echo "::notice title=Screen walk mode::C, blind: ${mode_reason}."
 fi
 
+# The last resort, for a call to the simulator that never returns.
+( trap 'kill "$nap" 2>/dev/null; exit 0' TERM
+  sleep $((walk_minutes * 60 + 180)) & nap=$!
+  wait "$nap"
+  echo "::error title=Screen walk stuck::A simulator call never returned; shutting the simulator down."
+  xcrun simctl shutdown "$udid" 2>/dev/null
+  kill -TERM $$ ) &
+watchdog_pid=$!
+
+walk_started=$SECONDS
+stopped=""
+silent=0
 n=0
 total=0; n_ok=0; n_unconfirmed=0; n_missing=0; n_with_file=0
 
@@ -242,6 +273,12 @@ for look in $looks; do
   mkdir -p "$out/screens-png/$look"
   i=0
   while [ "$i" -lt "$count" ]; do
+    if [ $((SECONDS - walk_started)) -ge $((walk_minutes * 60)) ]; then
+      stopped="it was still going after ${walk_minutes} minutes"
+    elif [ "$silent" -ge 3 ]; then
+      stopped="three screens in a row never answered"
+    fi
+    if [ -n "$stopped" ]; then break 2; fi
     stem="${stems[$i]}"; path="${paths[$i]}"; timer="${timers[$i]}"
     i=$((i + 1))
     total=$((total + 1))
@@ -256,7 +293,9 @@ for look in $looks; do
       note="blind wait"
     elif [ "$wait_found" -eq 0 ]; then
       note="no acknowledgement in time"
+      silent=$((silent + 1))
     else
+      silent=0
       case "$wait_line" in *"(still loading)"*) note="still loading" ;; esac
     fi
 
@@ -281,8 +320,9 @@ for look in $looks; do
         n_unconfirmed=$((n_unconfirmed + 1))
       fi
     fi
-    printf '%-11s %-9s %-16s %-24s %5ss  %s\n' "$status" "$look" "$stem" "$path" "$wait_secs" "$note" >> "$results"
-    echo "${status}: ${look}/${stem} (${wait_secs} s)${note:+ - $note}"
+    used="$(usage)"
+    printf '%-11s %-9s %-16s %-24s %5ss  %s\n' "$status" "$look" "$stem" "$path" "$wait_secs" "${note:+$note; }$used" >> "$results"
+    echo "${status}: ${look}/${stem} (${wait_secs} s)${note:+ - $note} [${used}]"
   done
 done
 
@@ -321,6 +361,7 @@ store_copy night 17-timer 07_timer.png
   printf '%-11s %-9s %-16s %-24s %6s  %s\n' status look stem path waited note
   cat "$results"
   echo
+  if [ -n "$stopped" ]; then echo "Stopped early: ${stopped}."; fi
   echo "Totals: ${total} screens, ${n_ok} ok, ${n_unconfirmed} unconfirmed, ${n_missing} missing"
   echo
   echo "Console lines saying a route went unanswered:"
@@ -335,6 +376,11 @@ if [ "$n_missing" -gt 0 ]; then extra=", ${n_missing} missing"; fi
 echo "::notice title=Screen walk::${total} screens, ${n_unconfirmed} unconfirmed${extra}"
 
 # --- 9. verdict --------------------------------------------------------------
+
+if [ -n "$stopped" ]; then
+  echo "::error title=Screen walk stopped early::After ${total} screens: ${stopped}. walk-summary.txt says what the app was using at each one."
+  exit 1
+fi
 
 if [ $((n_with_file * 100)) -lt $((total * 90)) ]; then
   echo "::error title=Too few screenshots::Only ${n_with_file} of ${total} screens produced a picture (at least 90% are needed). See walk-summary.txt and demo-console.log."

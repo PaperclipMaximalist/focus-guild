@@ -25,3 +25,9 @@ export function worldsFor(done: number, total: number): Worlds {
   if (got === 0) return NONE_LIT;
   return { shown: MAX_WORLDS, lit: Math.max(1, Math.min(MAX_WORLDS - 1, Math.floor((got / total) * MAX_WORLDS))) };
 }
+
+/** Which side of him a world is on at a share of its trip (0 to 1: behind for the first half), and the ms until it crosses. */
+export function crossing(progress: number, tripMs: number): { side: 'back' | 'front'; wait: number } {
+  const back = progress < 0.5;
+  return { side: back ? 'back' : 'front', wait: ((back ? 0.5 : 1) - progress) * tripMs };
+}

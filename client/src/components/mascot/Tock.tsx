@@ -7,9 +7,8 @@
  * He is a 3D model, photographed in layers (design/mascots/pairs, bake_app.py):
  * the ring behind him, his legs, body, two hands, head, eyes and mouth, and the
  * ring in front. So little pictures make a lot of movement:
- *   - The worlds on the ring really orbit him: each is there twice, behind him
- *     and in front of him, and shows on the side it is on (worlds.ts says how
- *     many there are and which are lit).
+ *   - The worlds on the ring really orbit him, and pass behind him and in front
+ *     of him (worlds.ts says how many there are and which are lit).
  *   - Now and then, and after a seal, his legs fold up into a ball and he hops:
  *     a strip of twelve pictures, played forwards and later backwards.
  *   - A seal swaps the hand with the stamp: up high, then down (tock.css).
@@ -26,7 +25,7 @@ import { memo, useEffect, useRef, useState, useSyncExternalStore, type CSSProper
 import { isSceneEnabled, subscribeScene } from '../../lib/scene';
 import { ART, FOLD_STEPS, FRAME, MARK, WORLDS, type ArtPiece } from './tockArt';
 import { BLINKS, TOCK_FACES, type TockFace, type TockPose } from './tockShapes';
-import { ALL_LIT, MAX_WORLDS, type Worlds } from './worlds';
+import { ALL_LIT, MAX_WORLDS, crossing, type Worlds } from './worlds';
 import './tock-orbit.css';
 import './tock.css';
 
@@ -90,13 +89,44 @@ function FacePart({ art, face, blink }: { art: ArtPiece; face: TockFace; blink?:
   );
 }
 
-/** The worlds on one side of him. Both sides hold them all; each shows only while it is on that side. */
-function Orbit({ side, shown, lit }: Worlds & { side: 'back' | 'front' }) {
+/** The worlds. Each is there once and orbits by CSS; which side of him it is on is set here, at each crossing. */
+function Orbit({ shown, lit, still }: Worlds & { still: boolean }) {
   const [w, h] = WORLDS.size;
+  const refs = useRef<(HTMLSpanElement | null)[]>([]);
+  // A timer for each crossing (twice a trip), not an animation: a second one that switches
+  // sides would keep a phone's main thread busy on every frame.
+  useEffect(() => {
+    let t: ReturnType<typeof setTimeout>;
+    const sort = () => {
+      let next = Infinity;
+      for (const el of refs.current) {
+        const a = el?.getAnimations?.()[0];
+        if (!el || !a) continue;
+        const { side, wait } = crossing(Number(a.effect?.getComputedTiming().progress ?? 0), ORBIT_S * 1000);
+        if (el.dataset.side !== side) el.dataset.side = side;
+        next = Math.min(next, wait);
+      }
+      if (!still && next < Infinity) t = setTimeout(sort, next + 30);
+    };
+    sort();
+    // A page left in the background runs its timers late.
+    document.addEventListener('visibilitychange', sort);
+    return () => {
+      clearTimeout(t);
+      document.removeEventListener('visibilitychange', sort);
+    };
+  }, [shown, still]);
   return (
     <>
       {Array.from({ length: shown }, (_, k) => (
-        <span key={k} className="tock-world" data-side={side} style={{ ...box([50 - w / 2, 50 - h / 2, w, h]), animationDelay: `${(-ORBIT_S * (k + 0.3)) / shown}s`, animationDuration: `${ORBIT_S}s` }}>
+        <span
+          key={k}
+          ref={(el) => {
+            refs.current[k] = el;
+          }}
+          className="tock-world"
+          style={{ ...box([50 - w / 2, 50 - h / 2, w, h]), animationDelay: `${(-ORBIT_S * (k + 0.3)) / shown}s`, animationDuration: `${ORBIT_S}s` }}
+        >
           <i
             data-lit={k < lit || undefined}
             style={{
@@ -202,7 +232,6 @@ function Figure({ size, face, pose, worlds, wave }: { size: number; face: TockFa
       style={{ width: Math.round((size * FRAME.w) / FRAME.h), height: size }}
     >
       <Piece art={ART.ringBack} />
-      <Orbit side="back" {...worlds} />
       {pose === 'stamp' && <SealFlash />}
       <div className="tock-lean">
         <div className="tock-bob">
@@ -225,8 +254,8 @@ function Figure({ size, face, pose, worlds, wave }: { size: number; face: TockFa
           <Piece art={open ? ART.farOpen : ART.farSlip} className="tock-far" />
         </div>
       </div>
-      <Piece art={ART.ringFront} />
-      <Orbit side="front" {...worlds} />
+      <Piece art={ART.ringFront} className="tock-ring-front" />
+      <Orbit {...worlds} still={still} />
     </div>
   );
 }
