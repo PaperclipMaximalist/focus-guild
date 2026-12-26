@@ -16,9 +16,12 @@ import {
 import { Check, Lock, Star } from 'lucide-react';
 import { PageHeading } from '../components/PageHeading';
 import { PAGES } from '../lib/names';
+import { Latch } from '../components/mascot/Latch';
+import { useMascotStore } from '../store/useMascotStore';
 
 export default function Trophies() {
   const { unlocked, loaded, load } = useAchievementsStore();
+  const mascotOn = useMascotStore((s) => s.enabled);
 
   useEffect(() => {
     if (!loaded) load();
@@ -41,38 +44,42 @@ export default function Trophies() {
 
       {/* Progress hero */}
       <div
-        className="rounded-(--radius-card) border p-5"
+        className="flex items-center gap-4 rounded-(--radius-card) border p-5"
         style={{
           borderColor: 'var(--color-border)',
           background: 'var(--color-surface)',
         }}
       >
-        <div className="flex items-end justify-between gap-3 mb-2">
-          <div>
-            <div className="text-3xl font-extrabold" style={{ color: 'var(--color-text)' }}>
-              {unlockedCount}<span className="text-lg font-bold" style={{ color: 'var(--color-muted)' }}> / {TOTAL_ACHIEVEMENTS}</span>
+        {/* Latch guards the treasure: peeking out until there is some. */}
+        {mascotOn && <Latch size={104} mood={unlockedCount > 0 ? 'fed' : 'peek'} className="-my-1" />}
+        <div className="min-w-0 flex-1">
+          <div className="flex items-end justify-between gap-3 mb-2">
+            <div>
+              <div className="text-3xl font-extrabold" style={{ color: 'var(--color-text)' }}>
+                {unlockedCount}<span className="text-lg font-bold" style={{ color: 'var(--color-muted)' }}> / {TOTAL_ACHIEVEMENTS}</span>
+              </div>
+              <div className="text-xs" style={{ color: 'var(--color-muted)' }}>trophies earned</div>
             </div>
-            <div className="text-xs" style={{ color: 'var(--color-muted)' }}>trophies earned</div>
-          </div>
-          <div className="text-right">
-            <div className="text-xl font-bold" style={{ color: 'var(--color-gold)' }}>
-              <span className="inline-flex items-center gap-1.5"><Star size={18} aria-hidden /> {earnedXp.toLocaleString()}</span>
+            <div className="text-right">
+              <div className="text-xl font-bold" style={{ color: 'var(--color-gold)' }}>
+                <span className="inline-flex items-center gap-1.5"><Star size={18} aria-hidden /> {earnedXp.toLocaleString()}</span>
+              </div>
+              <div className="text-xs" style={{ color: 'var(--color-muted)' }}>bonus XP from trophies</div>
             </div>
-            <div className="text-xs" style={{ color: 'var(--color-muted)' }}>bonus XP from trophies</div>
           </div>
+          <div className="h-2.5 overflow-hidden rounded-full bg-white/8">
+            <motion.div
+              className="h-full rounded-full"
+              style={{ background: 'var(--color-primary)' }}
+              initial={{ width: 0 }}
+              animate={{ width: `${pct}%` }}
+              transition={{ duration: 0.8, ease: 'easeOut' }}
+            />
+          </div>
+          <p className="mt-2 text-xs text-center" style={{ color: 'var(--color-muted)' }}>
+            {pct === 100 ? 'Every trophy claimed. Legendary.' : `${pct}% of the guild's honors unlocked`}
+          </p>
         </div>
-        <div className="h-2.5 overflow-hidden rounded-full bg-white/8">
-          <motion.div
-            className="h-full rounded-full"
-            style={{ background: 'var(--color-primary)' }}
-            initial={{ width: 0 }}
-            animate={{ width: `${pct}%` }}
-            transition={{ duration: 0.8, ease: 'easeOut' }}
-          />
-        </div>
-        <p className="mt-2 text-xs text-center" style={{ color: 'var(--color-muted)' }}>
-          {pct === 100 ? 'Every trophy claimed. Legendary.' : `${pct}% of the guild's honors unlocked`}
-        </p>
       </div>
 
       {/* Groups */}

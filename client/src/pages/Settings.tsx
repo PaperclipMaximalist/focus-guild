@@ -589,8 +589,8 @@ function ExperienceSection() {
         onChange={(v) => setHapticsEnabled(v)}
       />
       <Toggle
-        label="Tock"
-        hint="Tock, the guild's courier robot, in the top bar and on Today. Tap him for a word of encouragement. Off hides him; Today still shows your three rings."
+        label="Tock and Latch"
+        hint="Tock, the guild's courier robot, in the top bar and on Today: tap him for a word of encouragement. Latch, the chest that eats completed quests. Off hides them both; Today still shows your day's numbers."
         on={tock}
         onChange={(v) => setTock(v)}
       />

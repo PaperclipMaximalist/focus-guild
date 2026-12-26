@@ -45,6 +45,11 @@ case "$sub" in
           fi
           sleep 0.1
         done ;;
+      S)          # answers the first screen, then freezes
+        echo "[log] - [demo] ready"
+        until [ "$(field n)" = 1 ]; do sleep 0.1; done
+        echo "[log] - [demo] shown 1 $(field line) $(field path)"
+        while :; do sleep 0.2; done ;;
       B)
         echo "[log] - [demo] ready"
         echo "[log] - [demo] shown $(field n) $(field line) $(field path)"
@@ -116,6 +121,19 @@ if printf "%s" "$plain_out" | grep -q "title=Not a demo build"; then
   echo "PASS d-not-a-demo-build"
 else
   echo "FAIL d-not-a-demo-build"; fails=$((fails + 1))
+fi
+
+# An app that freezes: the walk gives up after three silent screens, and still leaves its summary.
+mkdir -p "$root/frozen/built/App.app/public"
+echo '{"n":0,"path":"/","line":"night","timer":false}' > "$root/frozen/built/App.app/public/demo-route.json"
+frozen_out="$(PATH="$fakebin:$PATH" FAKE_MODE=S FAKE_ROOT="$root/frozen/sim" SCREENS_FILE="$root/screens.tsv" WALK_WAIT_SCALE=0.05 \
+  bash "$here/walk-screens.sh" U "$root/frozen/built/App.app" b "$root/frozen/out" night star 2>&1)"
+frozen_rc=$?
+if [ "$frozen_rc" -ne 0 ] && printf "%s" "$frozen_out" | grep -q "title=Screen walk stopped early::After 4 screens" \
+  && grep -q "^Stopped early: three screens" "$root/frozen/out/walk-summary.txt"; then
+  echo "PASS e-frozen-app"
+else
+  echo "FAIL e-frozen-app"; printf "%s\n" "$frozen_out" | tail -n 30; fails=$((fails + 1))
 fi
 
 if [ "$fails" -eq 0 ]; then echo "All passed."; else echo "${fails} case(s) failed."; exit 1; fi

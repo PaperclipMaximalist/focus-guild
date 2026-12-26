@@ -4,12 +4,22 @@ The living roadmap: what's done, what's open, in priority order. Current
 state and how to run everything: `FocusGuildInstructions.md` → "Current
 Build Phase". History with hours: `WORKLOG.md`.
 
+**Status 2026-12-25, Tock and Latch in 3D (a draft pull request, not merged):** two
+mascots, both chosen by the owner. **Tock** keeps his name and is the original courier in
+3D: a glass dome with a neon face, a poncho, the seal, no ears. Five worlds orbit him, one
+for each quest on Today (shared out when there are more), and one lights up when a quest is
+completed; now and then, and after a seal, his legs fold up into a ball. **Latch** is a
+living treasure chest who eats completed quests: by the completed list on Today, and in the
+Trophy Room. Both are models written as code (`design/mascots/pairs`; its README says how to
+change and bake them); the app shows pictures and moves them itself (`drift.ts`). The three glowing
+rings on the floor under Tock are gone; the three counts are still beside him. Client only,
+no migration. Open: a try on a real phone.
+
 **Status 2026-12-24:** `main` gained the first-open tour for new accounts, at the
 owner's word ("afterwards just deploy it"): a pitch with sourced numbers, a pick
 of the seven worlds, and a set-up done with the member's own quests. Client
 only, no migration. `docs/FIRST_OPEN_TOUR.md`. Open: whether real new people
-finish it, a try on a real phone, and the mascot's new name and look
-(`client/src/tour/guide.tsx`).
+finish it, and a try on a real phone.
 
 **Status 2026-12-05:** `main` moved again, at the owner's word ("you need to deploy
 the previous rounds of changes, with the new mascot and major bug fixes into the

@@ -1,185 +1,238 @@
 /**
- * Tock, the guild courier, drawn at a size.
+ * Tock, the guild courier, shown at a size.
  *
- *   <Tock size={40} headOnly face="happy" />   the small mark (ships with the first load)
- *   <Tock size={150} face="idle" pose="hero" rings={[0.6, 0.3, 1]} />   the full figure
+ *   <Tock size={40} headOnly face="happy" />   the small mark
+ *   <Tock size={150} face="idle" worlds={{ shown: 4, lit: 2 }} />   the full figure
  *
- * The full figure's art (courier.ts, about 68 kB of markup) is loaded the
- * first time a full figure is shown; until then its box is kept empty at the
- * same size, so nothing moves when it arrives.
+ * He is a 3D model, photographed in layers (design/mascots/pairs, bake_app.py):
+ * the ring behind him, his legs, body, two hands, head, eyes and mouth, and the
+ * ring in front. So little pictures make a lot of movement:
+ *   - The worlds on the ring really orbit him, and pass behind him and in front
+ *     of him (worlds.ts says how many there are and which are lit; drift.ts moves them).
+ *   - Now and then, and after a seal, his legs fold up into a ball and he hops:
+ *     a strip of twelve pictures, played forwards and later backwards.
+ *   - A seal swaps the hand with the stamp: up high, then down (tock.css).
  *
- * The markup is generated here from fixed shapes (no member text reaches it)
- * and built once per pose for the page, with every face in it (R4.3): a new
- * face is an attribute (data-face) and CSS, never a new drawing. Each pose
- * shown so far stays drawn in its own layer, hidden when it is not the pose,
- * and the stamp is drawn ahead while the page is quiet, so a seal only
- * switches layers. Rings ease to new values in place, on the figure already
- * drawn, rather than drawing it again each frame; under reduced motion they
- * jump.
+ * The hands for the stamp and the cheer are fetched ahead while the page is
+ * quiet, so a seal only switches pictures. With reduced motion, or with
+ * Scenery off in Settings, everything holds still and the legs stay out.
  *
- * `size` is the height in CSS pixels. Without a title the drawing is hidden
+ * `size` is the height in CSS pixels. Without a title the picture is hidden
  * from screen readers (the words beside it say what it shows).
  */
 
-import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { tockMark } from './tockMark';
-import type { TockFace, TockPose } from './tockShapes';
+import { memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject } from 'react';
+import { isSceneEnabled, subscribeScene } from '../../lib/scene';
+import { blink, bob, farHand, nearHand, onRing } from './drift';
+import { ART, FOLD_STEPS, FRAME, MARK, WORLDS, type ArtPiece } from './tockArt';
+import { BLINKS, TOCK_FACES, type TockFace, type TockPose } from './tockShapes';
+import { ALL_LIT, MAX_WORLDS, type Worlds } from './worlds';
 import './tock.css';
 
-type CourierModule = typeof import('./courier');
-
-let art: CourierModule | null = null;
-let loading: Promise<CourierModule> | null = null;
-
-/** Load the full figure's art once; later calls share it. */
-function loadTockArt(): Promise<CourierModule> {
-  if (art) return Promise.resolve(art);
-  loading ??= import('./courier').then((m) => (art = m)).catch((e) => {
-    loading = null; // a failed chunk may load on the next try
-    throw e;
-  });
-  return loading;
-}
-
-/** The part of the drawing the full figure is shown in: every pose fits, the cheer's jump too (R3.11). */
-const FIGURE_VB = '24 -24 464 528';
-const FIGURE_ASPECT = 464 / 528;
-const HEAD_ASPECT = 256 / 216;
-/** How long a ring takes to ease to a new value. */
-const RING_MS = 600;
-/** A ring that rises this soon after a seal pulses once. */
-const PULSE_WINDOW_MS = 4000;
-const PULSE_MS = 760;
-
-type Rings = readonly [number, number, number];
-const EMPTY: Rings = [0, 0, 0];
+/** How long he stays a ball. */
+const BALL_MS = 4200;
+/** At rest he folds his legs away this long after the last time: somewhere between the two. */
+const BALL_REST_MS = [35_000, 70_000] as const;
+/** After a seal, or when the day is complete, it comes at once. */
+const BALL_SOON_MS = 350;
 
 export interface TockProps {
   /** Height in CSS pixels. */
   size: number;
   face?: TockFace;
   pose?: TockPose;
-  /** The three day rings, 0 to 1 (full figure only). */
-  rings?: Rings;
-  /** Rings that ask nothing today, drawn dim (full figure only). */
-  dim?: readonly [boolean, boolean, boolean];
-  /** Bumped on every seal: a ring that rises just after it pulses once (full figure only). */
-  seal?: number;
-  /** Wave the far arm (a newcomer's hello; full figure only). */
+  /** The worlds round him: how many, and how many are lit (full figure only). */
+  worlds?: Worlds;
+  /** Wave a hand (a newcomer's hello; full figure only). */
   wave?: boolean;
   /** The small head mark instead of the full figure. */
   headOnly?: boolean;
-  /** The neon ears (default on). The main page turns them off: there they pulled the eye from the day. */
-  ears?: boolean;
-  /** Read out by screen readers; leave out when the words beside the drawing say it. */
+  /** Read out by screen readers; leave out when the words beside the picture say it. */
   title?: string;
   className?: string;
 }
 
-const prefersReduced = () =>
-  typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+const REDUCE = '(prefers-reduced-motion: reduce)';
+const subscribeReduce = (cb: () => void) => {
+  const mq = window.matchMedia?.(REDUCE);
+  mq?.addEventListener('change', cb);
+  return () => mq?.removeEventListener('change', cb);
+};
+const readReduce = () => !!window.matchMedia?.(REDUCE).matches;
 
-const easeOut = (t: number) => 1 - Math.pow(1 - t, 3);
+const box = ([left, top, width, height]: ArtPiece['at']): CSSProperties => ({
+  left: `${left}%`,
+  top: `${top}%`,
+  width: `${width}%`,
+  height: `${height}%`,
+});
 
-interface FigureProps {
-  size: number;
-  face: TockFace;
-  pose: TockPose;
-  rings: Rings;
-  pid: string;
-  dim?: readonly [boolean, boolean, boolean];
-  seal?: number;
-  wave?: boolean;
-  ears: boolean;
+function Piece({ art, className }: { art: ArtPiece; className?: string }) {
+  return <img src={art.src} alt="" draggable={false} decoding="async" className={className} style={box(art.at)} />;
 }
 
-/**
- * The figure's markup per pose, built once for the page (R4.3): every face is
- * in it (allFaces) and CSS shows one, so a new face never draws it again. The
- * ids carry a stand-in prefix, swapped for the figure's own when it is shown.
- */
-const PID_TOKEN = 'TOCKPID';
-const poseMarkup = new Map<string, string>();
-function markupFor(mod: CourierModule, pose: TockPose, ears: boolean, pid: string): string {
-  const key = `${pose}|${ears ? 1 : 0}`;
-  let base = poseMarkup.get(key);
-  if (base === undefined) {
-    base = mod.courier({ pid: PID_TOKEN, face: 'idle', pose, rings: EMPTY, vb: FIGURE_VB, ears, allFaces: true });
-    poseMarkup.set(key, base);
-  }
-  return base.split(PID_TOKEN).join(pid);
+/** The eyes or the mouth of one face, out of a strip of all of them. */
+function FacePart({ art, face, blink }: { art: ArtPiece; face: TockFace; blink?: boolean }) {
+  const i = TOCK_FACES.indexOf(face);
+  return (
+    <span
+      className={`tock-face ${blink && BLINKS.has(face) ? 'tock-blink' : ''}`}
+      style={{
+        ...box(art.at),
+        backgroundImage: `url("${art.src}")`,
+        backgroundSize: `${TOCK_FACES.length * 100}% 100%`,
+        backgroundPosition: `${(i / (TOCK_FACES.length - 1)) * 100}% 0`,
+      }}
+    />
+  );
 }
 
-/**
- * One { __html } object per pose and figure, kept: React compares it by
- * identity, and a fresh one would draw the figure again (and lose the rings).
- */
-const htmlCache = new Map<string, { __html: string }>();
-function htmlFor(mod: CourierModule, pose: TockPose, ears: boolean, pid: string): { __html: string } {
-  const key = `${pose}|${ears ? 1 : 0}|${pid}`;
-  let h = htmlCache.get(key);
-  if (!h) {
-    h = { __html: markupFor(mod, pose, ears, pid) };
-    htmlCache.set(key, h);
-  }
-  return h;
+/** About 24 pictures a second, one clock for every Tock on the page. */
+const TICK_MS = 42;
+const movers = new Set<() => void>();
+let clock: ReturnType<typeof setInterval> | undefined;
+function onTick(move: () => void): () => void {
+  movers.add(move);
+  clock ??= setInterval(() => !document.hidden && movers.forEach((m) => m()), TICK_MS);
+  return () => {
+    movers.delete(move);
+    if (movers.size > 0) return;
+    clearInterval(clock);
+    clock = undefined;
+  };
 }
 
-/** The poses kept drawn, in a steady order so a new one never moves the others. */
-const ORDER: readonly TockPose[] = ['hero', 'cheer', 'stamp'];
-
-function Figure({ size, face, pose, rings, pid, dim, seal = 0, wave = false, ears }: FigureProps) {
-  const [mod, setMod] = useState<CourierModule | null>(art);
-  const host = useRef<HTMLDivElement | null>(null);
-  // The rings as they are on screen now, so a newly drawn pose starts from them.
-  const shown = useRef<number[]>([...EMPTY]);
-  // When the last seal came (performance.now()), so the ring it raised pulses.
-  const sealAt = useRef(-Infinity);
-  const pulseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const firstSeal = useRef(seal);
-  useEffect(() => {
-    if (seal !== firstSeal.current) sealAt.current = performance.now();
-  }, [seal]);
-  useEffect(() => () => {
-    if (pulseTimer.current) clearTimeout(pulseTimer.current);
-  }, []);
-
-  // Back from the stamp to standing: a short settle rather than a cut.
-  const prevPose = useRef(pose);
-  const [settle, setSettle] = useState(false);
-  useEffect(() => {
-    const was = prevPose.current;
-    prevPose.current = pose;
-    if (was !== 'stamp' || pose === 'stamp' || prefersReduced()) return;
-    setSettle(true);
-    const t = setTimeout(() => setSettle(false), 300);
-    return () => clearTimeout(t);
-  }, [pose]);
-
-  useEffect(() => {
-    if (mod) return;
-    let live = true;
-    loadTockArt()
-      .then((m) => live && setMod(m))
-      .catch(() => {
-        // No art (offline, a stale chunk): the box stays empty; the words beside it still say the day.
-      });
-    return () => {
-      live = false;
+/** Moves him at rest (drift.ts): floating, hands, blink, worlds. Held still, or out of sight, it stops. */
+function useDrift(still: boolean, mark: boolean, shown: number) {
+  const ref = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const root = ref.current;
+    if (!root) return;
+    const set = (el: HTMLElement, transform: string) => {
+      if (el.dataset.at === transform) return;
+      el.dataset.at = transform;
+      el.style.transform = transform;
     };
-  }, [mod]);
+    // The pieces come and go (a hand swaps for the cheer), so they are looked up each time: a handful of elements.
+    const all = (name: string) => root.querySelectorAll<HTMLElement>(`.${name}`);
+    const move = (rest?: boolean) => {
+      const t = rest ? 0 : performance.now() / 1000;
+      all('tock-blink').forEach((el) => set(el, rest ? '' : blink(t, mark)));
+      if (mark) return;
+      const { pose } = root.dataset;
+      const hold = rest || pose === 'stamp'; // tock.css drives the seal
+      all('tock-bob').forEach((el) => set(el, hold ? '' : bob(t)));
+      all('tock-far').forEach((el) => set(el, hold ? '' : farHand(t)));
+      all(pose === 'cheer' ? 'tock-near-up' : 'tock-near-hold').forEach((el) => set(el, hold ? '' : nearHand(t)));
+      all('tock-world').forEach((el, k) => {
+        const { transform, side } = onRing(t, k, shown);
+        set(el, transform);
+        if (el.dataset.side !== side) el.dataset.side = side;
+      });
+    };
+    move(still);
+    if (still) return;
+    let seen = true;
+    const io = typeof IntersectionObserver === 'function' ? new IntersectionObserver((e) => (seen = e.at(-1)!.isIntersecting)) : undefined;
+    io?.observe(root);
+    const stop = onTick(() => seen && move());
+    return () => {
+      stop();
+      io?.disconnect();
+    };
+  }, [still, mark, shown]);
+  return ref;
+}
 
-  // Every pose shown so far stays drawn, hidden when it is not the pose, so
-  // going back to it costs nothing. The stamp is drawn ahead, once the page
-  // is quiet, so the first seal does not have to draw it (not under reduced
-  // motion, where Tock never stamps).
-  const [kept, setKept] = useState<TockPose[]>([pose]);
-  // A pose seen for the first time is kept from now on (state adjusted while rendering).
-  if (!kept.includes(pose)) setKept([...kept, pose]);
-  const layers = useMemo(() => ORDER.filter((p) => p === pose || kept.includes(p)), [kept, pose]);
+/** Whether he holds still: Scenery is off in Settings, or the device asks for less motion. */
+function useStill(): { still: boolean; reduce: boolean } {
+  const reduce = useSyncExternalStore(subscribeReduce, readReduce, () => false);
+  const scenery = useSyncExternalStore(subscribeScene, isSceneEnabled, () => true);
+  return { still: reduce || !scenery, reduce };
+}
+
+/** The worlds. useDrift moves them, and says which side of him each one is on. */
+function Orbit({ shown, lit }: Worlds) {
+  const [w, h] = WORLDS.size;
+  return (
+    <>
+      {Array.from({ length: shown }, (_, k) => (
+        <span key={k} className="tock-world" style={box([50 - w / 2, 50 - h / 2, w, h])}>
+          <i
+            data-lit={k < lit || undefined}
+            style={{
+              backgroundImage: `url("${WORLDS.src}")`,
+              backgroundSize: `${MAX_WORLDS * 100}% 200%`,
+              backgroundPosition: `${(k / (MAX_WORLDS - 1)) * 100}% ${k < lit ? 100 : 0}%`,
+            }}
+          />
+        </span>
+      ))}
+    </>
+  );
+}
+
+/** The flash and rays of a seal, played once by tock.css as the stamp lands. */
+function SealFlash() {
+  const [left, top, width, height] = ART.nearDown.at;
+  const x = ((left + width * SEAL_X) / 100) * FRAME.w;
+  const y = ((top + height) / 100) * FRAME.h - 14;
+  return (
+    <svg className="tock-fx" viewBox={`0 0 ${FRAME.w} ${FRAME.h}`}>
+      <g style={{ transformOrigin: `${x}px ${y}px` }}>
+        <ellipse cx={x} cy={y} rx={96} ry={26} fill="#FF3DA8" opacity={0.35} />
+        <ellipse cx={x} cy={y} rx={66} ry={16} fill="#FFD3EC" opacity={0.7} />
+        <g stroke="#FF8FCB" strokeWidth={7} strokeLinecap="round">
+          {[-158, -128, -52, -22].map((a) => {
+            const cos = Math.cos((a * Math.PI) / 180);
+            const sin = Math.sin((a * Math.PI) / 180);
+            return <line key={a} x1={x + cos * 88} y1={y + sin * 74} x2={x + cos * 122} y2={y + sin * 108} />;
+          })}
+        </g>
+      </g>
+    </svg>
+  );
+}
+/** Where the seal's middle is across the lowered hand's picture. */
+const SEAL_X = 0.62;
+
+/** Whether his legs are out, folding in, or coming out again. */
+function useBall(pose: TockPose, still: boolean): 'in' | 'out' | undefined {
+  const [ball, setBall] = useState<'in' | 'out' | undefined>(undefined);
+  const lastPose = useRef(pose);
   useEffect(() => {
-    if (!mod || kept.includes('stamp') || prefersReduced()) return;
-    const add = () => setKept((k) => (k.includes('stamp') ? k : [...k, 'stamp']));
+    const was = lastPose.current;
+    lastPose.current = pose;
+    if (still || pose === 'stamp') return;
+    let t: ReturnType<typeof setTimeout>;
+    const wait = (ms: number) => {
+      t = setTimeout(() => {
+        if (document.hidden) return wait(BALL_REST_MS[0]);
+        setBall('in');
+        t = setTimeout(() => {
+          setBall('out');
+          rest();
+        }, BALL_MS);
+      }, ms);
+    };
+    const rest = () => wait(BALL_REST_MS[0] + Math.random() * (BALL_REST_MS[1] - BALL_REST_MS[0]));
+    if (was === 'stamp' || pose === 'cheer') wait(BALL_SOON_MS);
+    else rest();
+    return () => {
+      clearTimeout(t);
+      setBall((b) => (b === 'in' ? 'out' : b));
+    };
+  }, [pose, still]);
+  return still ? undefined : ball;
+}
+
+/** The hands a seal or a cheer needs, fetched once the page is quiet (never where Tock holds still). */
+function useSpareHands(needed: boolean, still: boolean): boolean {
+  const [ready, setReady] = useState(needed);
+  if (needed && !ready) setReady(true);
+  useEffect(() => {
+    if (ready || still) return;
+    const add = () => setReady(true);
     const w = window as Window & { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number; cancelIdleCallback?: (id: number) => void };
     if (w.requestIdleCallback) {
       const id = w.requestIdleCallback(add, { timeout: 2500 });
@@ -187,85 +240,77 @@ function Figure({ size, face, pose, rings, pid, dim, seal = 0, wave = false, ear
     }
     const t = setTimeout(add, 1200);
     return () => clearTimeout(t);
-  }, [mod, kept]);
+  }, [ready, still]);
+  return ready;
+}
 
-  const drawn = mod ? layers.join(' ') + (ears ? ' ears' : '') : '';
-
-  // A freshly drawn pose shows the rings where they are, before it is painted.
-  useLayoutEffect(() => {
-    if (mod && host.current) mod.setRingValues(host.current, shown.current);
-  }, [mod, drawn]);
-
-  const [r1, r2, r3] = rings;
-  useEffect(() => {
-    const el = host.current;
-    if (!mod || !el) return;
-    const from = [...shown.current];
-    const to = [r1, r2, r3];
-    if (from.every((v, i) => v === to[i])) return;
-    // A ring a seal just raised pulses once (not on the first load, not under reduced motion).
-    const rose = to.map((v, i) => (v > from[i]! + 0.001 ? String(i + 1) : '')).filter(Boolean);
-    if (rose.length && performance.now() - sealAt.current < PULSE_WINDOW_MS && !prefersReduced()) {
-      el.removeAttribute('data-pulse');
-      void el.getBoundingClientRect(); // restart the animation if it is still running
-      el.setAttribute('data-pulse', rose.join(' '));
-      if (pulseTimer.current) clearTimeout(pulseTimer.current);
-      pulseTimer.current = setTimeout(() => el.removeAttribute('data-pulse'), PULSE_MS);
-    }
-    if (prefersReduced()) {
-      shown.current = to;
-      mod.setRingValues(el, to);
-      return;
-    }
-    let frame = 0;
-    const t0 = performance.now();
-    const step = (t: number) => {
-      const k = easeOut(Math.min(1, Math.max(0, t - t0) / RING_MS));
-      shown.current = from.map((v, i) => v + (to[i]! - v) * k);
-      mod.setRingValues(el, shown.current);
-      if (k < 1) frame = requestAnimationFrame(step);
-    };
-    frame = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(frame);
-  }, [mod, r1, r2, r3]);
+function Figure({ size, face, pose, worlds, wave }: { size: number; face: TockFace; pose: TockPose; worlds: Worlds; wave: boolean }) {
+  const { still, reduce } = useStill();
+  const ref = useDrift(still, false, worlds.shown);
+  const ball = useBall(pose, still);
+  const open = wave || pose === 'cheer';
+  const spare = useSpareHands(open || pose !== 'hero', reduce);
 
   return (
     <div
-      ref={host}
+      ref={ref as RefObject<HTMLDivElement>}
       className="tock-art"
       data-pose={pose}
       data-face={face}
-      data-dim={dim ? dim.map((d, i) => (d ? String(i + 1) : '')).filter(Boolean).join(' ') || undefined : undefined}
       data-wave={wave || undefined}
-      data-settle={settle || undefined}
-      style={{ width: Math.round(size * FIGURE_ASPECT), height: size }}
+      data-ball={ball}
+      data-still={still || undefined}
+      style={{ width: Math.round((size * FRAME.w) / FRAME.h), height: size }}
     >
-      {mod &&
-        layers.map((p) => (
-          <div key={p} className="tock-layer" data-layer={p} data-on={p === pose || undefined} dangerouslySetInnerHTML={htmlFor(mod, p, ears, pid)} />
-        ))}
+      <Piece art={ART.ringBack} />
+      {pose === 'stamp' && <SealFlash />}
+      <div className="tock-lean">
+        <div className="tock-bob">
+          <span
+            className="tock-legs"
+            style={{
+              ...box(ART.legs.at),
+              backgroundImage: `url("${ART.legs.src}")`,
+              backgroundSize: `${FOLD_STEPS * 100}% 100%`,
+              animationTimingFunction: `steps(${FOLD_STEPS - 1})`,
+            }}
+          />
+          <Piece art={ART.body} />
+          <Piece art={ART.nearHold} className="tock-near tock-near-hold" />
+          {spare && <Piece art={ART.nearUp} className="tock-near tock-near-up" />}
+          {spare && <Piece art={ART.nearDown} className="tock-near tock-near-down" />}
+          <Piece art={ART.head} />
+          <FacePart art={ART.mouth} face={face} />
+          <FacePart art={ART.eyes} face={face} blink />
+          <Piece art={open ? ART.farOpen : ART.farSlip} className="tock-far" />
+        </div>
+      </div>
+      <Piece art={ART.ringFront} className="tock-ring-front" />
+      <Orbit {...worlds} />
     </div>
   );
 }
 
-function TockImpl({ size, face = 'idle', pose = 'hero', rings = EMPTY, dim, seal, wave, headOnly = false, ears = true, title, className }: TockProps) {
-  // Ids in the drawing must be unique on the page and safe in url(#...).
-  const pid = 't' + useId().replace(/[^a-zA-Z0-9]/g, '');
-  // Memoised as the { __html } object itself, so a re-render never redraws it.
-  const head = useMemo(() => ({ __html: headOnly ? tockMark({ pid, face, ears }) : '' }), [headOnly, pid, face, ears]);
-  const label = title ? { role: 'img', 'aria-label': title } : { 'aria-hidden': true };
+/** The small head. */
+function Mark({ size, face }: { size: number; face: TockFace }) {
+  const ref = useDrift(useStill().still, true, 0);
+  return (
+    <span ref={ref} className="tock-art block" data-head="" data-face={face} style={{ width: Math.round((size * MARK.w) / MARK.h), height: size }}>
+      <img src={MARK.src} alt="" draggable={false} style={{ inset: 0, width: '100%', height: '100%' }} />
+      <FacePart art={MARK.mouth} face={face} />
+      <FacePart art={MARK.eyes} face={face} blink />
+    </span>
+  );
+}
 
+function TockImpl({ size, face = 'idle', pose = 'hero', worlds = ALL_LIT, wave = false, headOnly = false, title, className }: TockProps) {
+  const label = title ? { role: 'img', 'aria-label': title } : { 'aria-hidden': true };
   return (
     <span className={`inline-block shrink-0 ${className ?? ''}`} {...label}>
       {headOnly ? (
-        <span
-          className="tock-art block"
-          data-head=""
-          style={{ width: Math.round(size * HEAD_ASPECT), height: size }}
-          dangerouslySetInnerHTML={head}
-        />
+        <Mark size={size} face={face} />
       ) : (
-        <Figure size={size} face={face} pose={pose} rings={rings} pid={pid} dim={dim} seal={seal} wave={wave} ears={ears} />
+        <Figure size={size} face={face} pose={pose} worlds={worlds} wave={wave} />
       )}
     </span>
   );

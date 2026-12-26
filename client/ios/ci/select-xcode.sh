@@ -39,8 +39,10 @@ fi
 sudo xcode-select --switch "${app}/Contents/Developer"
 echo "DEVELOPER_DIR=${app}/Contents/Developer" >> "$GITHUB_ENV"
 
-version="$(xcodebuild -version | head -n 1 | awk '{print $2}')"
-build="$(xcodebuild -version | sed -n 's/^Build version //p')"
+# Read once, whole: xcodebuild crashes when its reader (head, say) stops listening early.
+about="$(xcodebuild -version)"
+version="$(sed -n -E 's/^Xcode ([0-9.]+).*/\1/p' <<< "$about")"
+build="$(sed -n 's/^Build version //p' <<< "$about")"
 major="${version%%.*}"
 if [ "$major" -lt "$MIN_MAJOR" ]; then
   echo "::error title=Xcode too old::Selected Xcode ${version}; Apple requires ${MIN_MAJOR} or later."

@@ -1,8 +1,8 @@
-import { useLayoutEffect, useMemo, useRef } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useToastStore, toastStamp, type Toast, type ToastVariant } from './toastStore';
 import { setToastStack } from './fabOwner';
-import { tockMark } from './mascot/tockMark';
+import { Tock } from './mascot/Tock';
 import { useMascotStore } from '../store/useMascotStore';
 
 /** The icon carries the kind of news; the toast itself stays neutral. */
@@ -23,18 +23,17 @@ const STAMP_CSS =
   '.fg-toast-stamp{animation:fg-toast-stamp 360ms cubic-bezier(0.22,1,0.36,1) both}' +
   '@media (prefers-reduced-motion: reduce){.fg-toast-stamp{animation:none}}';
 
-/**
- * Tock's head, without the neon ears (it shows on Today too), as the XP
- * notice's mark, with the proud face of the reward moment (R5.6).
- */
-function TockStamp({ id }: { id: number }) {
-  // Pure markup from fixed options: nothing a member typed reaches it.
-  const svg = useMemo(() => tockMark({ pid: `toast-${id}`, ears: false, face: 'proud' }), [id]);
-  return <span className="fg-toast-stamp block h-[26px] w-[30px] shrink-0 [&>svg]:h-full [&>svg]:w-full" aria-hidden dangerouslySetInnerHTML={{ __html: svg }} />;
+/** Tock's head as the XP notice's mark, with the proud face of the reward moment (R5.6). */
+function TockStamp() {
+  return (
+    <span className="fg-toast-stamp grid shrink-0 place-items-center" aria-hidden>
+      <Tock headOnly size={28} face="proud" className="block" />
+    </span>
+  );
 }
 
 function ToastIcon({ t, tockOn }: { t: Toast; tockOn: boolean }) {
-  if (toastStamp(t, tockOn) === 'tock') return <TockStamp id={t.id} />;
+  if (toastStamp(t, tockOn) === 'tock') return <TockStamp />;
   return <t.icon className="shrink-0" size={18} strokeWidth={2} aria-hidden style={{ color: TINT[t.variant] }} />;
 }
 

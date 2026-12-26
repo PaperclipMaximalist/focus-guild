@@ -136,7 +136,7 @@ export const MASCOT_EVENTS: Record<MascotEvent, EventSpec> = {
     priority: 2,
     lines: [
       { one: 'time logged. nice.', other: '{t} in. nice.' },
-      { one: 'logged. the rings are filling.', other: '{t} logged. the rings are filling.' },
+      { one: 'logged. it counts toward today.', other: '{t} logged. it counts toward today.' },
       { one: 'written down. every minute counts.', other: '{t} written down. every minute counts.' },
     ],
   },
@@ -316,7 +316,7 @@ export function pickLine(event: MascotEvent, n: number | undefined, previous: st
 }
 
 /**
- * Tock's one line beside the day's rings on Today: what fits the day so far.
+ * Tock's one line beside the day's counts on Today: what fits the day so far.
  * tockDay.ts (panelState) picks the state.
  *   welcome        - a brand-new member: who Tock is
  *   empty          - no quests yet: what to do first
@@ -330,11 +330,11 @@ export function pickLine(event: MascotEvent, n: number | undefined, previous: st
  *   timing         - a timer is running: Tock keeps the time
  *   blockOn        - a quest's block is on now, no timer running (W4.4)
  *   noTimeLeft     - quests for today, none with a time ahead (N4.6)
- *   going          - something sealed, rings still open
+ *   going          - something sealed, more to do
  *   goingFocus     - time logged, nothing sealed yet
  *   questsDone     - every quest done, routines left
  *   delivered      - every quest and routine done, focus time short of the plan
- *   closed         - every ring that asks something is closed
+ *   closed         - everything the day asked is done
  *   night          - from 22:00, work open, nothing due today or late
  *   nightDue       - from 22:00, with something late, due today or on now
  *
@@ -376,7 +376,7 @@ export const PANEL_LINES: Record<PanelState, string[]> = {
   routinesDone: ['routines done. no quests today.'],
   start: [
     'your day is planned. one small quest to begin?',
-    'rings are empty. the first quest fills them.',
+    'my worlds are dark. the first quest lights one.',
     'bag’s packed. start with the first one.',
   ],
   // Only while a timer runs (W4.4).
@@ -384,16 +384,16 @@ export const PANEL_LINES: Record<PanelState, string[]> = {
   blockOn: ['a quest is on now. start when you’re ready.'],
   noTimeLeft: ['no time left today for what’s open. see the plan.'],
   going: [
-    'good pace. the rings are filling.',
+    'good pace. the worlds are lighting up.',
     'stamped and filed. what’s next?',
   ],
   // Time logged, nothing stamped yet (R4.9).
-  goingFocus: ['time logged. the rings are filling.'],
+  goingFocus: ['time logged. it counts toward today.'],
   questsDone: ['every quest delivered. routines left.'],
   delivered: ['every quest delivered. that’s the day’s list.'],
   closed: [
-    'all three rings closed. the day is delivered.',
-    'every ring sealed. rest counts too.',
+    'every world is lit. the day is delivered.',
+    'the whole day, sealed. rest counts too.',
   ],
   night: [
     'late now. one small thing, or rest.',
@@ -416,11 +416,6 @@ export const PANEL_LINES_WITH: Partial<Record<PanelState, string>> = {
 /** Before a working day that starts after noon: not "morning". */
 export const BEFORE_WORK_LATER = 'your plan starts at {t}. a quiet start first?';
 export const BEFORE_WORK_LATER_PLAIN = 'your plan starts later. a quiet start first?';
-/** Closed when only one or two rings asked anything today: not "all three". */
-export const CLOSED_FEW = [
-  'every ring you had today is closed. the day is delivered.',
-  'every ring sealed. rest counts too.',
-];
 
 export interface PanelLineFacts {
   /** When today's plan starts ("9 am"). */
@@ -429,8 +424,6 @@ export interface PanelLineFacts {
   title?: string | null;
   /** The hour now, local: a working day that starts after noon is not greeted with "morning". */
   hour?: number;
-  /** How many of the three rings ask anything today: fewer than three, and "closed" doesn't say "all three". */
-  asked?: number;
 }
 
 /**
@@ -448,7 +441,7 @@ export function panelLine(state: PanelState, seed: number, facts?: PanelLineFact
     const fact = withFact.includes('{t}') ? f.t : f.title;
     if (fact) return withFact.replace('{t}', f.t ?? '').replace('{title}', f.title ?? '');
   }
-  const pool = state === 'closed' && f.asked != null && f.asked < 3 ? CLOSED_FEW : PANEL_LINES[state];
+  const pool = PANEL_LINES[state];
   const i = ((Math.floor(seed) % pool.length) + pool.length) % pool.length;
   return pool[i]!;
 }

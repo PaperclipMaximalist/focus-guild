@@ -1,6 +1,7 @@
 /**
- * Tock, the guild's courier, with the member's day as three rings: quests
- * sealed, focus minutes, routines (tockDay.ts says how each is counted).
+ * Tock, the guild's courier, with the member's day: today's quests are the
+ * worlds that orbit him, lit as they are sealed (worlds.ts), and quests, focus
+ * minutes and routines are counted beside him (tockDay.ts says how).
  * Shown on Today, which mounts it; it reads the stores itself and loads
  * nothing (Today loads the lists and the plan).
  *
@@ -9,21 +10,21 @@
  *     tall in a narrow box, 200 on a wide screen), Tock's name and line, and
  *     the three numbers.
  *   - compact: a slim row for the top of Today on a phone, so the seal is
- *     seen where quests are ticked (R3.1). The figure at 140 px, standing
+ *     seen where quests are ticked (R3.1). The figure at 126 px, standing
  *     out of the panel's top edge (R4.7), the name, one line and the three
  *     numbers. On a seal it pops up in size for a moment (a transform, never under reduced motion).
  * Both stamp and react the same way:
  *   - A quest sealed (the store's "fg:departed", sent at the tap) or a
  *     routine ticked: Tock lunges and stamps (tock.css). On the stamp's
- *     impact (about 180 ms) the quest counts as sealed and its ring rises
- *     and pulses (R4.6), then a proud beat, and the line says something
+ *     impact (about 180 ms) the quest counts as sealed and its
+ *     world lights up (R4.6), then a proud beat, and the line says something
  *     fresh. A failed completion ("fg:departed-failed") drops back quietly;
  *     an Undo ("fg:quest-uncompleted") takes the seal back and says so (R4.5).
- *   - All three rings closed: the cheer pose.
+ *   - Everything the day asked is done: the cheer pose, every world lit.
  *   - A brand-new member: Tock waves and says who it is.
- *   - Reduced motion: no pose changes, rings jump; only the face changes.
+ *   - Reduced motion: no pose changes; only the face and the lit worlds change.
  *   - Mascot off (Settings): only the three rings and the numbers.
- * A ring that asks nothing today is drawn dim, and its words say so.
+ * A count that asks nothing today is drawn dim, and its words say so.
  *
  * The panel's resting face is shared with the dock's head (the mascot
  * store's restingFace), so two Tocks on one page agree (R3.10), and so is
@@ -44,6 +45,7 @@ import { panelLine, pickLine } from '../../lib/mascotLines';
 import { Tock } from './Tock';
 import { TockRings } from './TockRings';
 import { RING_COLORS } from './tockShapes';
+import { ALL_LIT, worldsFor } from './worlds';
 import {
   panelLook,
   panelState,
@@ -63,7 +65,7 @@ const PROUD_MS = 1600;
 /** How long a seal's own line stays before the day's line comes back. */
 const SEAL_LINE_MS = 90_000;
 const CLOCK_MS = 60_000;
-/** When the stamp lands (tock.css: the lunge's squash at about 52% of 350 ms): the seal counts then. */
+/** When the stamp lands (tock.css: the slam's squash, 20% into 340 ms after a 110 ms wind-up): the seal counts then. */
 const IMPACT_MS = 180;
 /**
  * The compact figure's pop on a phone: a quick swell from its feet (the
@@ -74,13 +76,13 @@ const IMPACT_MS = 180;
  */
 const POP_FRAMES: Keyframe[] = [
   { transform: 'scale(1)' },
-  { transform: 'scale(1.5)', offset: 0.4 },
+  { transform: 'scale(1.22)', offset: 0.4 },
   { transform: 'scale(1)' },
 ];
 const POP_TIMING: KeyframeAnimationOptions = { duration: 420, easing: 'cubic-bezier(0.2, 0.9, 0.3, 1.15)' };
 
 /** The compact figure's height: big enough to carry its detail (R4.7). */
-const COMPACT_PX = 140;
+const COMPACT_PX = 126;
 
 const WIDE = '(min-width: 1024px)';
 function subscribeMedia(query: string) {
@@ -141,7 +143,7 @@ const daySeed = (now: number) => {
 
 type SummaryRead = { today: TodaySummary } | null;
 
-/** One small ring beside a number, filled as far as its big ring (N3.7). */
+/** One small ring beside a number, filled as far as the count is (N3.7). */
 function RingDot({ value, color, dim }: { value: number; color: string; dim: boolean }) {
   const v = Math.max(0, Math.min(1, value));
   return (
@@ -186,7 +188,6 @@ export default function TockPanel({ variant = 'full' }: { variant?: 'full' | 'co
   const reduce = useSyncExternalStore(subscribeReduce, readReduce, () => false);
   const [now, setNow] = useState(() => Date.now());
   const [phase, setPhase] = useState<StampPhase>(null);
-  const [seal, setSeal] = useState(0);
   const [sealLine, setSealLine] = useState<string | null>(null);
   const popRef = useRef<HTMLSpanElement>(null);
   // Quests sealed at the tap (counted from the stamp's impact) until the
@@ -300,7 +301,6 @@ export default function TockPanel({ variant = 'full' }: { variant?: 'full' | 'co
       count(id, still || !mascotOn);
       if (!mascotOn) return;
       setPhase(still ? 'proud' : 'stamp');
-      setSeal((n) => n + 1);
       setSealLine((prev) => pickLine('questDone', undefined, prev));
       if (lineTimer) clearTimeout(lineTimer);
       lineTimer = setTimeout(() => setSealLine(null), SEAL_LINE_MS);
@@ -392,7 +392,6 @@ export default function TockPanel({ variant = 'full' }: { variant?: 'full' | 'co
           t: workStart != null ? spellStart(new Date(workStart)) : null,
           title: (state === 'blockOn' ? day.nowTitle : day.nextTitle) && shortTitle((state === 'blockOn' ? day.nowTitle : day.nextTitle)!),
           hour,
-          asked: asked.filter(Boolean).length,
         });
 
   // The dock's head rests with this face while no reaction plays.
@@ -433,12 +432,8 @@ export default function TockPanel({ variant = 'full' }: { variant?: 'full' | 'co
       size={compact ? COMPACT_PX : wide ? 200 : 150}
       face={look.face}
       pose={look.pose}
-      rings={values}
-      dim={loaded && day.hasAnything ? [!asked[0], !asked[1], !asked[2]] : undefined}
-      seal={seal}
+      worlds={look.pose === 'cheer' ? ALL_LIT : worldsFor(day.quests.done, day.quests.total)}
       wave={state === 'welcome' && !reduce}
-      // The main page: no neon ears (the owner, 2026-12-05). Other pages keep them.
-      ears={false}
       className={compact ? undefined : '-my-1'}
     />
   ) : (
@@ -453,7 +448,8 @@ export default function TockPanel({ variant = 'full' }: { variant?: 'full' | 'co
         aria-busy={!loaded || undefined}
         data-tock-panel="compact"
       >
-        <div className="flex items-center gap-3">
+        {/* As tall as with a three-line message, so a shorter one doesn't pull the page up under a tap. */}
+        <div className={`flex items-center gap-3 ${mascotOn ? 'min-h-[138px]' : ''}`}>
           {mascotOn ? (
             // Taller than the row: stands out of the panel's top edge, the row keeps its height.
             <span ref={popRef} className="tock-pop -mb-5 -mt-7 shrink-0">
