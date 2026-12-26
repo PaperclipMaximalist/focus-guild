@@ -8,7 +8,7 @@
  * the ring behind him, his legs, body, two hands, head, eyes and mouth, and the
  * ring in front. So little pictures make a lot of movement:
  *   - The worlds on the ring really orbit him, and pass behind him and in front
- *     of him (worlds.ts says how many there are and which are lit).
+ *     of him (worlds.ts says how many there are and which are lit; drift.ts moves them).
  *   - Now and then, and after a seal, his legs fold up into a ball and he hops:
  *     a strip of twelve pictures, played forwards and later backwards.
  *   - A seal swaps the hand with the stamp: up high, then down (tock.css).
@@ -21,16 +21,14 @@
  * from screen readers (the words beside it say what it shows).
  */
 
-import { memo, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
+import { memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject } from 'react';
 import { isSceneEnabled, subscribeScene } from '../../lib/scene';
+import { blink, bob, farHand, nearHand, onRing } from './drift';
 import { ART, FOLD_STEPS, FRAME, MARK, WORLDS, type ArtPiece } from './tockArt';
 import { BLINKS, TOCK_FACES, type TockFace, type TockPose } from './tockShapes';
-import { ALL_LIT, MAX_WORLDS, crossing, type Worlds } from './worlds';
-import './tock-orbit.css';
+import { ALL_LIT, MAX_WORLDS, type Worlds } from './worlds';
 import './tock.css';
 
-/** One trip round the ring. Slow, so it stays calm beside a list. */
-const ORBIT_S = 24;
 /** How long he stays a ball. */
 const BALL_MS = 4200;
 /** At rest he folds his legs away this long after the last time: somewhere between the two. */
@@ -89,44 +87,77 @@ function FacePart({ art, face, blink }: { art: ArtPiece; face: TockFace; blink?:
   );
 }
 
-/** The worlds. Each is there once and orbits by CSS; which side of him it is on is set here, at each crossing. */
-function Orbit({ shown, lit, still }: Worlds & { still: boolean }) {
-  const [w, h] = WORLDS.size;
-  const refs = useRef<(HTMLSpanElement | null)[]>([]);
-  // A timer for each crossing (twice a trip), not an animation: a second one that switches
-  // sides would keep a phone's main thread busy on every frame.
-  useEffect(() => {
-    let t: ReturnType<typeof setTimeout>;
-    const sort = () => {
-      let next = Infinity;
-      for (const el of refs.current) {
-        const a = el?.getAnimations?.()[0];
-        if (!el || !a) continue;
-        const { side, wait } = crossing(Number(a.effect?.getComputedTiming().progress ?? 0), ORBIT_S * 1000);
+/** About 24 pictures a second, one clock for every Tock on the page. */
+const TICK_MS = 42;
+const movers = new Set<() => void>();
+let clock: ReturnType<typeof setInterval> | undefined;
+function onTick(move: () => void): () => void {
+  movers.add(move);
+  clock ??= setInterval(() => !document.hidden && movers.forEach((m) => m()), TICK_MS);
+  return () => {
+    movers.delete(move);
+    if (movers.size > 0) return;
+    clearInterval(clock);
+    clock = undefined;
+  };
+}
+
+/** Moves him at rest (drift.ts): floating, hands, blink, worlds. Held still, or out of sight, it stops. */
+function useDrift(still: boolean, mark: boolean, shown: number) {
+  const ref = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const root = ref.current;
+    if (!root) return;
+    const set = (el: HTMLElement, transform: string) => {
+      if (el.dataset.at === transform) return;
+      el.dataset.at = transform;
+      el.style.transform = transform;
+    };
+    // The pieces come and go (a hand swaps for the cheer), so they are looked up each time: a handful of elements.
+    const all = (name: string) => root.querySelectorAll<HTMLElement>(`.${name}`);
+    const move = (rest?: boolean) => {
+      const t = rest ? 0 : performance.now() / 1000;
+      all('tock-blink').forEach((el) => set(el, rest ? '' : blink(t, mark)));
+      if (mark) return;
+      const { pose } = root.dataset;
+      const hold = rest || pose === 'stamp'; // tock.css drives the seal
+      all('tock-bob').forEach((el) => set(el, hold ? '' : bob(t)));
+      all('tock-far').forEach((el) => set(el, hold ? '' : farHand(t)));
+      all(pose === 'cheer' ? 'tock-near-up' : 'tock-near-hold').forEach((el) => set(el, hold ? '' : nearHand(t)));
+      all('tock-world').forEach((el, k) => {
+        const { transform, side } = onRing(t, k, shown);
+        set(el, transform);
         if (el.dataset.side !== side) el.dataset.side = side;
-        next = Math.min(next, wait);
-      }
-      if (!still && next < Infinity) t = setTimeout(sort, next + 30);
+      });
     };
-    sort();
-    // A page left in the background runs its timers late.
-    document.addEventListener('visibilitychange', sort);
+    move(still);
+    if (still) return;
+    let seen = true;
+    const io = typeof IntersectionObserver === 'function' ? new IntersectionObserver((e) => (seen = e.at(-1)!.isIntersecting)) : undefined;
+    io?.observe(root);
+    const stop = onTick(() => seen && move());
     return () => {
-      clearTimeout(t);
-      document.removeEventListener('visibilitychange', sort);
+      stop();
+      io?.disconnect();
     };
-  }, [shown, still]);
+  }, [still, mark, shown]);
+  return ref;
+}
+
+/** Whether he holds still: Scenery is off in Settings, or the device asks for less motion. */
+function useStill(): { still: boolean; reduce: boolean } {
+  const reduce = useSyncExternalStore(subscribeReduce, readReduce, () => false);
+  const scenery = useSyncExternalStore(subscribeScene, isSceneEnabled, () => true);
+  return { still: reduce || !scenery, reduce };
+}
+
+/** The worlds. useDrift moves them, and says which side of him each one is on. */
+function Orbit({ shown, lit }: Worlds) {
+  const [w, h] = WORLDS.size;
   return (
     <>
       {Array.from({ length: shown }, (_, k) => (
-        <span
-          key={k}
-          ref={(el) => {
-            refs.current[k] = el;
-          }}
-          className="tock-world"
-          style={{ ...box([50 - w / 2, 50 - h / 2, w, h]), animationDelay: `${(-ORBIT_S * (k + 0.3)) / shown}s`, animationDuration: `${ORBIT_S}s` }}
-        >
+        <span key={k} className="tock-world" style={box([50 - w / 2, 50 - h / 2, w, h])}>
           <i
             data-lit={k < lit || undefined}
             style={{
@@ -214,15 +245,15 @@ function useSpareHands(needed: boolean, still: boolean): boolean {
 }
 
 function Figure({ size, face, pose, worlds, wave }: { size: number; face: TockFace; pose: TockPose; worlds: Worlds; wave: boolean }) {
-  const reduce = useSyncExternalStore(subscribeReduce, readReduce, () => false);
-  const scenery = useSyncExternalStore(subscribeScene, isSceneEnabled, () => true);
-  const still = reduce || !scenery;
+  const { still, reduce } = useStill();
+  const ref = useDrift(still, false, worlds.shown);
   const ball = useBall(pose, still);
   const open = wave || pose === 'cheer';
   const spare = useSpareHands(open || pose !== 'hero', reduce);
 
   return (
     <div
+      ref={ref as RefObject<HTMLDivElement>}
       className="tock-art"
       data-pose={pose}
       data-face={face}
@@ -255,8 +286,20 @@ function Figure({ size, face, pose, worlds, wave }: { size: number; face: TockFa
         </div>
       </div>
       <Piece art={ART.ringFront} className="tock-ring-front" />
-      <Orbit {...worlds} still={still} />
+      <Orbit {...worlds} />
     </div>
+  );
+}
+
+/** The small head. */
+function Mark({ size, face }: { size: number; face: TockFace }) {
+  const ref = useDrift(useStill().still, true, 0);
+  return (
+    <span ref={ref} className="tock-art block" data-head="" data-face={face} style={{ width: Math.round((size * MARK.w) / MARK.h), height: size }}>
+      <img src={MARK.src} alt="" draggable={false} style={{ inset: 0, width: '100%', height: '100%' }} />
+      <FacePart art={MARK.mouth} face={face} />
+      <FacePart art={MARK.eyes} face={face} blink />
+    </span>
   );
 }
 
@@ -265,11 +308,7 @@ function TockImpl({ size, face = 'idle', pose = 'hero', worlds = ALL_LIT, wave =
   return (
     <span className={`inline-block shrink-0 ${className ?? ''}`} {...label}>
       {headOnly ? (
-        <span className="tock-art block" data-head="" data-face={face} style={{ width: Math.round((size * MARK.w) / MARK.h), height: size }}>
-          <img src={MARK.src} alt="" draggable={false} style={{ inset: 0, width: '100%', height: '100%' }} />
-          <FacePart art={MARK.mouth} face={face} />
-          <FacePart art={MARK.eyes} face={face} blink />
-        </span>
+        <Mark size={size} face={face} />
       ) : (
         <Figure size={size} face={face} pose={pose} worlds={worlds} wave={wave} />
       )}

@@ -24,11 +24,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: stepped 1, kind: now }
-          - { name: stepped 2, kind: now }
-          - { name: stepped 3, kind: now }
-          - { name: smooth, kind: before }
-          - { name: still, kind: still }
+          - { name: flat 1, kind: now }
+          - { name: flat 2, kind: now }
+          - { name: flat 3, kind: now }
     defaults:
       run:
         shell: bash

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ALL_LIT, NONE_LIT, crossing, worldsFor } from './worlds';
+import { ALL_LIT, NONE_LIT, worldsFor } from './worlds';
 
 describe('worldsFor', () => {
   it('gives each quest its own world on a day of five or fewer', () => {
@@ -33,18 +33,5 @@ describe('worldsFor', () => {
     expect(worldsFor(3, 0)).toEqual(NONE_LIT);
     expect(worldsFor(NaN, 4)).toEqual({ shown: 4, lit: 0 });
     expect(worldsFor(9, 4)).toEqual({ shown: 4, lit: 4 });
-  });
-});
-
-describe('crossing', () => {
-  it('is behind him for the first half of a trip and in front for the second', () => {
-    expect(crossing(0, 24_000)).toEqual({ side: 'back', wait: 12_000 });
-    expect(crossing(0.25, 24_000)).toEqual({ side: 'back', wait: 6_000 });
-    expect(crossing(0.5, 24_000)).toEqual({ side: 'front', wait: 12_000 });
-    expect(crossing(0.75, 24_000)).toEqual({ side: 'front', wait: 6_000 });
-  });
-
-  it('never asks to wait no time at all, so its timer cannot spin', () => {
-    for (let p = 0; p < 1; p += 0.01) expect(crossing(p, 24_000).wait).toBeGreaterThan(0);
   });
 });

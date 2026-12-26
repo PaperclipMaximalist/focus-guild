@@ -18,9 +18,10 @@ loop in layers (ring behind, low body, head, hand, ring in front, worlds), about
 cores.
 
 ## In the app
-`bake_app.py` draws every layer (about 7 minutes on four cores) and writes `client/src/components/mascot/art/`,
-`tockArt.ts` and `tock-orbit.css`. Never edit those three by hand. `Tock.tsx` and `tock.css` move the layers: the worlds
-follow the ring with CSS, and the legs are a strip of twelve pictures. `Latch.tsx` has three pictures and a hop.
+`bake_app.py` draws every layer (about 7 minutes on four cores) and writes `client/src/components/mascot/art/` and
+`tockArt.ts`. Never edit those two by hand. `Tock.tsx` puts the layers together, `drift.ts` moves him at rest (floating,
+hands, blink, the worlds on the ring) and `tock.css` plays the seal, the cheer and the ball; the legs are a strip of
+twelve pictures. Keep endless CSS transforms away from him: each one became a layer of its own on the iPhone. `Latch.tsx` has three pictures and a hop.
 
     python bake_app.py render DIR 0 2 & python bake_app.py render DIR 1 2; wait; python bake_app.py write DIR
 
