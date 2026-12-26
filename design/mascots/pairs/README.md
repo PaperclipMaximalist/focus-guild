@@ -28,6 +28,9 @@ follow the ring with CSS, and the legs are a strip of twelve pictures. `Latch.ts
     python anim.py render DIR 0 2 & python anim.py render DIR 1 2; python anim.py film DIR out.mp4
     python pair.py C out.png 1800 40
 
+`export_glb.py` writes Tock as a 3D model for three.js (about 1.5 MB), with every part that can move as a node of its own;
+the tree of nodes and the second, shrinking command are at the top of the file.
+
 ## All five models
 
 | File | Name | What it is | Moods |
