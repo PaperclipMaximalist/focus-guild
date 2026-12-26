@@ -1,0 +1,115 @@
+# TEMPORARY: finds which part of the new Tock or Latch freezes the iPhone simulator.
+# Each job switches one part off with a line of CSS. Delete once the cause is known.
+name: Tock bisect
+
+on:
+  push:
+    branches: [claude/project-thread-aln3ar]
+    paths: ['.github/workflows/tock-bisect.yml']
+
+permissions:
+  contents: read
+
+env:
+  BUNDLE_ID: com.focusguild.app
+  XCODE_VERSION: ''
+  NODE_VERSION: '22'
+
+jobs:
+  part:
+    name: ${{ matrix.name }}
+    runs-on: macos-26
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: nothing off, css: '' }
+          - { name: no worlds, css: '.tock-world{display:none!important}' }
+          - { name: no movement, css: '.tock-art *,.tock-art{animation:none!important}' }
+          - { name: no strips, css: '.tock-legs,.tock-face{background-image:none!important}' }
+          - { name: no Latch, css: '.latch-art{display:none!important}' }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v5
+
+      - name: Select Xcode 26 or later
+        id: xcode
+        run: bash client/ios/ci/select-xcode.sh
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+
+      - name: Install client dependencies (npm ci)
+        working-directory: client
+        run: npm ci
+
+      - name: Build the web bundle and sync it into the iOS project (npm run build:ios)
+        working-directory: client
+        run: npm run build:ios
+
+      - name: Resolve Swift packages
+        working-directory: client/ios/App
+        run: >-
+          bash ../ci/run-xcodebuild.sh "$RUNNER_TEMP/logs/resolve-packages.log"
+          -resolvePackageDependencies
+          -project App.xcodeproj -scheme App
+          -clonedSourcePackagesDirPath "$RUNNER_TEMP/spm"
+
+      # Before the simulator boots: it takes the host's zone when it starts. The
+      # sample data's clock is an evening in Vancouver, and the screen walk
+      # further down shows times in the device's zone.
+      - name: Set the Mac's time zone to the sample data's (America/Vancouver)
+        run: sudo systemsetup -settimezone America/Vancouver || true
+
+      - name: Pick an iPhone simulator
+        run: bash client/ios/ci/pick-simulator.sh
+
+      - name: Compile the app for the simulator (unsigned)
+        working-directory: client/ios/App
+        run: >-
+          bash ../ci/run-xcodebuild.sh "$RUNNER_TEMP/logs/xcodebuild-simulator.log"
+          build
+          -project App.xcodeproj -scheme App -configuration Debug
+          -destination "id=$SIM_UDID"
+          -derivedDataPath "$RUNNER_TEMP/DerivedData"
+          -clonedSourcePackagesDirPath "$RUNNER_TEMP/spm"
+          CODE_SIGNING_ALLOWED=NO
+
+      - name: Switch the part off
+        env:
+          CSS: ${{ matrix.css }}
+        run: printf '\n%s\n' "$CSS" >> client/src/components/mascot/tock.css
+
+      - name: Build the demo web bundle (npm run build:demo)
+        working-directory: client
+        run: npm run build:demo
+
+      - name: Put the demo bundle into the built app (no recompile)
+        working-directory: client
+        run: |
+          app="$RUNNER_TEMP/DerivedData/Build/Products/Debug-iphonesimulator/App.app"
+          npx cap copy ios
+          # No --delete: whatever the compile put there besides the web bundle
+          # stays. Files of the plain bundle that are left over are never asked for.
+          rsync -a ios/App/App/public/ "$app/public/"
+          if [ ! -f "$app/public/demo-route.json" ]; then
+            echo "::error title=Not a demo build::$app/public/demo-route.json is missing after the copy."
+            exit 1
+          fi
+
+      - name: Walk a few screens
+        timeout-minutes: 12
+        env:
+          WALK_MINUTES: '6'
+          SCREENS_FILE: ${{ runner.temp }}/few.tsv
+        run: |
+          printf '01-today\t/\n03-quests\t/quests\n07-trophies\t/trophies\n10-settings\t/settings\n17-timer\t/\ttimer\n' > "$SCREENS_FILE"
+          bash client/ios/ci/walk-screens.sh "$SIM_UDID" "$RUNNER_TEMP/DerivedData/Build/Products/Debug-iphonesimulator/App.app" "$BUNDLE_ID" "$RUNNER_TEMP/shots" night star sleeper
