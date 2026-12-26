@@ -1,5 +1,5 @@
-# TEMPORARY: finds which part of the new Tock or Latch freezes the iPhone simulator.
-# Each job switches one part off with a line of CSS. Delete once the cause is known.
+# TEMPORARY: finds out what freezes the iPhone simulator's Mac.
+# The same few screens on this branch and with main's client, logging what uses memory. Delete once the cause is known.
 name: Tock bisect
 
 on:
@@ -24,11 +24,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: nothing off, css: '' }
-          - { name: no worlds, css: '.tock-world{display:none!important}' }
-          - { name: no movement, css: '.tock-art *,.tock-art{animation:none!important}' }
-          - { name: no strips, css: '.tock-legs,.tock-face{background-image:none!important}' }
-          - { name: no Latch, css: '.latch-art{display:none!important}' }
+          - { name: branch 1, main: false }
+          - { name: branch 2, main: false }
+          - { name: branch 3, main: false }
+          - { name: main 1, main: true }
+          - { name: main 2, main: true }
     defaults:
       run:
         shell: bash
@@ -83,10 +83,9 @@ jobs:
           -clonedSourcePackagesDirPath "$RUNNER_TEMP/spm"
           CODE_SIGNING_ALLOWED=NO
 
-      - name: Switch the part off
-        env:
-          CSS: ${{ matrix.css }}
-        run: printf '\n%s\n' "$CSS" >> client/src/components/mascot/tock.css
+      - name: Take the client from main, for comparison
+        if: ${{ matrix.main }}
+        run: git fetch --depth 1 origin main && git checkout FETCH_HEAD -- client/src client/public
 
       - name: Build the demo web bundle (npm run build:demo)
         working-directory: client
@@ -112,4 +111,7 @@ jobs:
           SCREENS_FILE: ${{ runner.temp }}/few.tsv
         run: |
           printf '01-today\t/\n03-quests\t/quests\n07-trophies\t/trophies\n10-settings\t/settings\n17-timer\t/\ttimer\n' > "$SCREENS_FILE"
-          bash client/ios/ci/walk-screens.sh "$SIM_UDID" "$RUNNER_TEMP/DerivedData/Build/Products/Debug-iphonesimulator/App.app" "$BUNDLE_ID" "$RUNNER_TEMP/shots" night star sleeper
+          # Which processes hold the memory, every few seconds: the freeze starts with swapping.
+          ( while :; do echo "mem $(top -l 1 -o mem -n 6 -stats command,mem,cpu | tail -6 | tr -s ' ' | tr '\n' ';')"; sleep 4; done ) & sampler=$!
+          trap 'kill $sampler' EXIT
+          bash client/ios/ci/walk-screens.sh "$SIM_UDID" "$RUNNER_TEMP/DerivedData/Build/Products/Debug-iphonesimulator/App.app" "$BUNDLE_ID" "$RUNNER_TEMP/shots" night star sleeper night star
