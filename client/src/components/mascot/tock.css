@@ -1,6 +1,12 @@
 /* Tock at rest: he floats, his worlds go round him, his hands drift and he
    blinks. Distances are shares of his own size, so they hold at any height.
-   The trip round the ring (tock-orbit) is written by the model's camera. */
+   The trip round the ring (tock-orbit) is written by the model's camera.
+
+   Everything that never stops here moves in steps(), about 24 small ones a
+   second. That is on purpose: Safari hands a smooth endless transform to the
+   phone's compositor, which then redraws the whole screen on every refresh for
+   as long as Tock is in view, and it froze the iPhone simulator. Stepped, the
+   page asks for each redraw itself. At these speeds a step is under a pixel. */
 
 .tock-art {
   position: relative;
@@ -35,7 +41,7 @@
   transform-origin: 50% 92%;
 }
 .tock-bob {
-  animation: tock-bob 3.4s ease-in-out infinite;
+  animation: tock-bob 3.4s steps(10, end) infinite;
 }
 
 /* ── The orbit. A world's box is no bigger than the world: each one is a layer
@@ -45,7 +51,7 @@
   position: absolute;
   z-index: 3;
   pointer-events: none;
-  animation: tock-orbit linear infinite;
+  animation: tock-orbit steps(16, end) infinite;
 }
 .tock-world[data-side='back'] {
   z-index: 0;
@@ -107,11 +113,11 @@
 /* ── His hands: only the one the pose needs. */
 .tock-near {
   transform-origin: 10% 8%;
-  animation: tock-swing 3.4s ease-in-out -1.1s infinite;
+  animation: tock-swing 3.4s steps(10, end) -1.1s infinite;
 }
 .tock-far {
   transform-origin: 90% 96%;
-  animation: tock-swing 3.4s ease-in-out -0.4s infinite reverse;
+  animation: tock-swing 3.4s steps(10, end) -0.4s infinite reverse;
 }
 .tock-near-up,
 .tock-near-down,
@@ -119,12 +125,17 @@
 .tock-art[data-pose='stamp'] .tock-near-hold {
   visibility: hidden;
 }
+.tock-near-up,
+.tock-near-down {
+  animation: none;
+}
 .tock-art[data-pose='cheer'] .tock-near-up {
   visibility: visible;
+  animation: tock-swing 3.4s steps(10, end) -1.1s infinite;
 }
 .tock-blink {
   transform-origin: 50% 50%;
-  animation: tock-blink 5.3s linear infinite;
+  animation: tock-blink 5.3s steps(3, end) infinite;
 }
 
 /* The small mark blinks on its own beat, so two Tocks on one page do not blink together. */
@@ -134,12 +145,18 @@
 }
 
 @keyframes tock-bob {
-  0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-1.6%); }
+  0%, 100% { transform: translateY(0%); }
+  12.5%, 87.5% { transform: translateY(-0.23%); }
+  25%, 75% { transform: translateY(-0.80%); }
+  37.5%, 62.5% { transform: translateY(-1.37%); }
+  50% { transform: translateY(-1.60%); }
 }
 @keyframes tock-swing {
-  0%, 100% { transform: rotate(1.2deg); }
-  50% { transform: rotate(-1.8deg); }
+  0%, 100% { transform: rotate(1.20deg); }
+  12.5%, 87.5% { transform: rotate(0.76deg); }
+  25%, 75% { transform: rotate(-0.30deg); }
+  37.5%, 62.5% { transform: rotate(-1.36deg); }
+  50% { transform: rotate(-1.80deg); }
 }
 @keyframes tock-blink {
   0%, 94% { transform: scaleY(1); }
@@ -211,7 +228,7 @@
 .tock-art[data-wave] .tock-far {
   animation:
     tock-wave 0.9s ease-in-out 0.4s 3,
-    tock-swing 3.4s ease-in-out 3.2s infinite reverse;
+    tock-swing 3.4s steps(10, end) 3.2s infinite reverse;
 }
 @keyframes tock-wave {
   0%, 100% { transform: rotate(0deg); }
@@ -247,6 +264,7 @@
 }
 .tock-art[data-still] .tock-bob,
 .tock-art[data-still] .tock-near-hold,
+.tock-art[data-still][data-pose='cheer'] .tock-near-up,
 .tock-art[data-still] .tock-far,
 .tock-art[data-still] .tock-world i {
   animation: none;

@@ -24,11 +24,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: branch 1, main: false }
-          - { name: branch 2, main: false }
-          - { name: branch 3, main: false }
-          - { name: main 1, main: true }
-          - { name: main 2, main: true }
+          - { name: stepped 1, kind: now }
+          - { name: stepped 2, kind: now }
+          - { name: stepped 3, kind: now }
+          - { name: smooth, kind: before }
+          - { name: still, kind: still }
     defaults:
       run:
         shell: bash
@@ -83,9 +83,12 @@ jobs:
           -clonedSourcePackagesDirPath "$RUNNER_TEMP/spm"
           CODE_SIGNING_ALLOWED=NO
 
-      - name: Take the client from main, for comparison
-        if: ${{ matrix.main }}
-        run: git fetch --depth 1 origin main && git checkout FETCH_HEAD -- client/src client/public
+      - name: Pick the version
+        run: |
+          case '${{ matrix.kind }}' in
+            before) git fetch --depth 1 origin 0aca3e4c1cda81a18f604a7caba7a434fb736855 && git checkout FETCH_HEAD -- client/src/components/mascot ;;
+            still) echo '.tock-art *, .tock-art { animation: none !important; }' >> client/src/components/mascot/tock.css ;;
+          esac
 
       - name: Build the demo web bundle (npm run build:demo)
         working-directory: client
@@ -105,9 +108,9 @@ jobs:
           fi
 
       - name: Walk a few screens
-        timeout-minutes: 12
+        timeout-minutes: 22
         env:
-          WALK_MINUTES: '6'
+          WALK_MINUTES: '12'
           SCREENS_FILE: ${{ runner.temp }}/few.tsv
         run: |
           printf '01-today\t/\n03-quests\t/quests\n07-trophies\t/trophies\n10-settings\t/settings\n17-timer\t/\ttimer\n' > "$SCREENS_FILE"
