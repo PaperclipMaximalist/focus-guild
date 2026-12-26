@@ -37,12 +37,11 @@
   animation: tock-bob 3.4s ease-in-out infinite;
 }
 
-/* ── The orbit. A world's box is the whole frame, so a share of itself is a
-   share of the frame. It is there twice, behind him and in front, and each
+/* ── The orbit. A world's box is no bigger than the world: each one is a
+   layer the phone has to blend on every frame. It is there twice, behind him and in front, and each
    copy shows for its own half of the trip. */
 .tock-world {
   position: absolute;
-  inset: 0;
   pointer-events: none;
   animation-name: tock-orbit, tock-behind;
   animation-timing-function: linear, step-end;
@@ -53,6 +52,7 @@
 }
 .tock-world i {
   position: absolute;
+  inset: 0;
   background-repeat: no-repeat;
 }
 /* A world lights up. */

@@ -96,14 +96,10 @@ function Orbit({ side, shown, lit }: Worlds & { side: 'back' | 'front' }) {
   return (
     <>
       {Array.from({ length: shown }, (_, k) => (
-        <span key={k} className="tock-world" data-side={side} style={{ animationDelay: `${(-ORBIT_S * (k + 0.3)) / shown}s`, animationDuration: `${ORBIT_S}s` }}>
+        <span key={k} className="tock-world" data-side={side} style={{ ...box([50 - w / 2, 50 - h / 2, w, h]), animationDelay: `${(-ORBIT_S * (k + 0.3)) / shown}s`, animationDuration: `${ORBIT_S}s` }}>
           <i
             data-lit={k < lit || undefined}
             style={{
-              left: `${50 - w / 2}%`,
-              top: `${50 - h / 2}%`,
-              width: `${w}%`,
-              height: `${h}%`,
               backgroundImage: `url("${WORLDS.src}")`,
               backgroundSize: `${MAX_WORLDS * 100}% 200%`,
               backgroundPosition: `${(k / (MAX_WORLDS - 1)) * 100}% ${k < lit ? 100 : 0}%`,
